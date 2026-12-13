@@ -1,0 +1,68 @@
+# Scope
+
+> **Status:** proposed. The MVP boundary, phases and success targets need confirming before Phase 0.
+
+The MVP handles four known failure types in one Kubernetes cluster, from alert to verified fix, with a person approving every change.
+
+## In the MVP
+
+**Failure types**, each of which can be injected on demand:
+
+| Failure | Typical symptom | Expected fix |
+| --- | --- | --- |
+| Bad deployment | Error rate rises after a rollout | Roll back |
+| Out-of-memory kills | Pods restart with `OOMKilled` | Raise the memory limit |
+| Crash loop from bad config | `CrashLoopBackOff` | Restore the last good config |
+| Too few replicas | Latency rises with load | Scale out |
+
+**Capabilities**
+
+- Receive alerts from Alertmanager and drop duplicates
+- Investigate with read-only access to metrics, logs, Kubernetes events and rollout history
+- Find similar past incidents
+- Propose one fix from a fixed list of allowed actions, with the evidence behind it
+- Wait for a person to approve or reject the fix
+- Apply the approved fix, then verify it against the original alert condition
+- Record every step so an incident can be audited and replayed
+
+## Out of the MVP
+
+- Fixes applied without human approval
+- Free-form shell or `kubectl` commands written by the model
+- More than one cluster, cloud or customer
+- Faults in AWS services themselves, such as RDS or networking
+- Code changes or pull requests as fixes
+- Model fine-tuning
+- Replacing PagerDuty, Grafana or other on-call and monitoring tools
+- A live public demo; the demo site replays recorded incidents
+
+New ideas go in the list above unless they replace something already in the MVP.
+
+## Build phases
+
+| Phase | Builds | Done when |
+| --- | --- | --- |
+| 0. Foundation | Local cluster, sample app, monitoring, failure injection | Each failure type can be injected and fires an alert |
+| 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally |
+| 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded |
+| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script |
+| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded |
+| 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running |
+
+## Success targets
+
+These are starting targets. Reset them once Phase 2 gives a baseline.
+
+| Measure | Target |
+| --- | --- |
+| Correct root cause on injected failures | At least 80% |
+| Cluster changes made without approval | 0 |
+| Median time from alert to proposed fix | Under 3 minutes |
+| Model cost per incident | Measured from Phase 1, target set in Phase 2 |
+
+## Open questions
+
+- [ ] Are these the right four failure types?
+- [ ] Where do approvals happen: Slack, a small web page or the command line?
+- [ ] Which model provider will the agent use?
+- [ ] What is the monthly AWS budget for Phases 3 and 4?
