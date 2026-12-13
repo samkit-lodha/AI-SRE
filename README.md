@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** pre-build. The design is drafted and no code has been written yet.
+> **Status:** Phase 0 is complete. A local cluster runs a sample app with monitoring, and four failures can be injected on demand. The agent itself starts in Phase 1.
 
 ## The problem
 
@@ -33,8 +33,21 @@ The agent does that first pass and shows its evidence. An engineer gets a probab
 
 The reasons are in the [decisions file](docs/decisions.md).
 
+## Try it
+
+```sh
+make up                          # create the local environment
+uv run faults inject bad-deploy  # break the sample app
+uv run faults alerts             # see the alert fire
+uv run faults reset              # restore it
+```
+
+See [local setup](docs/local-setup.md) for requirements.
+
 ## Documentation
 
 - [Scope](docs/scope.md): what the MVP includes, what it leaves out, and the build phases
 - [Architecture](docs/architecture.md): the v0 diagram
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
+- [Local setup](docs/local-setup.md): how to run everything on one machine
+- [Build log](docs/build-log.md): results, numbers and surprises from each phase

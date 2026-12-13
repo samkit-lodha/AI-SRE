@@ -1,0 +1,35 @@
+# Customer traffic. Kept outside the shop namespace because it isn't part of the shop system.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traffic
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: traffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loadgen
+  template:
+    metadata:
+      labels:
+        app: loadgen
+    spec:
+      containers:
+        - name: loadgen
+          image: shop:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "loadgen.py"]
+          env:
+            - name: TARGET_URL
+              value: http://shop.shop.svc.cluster.local
+            - name: REQUESTS_PER_SECOND
+              value: "20"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi

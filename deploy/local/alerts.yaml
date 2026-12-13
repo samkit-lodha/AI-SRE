@@ -1,0 +1,50 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shop-alerts
+  namespace: shop
+spec:
+  groups:
+    - name: shop
+      rules:
+        - alert: HighErrorRate
+          expr: |
+            sum by (namespace, service) (rate(http_requests_total{namespace="shop", status=~"5.."}[1m]))
+              / sum by (namespace, service) (rate(http_requests_total{namespace="shop"}[1m])) > 0.05
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.service }} is failing {{ $value | humanizePercentage }} of requests"
+
+        - alert: HighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, service, le) (rate(http_request_duration_seconds_bucket{namespace="shop"}[1m]))
+            ) > 1
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }} p95 latency is {{ $value | humanizeDuration }}"
+
+        # Both conditions are needed: the last-terminated reason persists after a pod recovers.
+        - alert: ContainerOOMKilled
+          expr: |
+            (kube_pod_container_status_last_terminated_reason{namespace="shop", reason="OOMKilled"} == 1)
+              and on (namespace, pod, container)
+            (increase(kube_pod_container_status_restarts_total{namespace="shop"}[5m]) > 0)
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.pod }} was killed for exceeding its memory limit"
+
+        # A crash-looping container leaves this state briefly on each retry, hence the 2m window.
+        - alert: PodCrashLooping
+          expr: |
+            max_over_time(kube_pod_container_status_waiting_reason{namespace="shop", reason="CrashLoopBackOff"}[2m]) == 1
+          for: 30s
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.pod }} is crash looping"

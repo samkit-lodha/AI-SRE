@@ -9,6 +9,8 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 3 | Postgres with pgvector for state and memory | Accepted, reasons to confirm |
 | 4 | SQS and KEDA for queueing and scaling | Accepted, reasons to confirm |
 | 5 | Human approval for every cluster change | Proposed |
+| 6 | kind on Colima for local development | Accepted |
+| 7 | Injected failures have real causes | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -51,3 +53,19 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Alternatives:** fully automatic fixes; recommendations only, with no ability to act.
 - **Why:** a wrong fix can make an outage worse. Approval limits that risk while still showing the full flow from alert to verified fix.
 - **Cost:** recovery time depends on how quickly someone responds. Automatic approval for low-risk actions could follow once eval results support it.
+
+## 6. kind on Colima for local development
+
+- **Date:** 2026-12-13
+- **Chosen:** a single-node kind cluster, running on the Colima container runtime.
+- **Rejected:** Docker Desktop; minikube; k3d.
+- **Why:** kind runs standard Kubernetes, so manifests should carry over to EKS with few changes. Colima is open source and fully scriptable, so one command can build the environment.
+- **Cost:** one node can't show node failures or cluster autoscaling. Those wait for EKS.
+
+## 7. Injected failures have real causes
+
+- **Date:** 2026-12-13
+- **Chosen:** each failure is an ordinary change that went wrong, such as a buggy release or an invalid config value.
+- **Rejected:** a switch in the app that returns errors on demand; a chaos tool such as Chaos Mesh.
+- **Why:** the agent must find evidence that a real incident would leave, such as stack traces and rollout history. A failure switch would give the answer away.
+- **Cost:** each new failure type takes more work to build.

@@ -1,0 +1,53 @@
+# Values for the kube-prometheus-stack chart, trimmed for a single-node kind cluster.
+
+# Only the alerts in alerts.yaml are used.
+defaultRules:
+  create: false
+
+# kind doesn't expose metrics for these control-plane components.
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false
+
+# The webhook only checks rules when they are applied. It needs certificates and an extra image,
+# so it isn't worth running locally.
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    # Pick up monitors and rules from every namespace, not only the chart's own.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+
+alertmanager:
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 4h
+      routes: []
+    receivers:
+      - name: "null"
+
+grafana:
+  sidecar:
+    dashboards:
+      searchNamespace: ALL

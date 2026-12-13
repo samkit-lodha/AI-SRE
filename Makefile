@@ -1,0 +1,58 @@
+# Local environment. Every kubectl and helm command names the kind cluster's context explicitly.
+CLUSTER       := ai-sre
+CONTEXT       := kind-$(CLUSTER)
+KUBECTL       := kubectl --context $(CONTEXT)
+CHART_VERSION := 96.2.1
+
+.DEFAULT_GOAL := help
+.PHONY: help up runtime cluster images monitoring shop test verify grafana prometheus alertmanager down
+
+help: ## Show the available commands
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+
+up: runtime cluster images monitoring shop ## Create the whole local environment
+
+runtime: ## Start the Colima container runtime if Docker isn't running
+	@docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 6 --disk 40
+
+cluster: ## Create the kind cluster if it doesn't exist
+	@kind get clusters 2>/dev/null | grep -qx $(CLUSTER) || kind create cluster --config deploy/local/kind.yaml --wait 120s
+
+images: ## Build both shop releases and load them into the cluster
+	docker build -q --build-arg RELEASE=1.0.0 -t shop:1.0.0 apps/shop
+	docker build -q --build-arg RELEASE=1.1.0 -t shop:1.1.0 apps/shop
+	kind load docker-image shop:1.0.0 shop:1.1.0 --name $(CLUSTER)
+
+monitoring: ## Install Prometheus, Alertmanager and Grafana
+	helm upgrade --install monitoring kube-prometheus-stack \
+		--repo https://prometheus-community.github.io/helm-charts --version $(CHART_VERSION) \
+		--kube-context $(CONTEXT) --namespace monitoring --create-namespace \
+		--values deploy/local/monitoring-values.yaml --wait --timeout 20m
+
+shop: ## Deploy the sample app, its traffic and its alerts
+	$(KUBECTL) apply -f deploy/local/shop/shop.yaml
+	$(KUBECTL) apply -f deploy/local/shop/monitor.yaml -f deploy/local/alerts.yaml -f deploy/local/shop/loadgen.yaml
+	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
+	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
+
+test: ## Run the linter and unit tests (no cluster needed)
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run pytest -q
+
+verify: ## Inject every failure and check its alert fires and clears (about 10 minutes)
+	uv run faults verify
+
+grafana: ## Open Grafana on localhost:3000
+	@echo "User: admin"
+	@echo "Password: $$($(KUBECTL) get secret monitoring-grafana -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d)"
+	$(KUBECTL) port-forward -n monitoring svc/monitoring-grafana 3000:80
+
+prometheus: ## Open Prometheus on localhost:9090
+	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
+
+alertmanager: ## Open Alertmanager on localhost:9093
+	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9093:9093
+
+down: ## Delete the cluster (Colima keeps running; stop it with `colima stop`)
+	kind delete cluster --name $(CLUSTER)
