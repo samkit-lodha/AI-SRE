@@ -39,11 +39,12 @@ agent: ## Create the agent's read-only identity and its database
 	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
 
-connect: ## Forward the database and Prometheus to this machine, until Ctrl+C
-	@echo "Database on localhost:15432, Prometheus on localhost:19090. Press Ctrl+C to stop."
+connect: ## Forward the database, Prometheus and Alertmanager to this machine, until Ctrl+C
+	@echo "Database on localhost:15432, Prometheus on 19090, Alertmanager on 19093. Press Ctrl+C to stop."
 	@trap 'kill 0' INT TERM EXIT; \
 	$(KUBECTL) port-forward -n sre svc/postgres 15432:5432 & \
 	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 19090:9090 & \
+	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 19093:9093 & \
 	wait
 
 test: ## Run the linter and unit tests (no cluster needed)

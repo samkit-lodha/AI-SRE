@@ -1,12 +1,15 @@
-"""Check the agent's connections and run its investigation tools by hand."""
+"""Investigate an alert, check the agent's connections, or run one of its tools by hand."""
 
 import argparse
 import json
 import sys
 
+import httpx
 import psycopg
 
-from sre_agent import db
+from sre_agent import alerts, db, store
+from sre_agent.agent import Investigation, ToolCall, investigate
+from sre_agent.model import BedrockModel, ModelError
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
 
@@ -42,9 +45,75 @@ def check(settings: Settings) -> bool:
     return healthy
 
 
+def show_call(call: ToolCall) -> None:
+    arguments = ", ".join(f"{k}={v}" for k, v in call.arguments.items())
+    outcome = f"error: {call.result}" if call.is_error else f"{len(call.result)} characters"
+    print(f"  {call.id:<4} {call.tool}({arguments})  {outcome}", flush=True)
+
+
+def show_investigation(result: Investigation, settings: Settings) -> None:
+    diagnosis = result.diagnosis
+    print(f"\n{diagnosis.outcome.upper()} ({diagnosis.confidence} confidence)\n{diagnosis.root_cause}")
+    if diagnosis.evidence:
+        print("\nEvidence, each quote checked against the tool result:")
+    for item in diagnosis.evidence:
+        print(f"  {item.id}  {item.quote}\n      {item.shows}")
+    if result.problems:
+        print(f"\n{len(result.problems)} problem(s) found by the evidence check:")
+    for problem in result.problems:
+        print(f"  - {problem[:300]}")
+    cost = (
+        result.input_tokens * settings.input_price + result.output_tokens * settings.output_price
+    ) / 1_000_000
+    print(
+        f"\n{result.seconds:.0f} s, {len(result.calls)} tool calls, "
+        f"{result.input_tokens} input and {result.output_tokens} output tokens, ${cost:.4f}"
+    )
+
+
+def run_investigation(settings: Settings, name: str | None) -> None:
+    """Investigate an alert that is firing now, and save every step."""
+    try:
+        firing = alerts.firing(settings.alertmanager_url, settings.namespace)
+    except httpx.HTTPError as error:
+        sys.exit(f"Could not reach Alertmanager. Is `make connect` running?\n{error}")
+    matching = [alert for alert in firing if name in (None, alert.name)]
+    if not matching:
+        sys.exit(f"{name} is not firing." if name else "No alerts are firing.")
+    alert = matching[0]
+
+    with db.connect(settings) as connection:
+        connection.autocommit = True  # so that each step is kept even if a later one fails
+        model = BedrockModel(settings.model_id)
+        incident = store.open_incident(connection, alert)
+        investigation = store.start_investigation(connection, incident, model.model_id)
+        print(f"Incident {incident}, investigation {investigation}: {alert.name} on {alert.service}")
+
+        def on_call(call: ToolCall) -> None:
+            store.save_call(connection, investigation, call)
+            show_call(call)
+
+        try:
+            result = investigate(
+                alert,
+                model,
+                open_sources(settings),
+                settings.max_tool_calls,
+                settings.max_seconds,
+                on_call,
+            )
+        except BaseException:
+            store.fail(connection, investigation)
+            raise
+        store.finish(connection, investigation, result)
+    show_investigation(result, settings)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="sre", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("investigate", help="find the cause of an alert that is firing now")
+    start.add_argument("alert", nargs="?", help="alert name (default: the first one firing)")
     commands.add_parser("check", help="check the database, Prometheus and cluster connections")
     commands.add_parser("migrate", help="create or update the database tables")
     commands.add_parser("tools", help="list the investigation tools")
@@ -54,7 +123,14 @@ def main() -> None:
     args = parser.parse_args()
     settings = Settings()
 
-    if args.command == "check":
+    if args.command == "investigate":
+        try:
+            run_investigation(settings, args.alert)
+        except ModelError as error:
+            sys.exit(f"The model could not be called: {error}")
+        except psycopg.OperationalError as error:
+            sys.exit(f"Could not reach the database. Is `make connect` running?\n{error}")
+    elif args.command == "check":
         sys.exit(0 if check(settings) else 1)
     elif args.command == "migrate":
         try:

@@ -62,7 +62,7 @@ The tool always uses the `kind-ai-sre` context, so it can't affect another clust
 
 ## Use the investigation tools
 
-Keep this running in one terminal. It connects your machine to the database and Prometheus:
+Keep this running in one terminal. It connects your machine to the database, Prometheus and Alertmanager:
 
 ```sh
 make connect
@@ -81,7 +81,17 @@ The tools use the agent's own read-only permissions, not yours, so they can only
 
 ## Connect to Amazon Bedrock
 
-Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. Nothing uses the key until the agent is added.
+Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. Investigations send the sample app's logs, metrics and deployment details to Bedrock, and each one costs a few cents.
+
+## Investigate an alert
+
+With `make connect` running and an alert firing:
+
+```sh
+uv run sre investigate
+```
+
+The agent prints its diagnosis with the evidence for it. Every step is saved in the database.
 
 ## Stop
 

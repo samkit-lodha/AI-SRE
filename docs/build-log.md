@@ -2,6 +2,22 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1, first diagnosis
+
+**Result:** Amazon Nova 2 Lite diagnosed the bad release correctly from the command line in two runs out of two, after one fix. It named release 1.1.0 and the `KeyError` for `sticker`.
+
+**Numbers:** 18 to 21 s, 75,000 to 83,000 input tokens and about 800 output tokens, or roughly $0.03 at list price.
+
+**Surprises**
+
+- **A correct answer was thrown away.** In the first two attempts, one reworded quote out of three caused the whole diagnosis to be refused, and the model repeated the same quote each time. Bad quotes are now removed, and two real sources are still required.
+- **The model works through a checklist.** It had the cause after one tool call but used 11 or 12, and repeated some. Asking it to stop early made little difference.
+
+**Not covered yet**
+
+- Two runs of one failure are not a measurement. The other three failures haven't been tried with the model.
+- The quote check doesn't cover the explanation. One run claimed that the old release had a value the new one lacks, which the agent has no way of knowing.
+
 ## 2026-12-15: Phase 1, groundwork and tools
 
 **Result:** five read-only tools work against the live cluster. With each failure injected in turn, their output showed the evidence for its cause:

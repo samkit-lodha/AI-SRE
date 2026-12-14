@@ -14,6 +14,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 8 | Amazon Bedrock for language models | Accepted, reasons to confirm |
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
+| 11 | Evidence checked in code | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -97,3 +98,11 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** files or SQLite until Phase 2.
 - **Why:** Alertmanager repeats alerts, and a database rule is a dependable way to keep one open incident per alert. Saved tool calls also let a diagnosis be checked against its evidence.
 - **Cost:** one more service to run locally, and a connection to open before using the command line.
+
+## 11. Evidence checked in code
+
+- **Date:** 2026-12-15
+- **Chosen:** every quote in a diagnosis is compared with the tool result it cites. Quotes that don't match are removed, and a diagnosis needs real quotes from at least two tool results. Otherwise the answer is "inconclusive".
+- **Rejected:** trusting the model's citations; refusing the whole answer over one bad quote, which discarded correct diagnoses in the first runs; a second model as judge.
+- **Why:** it is cheap, gives the same result every time, and means an engineer can trust that the evidence shown is real.
+- **Cost:** it proves that the quotes exist, not that the conclusion follows from them. Only testing against known failures measures that.
