@@ -17,7 +17,7 @@ flowchart LR
 
     queue["SQS"]
     db[("Postgres + pgvector<br/>state, incident memory")]
-    llm["Model API"]
+    llm["Amazon Bedrock"]
     human(["On-call engineer"])
 
     app --> mon

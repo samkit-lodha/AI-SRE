@@ -64,5 +64,5 @@ These are starting targets. Reset them once Phase 2 gives a baseline.
 
 - [ ] Are these the right four failure types?
 - [ ] Where do approvals happen: Slack, a small web page or the command line?
-- [ ] Which model provider will the agent use?
+- [x] Which model provider will the agent use? Amazon Bedrock ([decision 8](decisions.md)). It starts with Nova 2 Lite.
 - [ ] What is the monthly AWS budget for Phases 3 and 4?

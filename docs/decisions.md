@@ -11,6 +11,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 5 | Human approval for every cluster change | Proposed |
 | 6 | kind on Colima for local development | Accepted |
 | 7 | Injected failures have real causes | Accepted |
+| 8 | Amazon Bedrock for language models | Accepted, reasons to confirm |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -69,3 +70,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** a switch in the app that returns errors on demand; a chaos tool such as Chaos Mesh.
 - **Why:** the agent must find evidence that a real incident would leave, such as stack traces and rollout history. A failure switch would give the answer away.
 - **Cost:** each new failure type takes more work to build.
+
+## 8. Amazon Bedrock for language models
+
+- **Date:** 2026-12-14
+- **Chosen:** call models through Amazon Bedrock's Converse API, in Sydney (`ap-southeast-2`). The first model is Amazon Nova 2 Lite, and the model stays a setting.
+- **Rejected:** Claude's own API with a separate account; moving the whole platform to Google Cloud, which was considered and dropped the same day.
+- **Why:** Bedrock offers models from several providers in the same AWS account as the rest of the platform. In the cluster, the agent can use an AWS role instead of a stored API key.
+- **Cost:** Phase 1 needs an AWS account, although everything except model calls still runs locally. Model calls are billed per token. A smaller model may miss more root causes, so others will be compared on the same failures.
+- **Region:** the account's policies only allow Bedrock API keys in its main region, which is Sydney.

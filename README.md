@@ -28,6 +28,7 @@ The agent does that first pass and shows its evidence. An engineer gets a probab
 | --- | --- |
 | Agent orchestration | LangGraph |
 | Platform | AWS, Kubernetes on EKS |
+| Language models | Amazon Bedrock |
 | State and incident memory | Postgres with pgvector |
 | Queue and worker scaling | SQS and KEDA |
 
