@@ -2,6 +2,28 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1, first measurement
+
+Model: Amazon Nova 2 Lite. Results are in `evals/results/2026-12-14-2123.json` (file names use UTC).
+
+| Case | Right by the automatic rules | Read by hand |
+| --- | --- | --- |
+| Bad release | 3 of 5 | All 5 found the right rollout and the `sticker` error, but 2 gave a revision number instead of 1.1.0 |
+| Out of memory | 2 of 2 (one run, two alerts) | Right |
+| Bad config | 1 of 1 | Right |
+| Traffic surge | 0 of 1 | Wrong: blamed an earlier config change, with high confidence |
+| False alarm | 1 of 1 | Right: inconclusive |
+
+Median 36 s from alert to diagnosis, 15 tool calls, $0.26 in total.
+
+**Follow-up on the traffic surge**
+
+- The agent never looked at the request rate. It now always starts with traffic, errors and latency.
+- That did not fix it: Nova 2 Lite failed again with the data in front of it. Replaying the saved data with reasoning turned on, or with each metric's trend in words, gave the same wrong cause.
+- On the same saved data, one call each, gpt-oss-120b and DeepSeek V3.2 found the surge. Qwen3 235B and Mistral Large 3 did not. All five models got a saved bad release and the false alarm right.
+
+**Caution:** the test runner restores the app before each test, so a rollout always appears a few minutes before the failure. That makes the traffic surge harder, though real systems have unrelated changes too.
+
 ## 2026-12-15: Phase 1, automatic diagnosis
 
 **Result:** the agent runs in the local cluster and diagnoses alerts by itself. A bad release was diagnosed about two minutes after it was injected: about 100 s for the alert to fire and 20 s to investigate. It also found the cause of the out-of-memory failure in both of its completed attempts.

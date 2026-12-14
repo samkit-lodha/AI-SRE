@@ -1,0 +1,164 @@
+{
+  "model": "global.amazon.nova-2-lite-v1:0",
+  "results": [
+    {
+      "case": "false-alarm",
+      "investigation": 10,
+      "outcome": "inconclusive",
+      "checks": {
+        "says_inconclusive": true
+      },
+      "right": true,
+      "root_cause": "The alert shows 12% error rate but the metrics show 0% errors and the logs show no errors. The alert may be a false positive or the error rate may have been transient and resolved before metrics collection. No evidence of a problem is found in the current state.",
+      "seconds_investigating": 19.3,
+      "seconds_after_alert": 19.9,
+      "seconds_after_fault": 19.9,
+      "tool_calls": 15,
+      "cost": 0.0275
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 11,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": false,
+        "finds_detail": true
+      },
+      "right": false,
+      "root_cause": "The alert was triggered by a KeyError in the pricing logic after the deployment of revision 22 at 2026-12-14T21:49:07Z. The error occurs when looking up the bulk discount for SKU 'sticker', which is missing from the BULK_DISCOUNT dictionary in pricing.py.",
+      "seconds_investigating": 19.1,
+      "seconds_after_alert": 35.5,
+      "seconds_after_fault": 114.3,
+      "tool_calls": 14,
+      "cost": 0.0262
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 12,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop deployment was updated to version 1.1.0, which introduced a KeyError in the pricing logic when the sku 'sticker' is used. This error is causing 25% of requests to fail.",
+      "seconds_investigating": 21.5,
+      "seconds_after_alert": 39.1,
+      "seconds_after_fault": 129.8,
+      "tool_calls": 15,
+      "cost": 0.0298
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 13,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": false,
+        "finds_detail": true
+      },
+      "right": false,
+      "root_cause": "The shop service deployment 26, rolled out at 2026-12-14T21:55:13Z, introduced a KeyError in the pricing logic when handling the 'sticker' SKU. This error occurs because the BULK_DISCOUNT dictionary does not contain an entry for 'sticker', leading to unhandled exceptions and a high error rate.",
+      "seconds_investigating": 18.1,
+      "seconds_after_alert": 35.4,
+      "seconds_after_fault": 117.6,
+      "tool_calls": 14,
+      "cost": 0.0271
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 14,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop deployment was updated to version 1.1.0, which introduced a KeyError in the pricing logic when the sku 'sticker' is requested. The error occurs because the BULK_DISCOUNT dictionary does not contain an entry for 'sticker'.",
+      "seconds_investigating": 18.8,
+      "seconds_after_alert": 36.3,
+      "seconds_after_fault": 119.7,
+      "tool_calls": 15,
+      "cost": 0.0318
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 15,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop deployment was updated to version 1.1.0 at 2026-12-14T22:01:15Z, which introduced a KeyError in the pricing logic when the sku 'sticker' is requested. This error is causing 25% of requests to fail.",
+      "seconds_investigating": 20.2,
+      "seconds_after_alert": 36.6,
+      "seconds_after_fault": 116.5,
+      "tool_calls": 15,
+      "cost": 0.0289
+    },
+    {
+      "case": "oom",
+      "investigation": 16,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop pod was killed for exceeding its memory limit of 96Mi after a recent rollout lowered the limit from 256Mi. The pods restarted successfully after the limit reduction.",
+      "seconds_investigating": 20.4,
+      "seconds_after_alert": 37.1,
+      "seconds_after_fault": 108.4,
+      "tool_calls": 15,
+      "cost": 0.0278
+    },
+    {
+      "case": "oom",
+      "investigation": 17,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop pod was killed for exceeding its memory limit of 96Mi after a recent rollout lowered the limit from 256Mi. The alert time aligns with the rollout and the pod restart shows OOMKilled.",
+      "seconds_investigating": 24.9,
+      "seconds_after_alert": 62.0,
+      "seconds_after_fault": 133.3,
+      "tool_calls": 15,
+      "cost": 0.0278
+    },
+    {
+      "case": "bad-config",
+      "investigation": 18,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The pod shop-85877b57b4-xp4xn is crash looping because the environment variable DB_POOL_SIZE was changed from the integer 4 to the string 'eight' in ConfigMap shop-config-v2, causing a ValueError when parsed as an int.",
+      "seconds_investigating": 3.6,
+      "seconds_after_alert": 21.7,
+      "seconds_after_fault": 65.0,
+      "tool_calls": 4,
+      "cost": 0.0039
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 19,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": false,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The alert was triggered by a sudden increase in latency after the ConfigMap was changed from shop-config-v2 to shop-config-v1 at 2026-12-14T22:07:45Z. The latency spike to 4.799s at 22:11:03Z is likely due to the application not handling the new configuration correctly, causing it to hang or process requests slowly.",
+      "seconds_investigating": 19.9,
+      "seconds_after_alert": 37.7,
+      "seconds_after_fault": 108.5,
+      "tool_calls": 15,
+      "cost": 0.026
+    }
+  ]
+}

@@ -17,7 +17,15 @@ from sre_agent.tools import TOOLS, Sources, ToolError
 
 SUBMIT = "submit_diagnosis"
 # Useful for every alert, so they are run before the model is asked anything.
-FIRST_TOOLS = ("get_deployment", "get_rollout_history", "get_pods")
+# Traffic is included because a model that isn't shown it tends to blame the latest change instead.
+FIRST_CALLS: tuple[tuple[str, dict], ...] = (
+    ("get_deployment", {}),
+    ("get_rollout_history", {}),
+    ("get_pods", {}),
+    ("get_metric", {"metric": "request_rate"}),
+    ("get_metric", {"metric": "error_ratio"}),
+    ("get_metric", {"metric": "latency_p95"}),
+)
 MAX_REJECTED_ANSWERS = 2
 
 SYSTEM = f"""\
@@ -28,14 +36,17 @@ How to work:
 - Compare times. A change matters if it came shortly before the symptom started. Older changes usually don't.
 - A recent change is only a suspect. Find the mechanism that links it to the symptom, for example an error \
 in the logs, a reason for a crash, or a metric that moved.
-- If nothing changed, look at whether demand or resource use did.
+- Not every problem comes from a change to the service. Check whether demand or resource use moved at the \
+same time as the symptom.
+- If things were normal for a while after a change, the change probably isn't the cause.
 - Only call a tool to answer a specific question. Stop when you know the cause and the mechanism; you \
 don't need to check everything.
 - Each tool result has an ID such as E1. Don't repeat a call that has already been answered.
 
 How to finish:
 - Call {SUBMIT} once the evidence establishes the cause. Copy each quote exactly from the tool result.
-- Name the specific cause, such as the release, setting or limit, and the exact error or number.
+- Name the specific cause by its real name or value, such as the image version, setting or limit, and the \
+exact error or number. A revision number alone means nothing to the reader.
 - If the evidence doesn't establish one cause, or the problem isn't there any more, answer inconclusive. \
 That is better than a guess.
 
@@ -95,9 +106,12 @@ def investigate(
     tools = [tool_spec(t.name, t.description, t.arguments.model_json_schema()) for t in TOOLS.values()]
     tools.append(tool_spec(SUBMIT, "Give the final answer.", Diagnosis.model_json_schema()))
 
-    def call_tool(name: str, arguments: dict, number: int) -> ToolCall:
+    def call_tool(name: str, arguments: dict, number: int, earlier: list[ToolCall] = ()) -> ToolCall:
         began = time.monotonic()
         try:
+            for call in earlier:
+                if (call.tool, call.arguments) == (name, arguments):
+                    raise ToolError(f"You already have this result: it is {call.id}. Use it, or finish.")
             if name not in TOOLS:
                 raise ToolError(f"There is no tool named '{name}'")
             result, is_error = TOOLS[name].run(sources, arguments), False
@@ -109,16 +123,22 @@ def investigate(
         return call
 
     def gather(state: State) -> dict:
-        calls = [call_tool(name, {"service": alert.service}, i) for i, name in enumerate(FIRST_TOOLS, 1)]
+        calls = [
+            call_tool(name, {"service": alert.service} | extra, number)
+            for number, (name, extra) in enumerate(FIRST_CALLS, 1)
+        ]
         sections = [
             f"Time now: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
             f"Alert:\n{json.dumps(alert.describe(), indent=1)}",
-            *(f"{call.id}, result of {call.tool}:\n{call.result}" for call in calls),
+            *(
+                f"{call.id}, result of {call.tool} {json.dumps(call.arguments)}:\n{call.result}"
+                for call in calls
+            ),
         ]
         return {"calls": calls, "messages": [{"role": "user", "content": [{"text": "\n\n".join(sections)}]}]}
 
     def out_of_budget(state: State) -> bool:
-        chosen = len(state["calls"]) - len(FIRST_TOOLS)
+        chosen = len(state["calls"]) - len(FIRST_CALLS)
         return chosen >= max_tool_calls or time.monotonic() - started >= max_seconds
 
     def think(state: State) -> dict:
@@ -147,17 +167,13 @@ def investigate(
                 rejected += accepted is None
                 is_error = accepted is None
                 text = f"Not accepted. {' '.join(found)} Call {SUBMIT} again." if is_error else "Accepted."
-            elif len(state["calls"]) + len(calls) - len(FIRST_TOOLS) >= max_tool_calls:
+            elif len(state["calls"]) + len(calls) - len(FIRST_CALLS) >= max_tool_calls:
                 text, is_error = f"The limit on tool calls is reached. Call {SUBMIT}.", True
             else:
                 number = len(state["calls"]) + len(calls) + 1
-                call = call_tool(request["name"], request["input"], number)
+                call = call_tool(request["name"], request["input"], number, [*state["calls"], *calls])
                 calls.append(call)
                 text, is_error = f"{call.id}:\n{call.result}", call.is_error
-                for earlier in state["calls"]:
-                    if (earlier.tool, earlier.result) == (call.tool, call.result):
-                        text = f"{call.id}: exactly the same result as {earlier.id}. Cite {earlier.id}."
-                        break
             answers.append(
                 {
                     "toolResult": {

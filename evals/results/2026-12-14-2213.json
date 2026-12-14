@@ -1,0 +1,21 @@
+{
+  "model": "global.amazon.nova-2-lite-v1:0",
+  "results": [
+    {
+      "case": "traffic-surge",
+      "investigation": 20,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": false,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The high latency is caused by the change to the shop-config ConfigMap from v2 to v1 in revision 35, which happened at 2026-12-14T22:07:45Z. The latency spike began at 22:10:21Z, shortly after the rollout, and the error ratio also spiked at the same time, indicating the change caused the problem.",
+      "seconds_investigating": 21.6,
+      "seconds_after_alert": 39.2,
+      "seconds_after_fault": 109.6,
+      "tool_calls": 18,
+      "cost": 0.0322
+    }
+  ]
+}

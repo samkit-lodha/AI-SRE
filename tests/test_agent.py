@@ -95,7 +95,7 @@ def run(model, max_tool_calls=12, max_seconds=60):
 def test_a_supported_answer_ends_the_investigation(fake_tools):
     result = run(ScriptedModel([("get_logs", {})], [(agent.SUBMIT, GOOD)]))
     assert result.diagnosis.outcome == "diagnosed"
-    assert [call.id for call in result.calls] == ["E1", "E2", "E3", "E4"]
+    assert [call.id for call in result.calls] == [f"E{n}" for n in range(1, len(agent.FIRST_CALLS) + 2)]
     assert result.input_tokens == 20
 
 
@@ -106,10 +106,10 @@ def test_an_unsupported_answer_ends_as_inconclusive(fake_tools):
 
 
 def test_the_model_must_answer_once_the_tool_limit_is_reached(fake_tools):
-    looping = [("get_logs", {})] * 2
+    looping = [("get_logs", {"minutes": 1}), ("get_logs", {"minutes": 2})]
     model = ScriptedModel(looping, looping, [(agent.SUBMIT, GOOD)])
     result = run(model, max_tool_calls=3)
-    assert len(result.calls) == len(agent.FIRST_TOOLS) + 3
+    assert len(result.calls) == len(agent.FIRST_CALLS) + 3
     assert model.forced == [None, None, agent.SUBMIT]
 
 
@@ -138,3 +138,10 @@ def test_pod_alerts_name_the_container_not_the_metrics_collector():
 def test_tool_schemas_are_plain():
     text = str(tool_spec("x", "", Diagnosis.model_json_schema()))
     assert "$ref" not in text and "$defs" not in text
+
+
+def test_a_repeated_call_points_to_the_first_result(fake_tools):
+    result = run(ScriptedModel([("get_logs", {})], [("get_logs", {})], [(agent.SUBMIT, GOOD)]))
+    first, second = result.calls[-2:]
+    assert not first.is_error
+    assert second.is_error and first.id in second.result
