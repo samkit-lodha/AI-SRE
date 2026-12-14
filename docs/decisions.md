@@ -15,6 +15,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
+| 12 | Postgres as the queue until Phase 3 | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -106,3 +107,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** trusting the model's citations; refusing the whole answer over one bad quote, which discarded correct diagnoses in the first runs; a second model as judge.
 - **Why:** it is cheap, gives the same result every time, and means an engineer can trust that the evidence shown is real.
 - **Cost:** it proves that the quotes exist, not that the conclusion follows from them. Only testing against known failures measures that.
+
+## 12. Postgres as the queue until Phase 3
+
+- **Date:** 2026-12-15
+- **Chosen:** alert intake saves an incident and a queued investigation together. One worker in the same process takes them in order. SQS and KEDA still arrive with AWS (decision 4).
+- **Rejected:** investigating inside the webhook request; a local stand-in for SQS now.
+- **Why:** the alert and its work are saved in one step, so neither can be lost without the other, and no extra service is needed yet.
+- **Limits:** at most 20 automatic investigations start per hour, so a flood of alerts can't run up the model bill. Failed or interrupted work is tried once more.
+- **Cost:** one investigation at a time, and only one copy of the agent can run.

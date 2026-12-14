@@ -2,6 +2,21 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1, automatic diagnosis
+
+**Result:** the agent runs in the local cluster and diagnoses alerts by itself. A bad release was diagnosed about two minutes after it was injected: about 100 s for the alert to fire and 20 s to investigate. It also found the cause of the out-of-memory failure in both of its completed attempts.
+
+**Recovery test:** the agent was killed during an investigation. It restarted, marked that investigation as failed, tried again and succeeded.
+
+**Surprises**
+
+- **A lost message could hide an alert forever.** An incident that was never marked as resolved made every later alert of the same kind look like a repeat. An alert with a later start time now opens a new incident.
+
+**Not covered yet**
+
+- The out-of-memory alert fires once per pod, so one problem led to two investigations. Grouping related alerts belongs in Phase 2.
+- Anything inside the cluster can post to the agent's alert address. That must be closed before the agent runs anywhere shared.
+
 ## 2026-12-15: Phase 1, first diagnosis
 
 **Result:** Amazon Nova 2 Lite diagnosed the bad release correctly from the command line in two runs out of two, after one fix. It named release 1.1.0 and the `KeyError` for `sticker`.

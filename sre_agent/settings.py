@@ -27,3 +27,5 @@ class Settings(BaseSettings):
     # An investigation that reaches a limit must give its best supported answer or say it has none.
     max_tool_calls: int = 12
     max_seconds: int = 180
+    # Caps model spending if alerts come in a flood. The rest wait in the queue.
+    max_investigations_per_hour: int = 20

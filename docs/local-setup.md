@@ -19,13 +19,19 @@ Homebrew's Docker needs to be told where its build plugin is. Add this to `~/.do
 }
 ```
 
+## Connect to Amazon Bedrock
+
+Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. `make up` copies the key to a secret in the local cluster; run `make agent-key agent` after changing it.
+
+Investigations send the sample app's logs, metrics and deployment details to Bedrock, and each one costs a few cents.
+
 ## Start
 
 ```sh
 make up
 ```
 
-This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, installs monitoring and deploys the sample app. The first run downloads several images and can take 10 minutes or more, or much longer on a slow connection. It is safe to run again if a download fails.
+This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, installs monitoring, and deploys the sample app and the agent. The first run downloads several images and can take 10 minutes or more, or much longer on a slow connection. It is safe to run again if a download fails.
 
 `make help` lists the other commands.
 
@@ -36,7 +42,7 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
 | `monitoring` | Prometheus, Alertmanager and Grafana |
-| `sre` | The agent's database and its read-only identity |
+| `sre` | The agent and its database |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
 
@@ -71,7 +77,6 @@ make connect
 In another terminal:
 
 ```sh
-uv run sre migrate   # create the database tables (first time only)
 uv run sre check     # test the connections
 uv run sre tools     # list the tools
 uv run sre tool get_logs service=shop minutes=10
@@ -79,19 +84,24 @@ uv run sre tool get_logs service=shop minutes=10
 
 The tools use the agent's own read-only permissions, not yours, so they can only see the `shop` namespace.
 
-## Connect to Amazon Bedrock
+## See what the agent found
 
-Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. Investigations send the sample app's logs, metrics and deployment details to Bedrock, and each one costs a few cents.
-
-## Investigate an alert
-
-With `make connect` running and an alert firing:
+Every alert about the sample app is investigated automatically. With `make connect` running:
 
 ```sh
-uv run sre investigate
+uv run sre show             # the latest investigations
+uv run sre show 7           # one diagnosis and its evidence
+uv run sre show 7 --steps   # also every tool result the agent saw
+uv run sre investigate      # investigate a firing alert again, from this machine
 ```
 
-The agent prints its diagnosis with the evidence for it. Every step is saved in the database.
+To watch the agent work:
+
+```sh
+kubectl --context kind-ai-sre logs -n sre deploy/sre-agent -f
+```
+
+After changing the agent's code, run `make agent` to deploy it.
 
 ## Stop
 

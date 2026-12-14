@@ -1,0 +1,6 @@
+# Only what the agent needs. This keeps .env and the failure catalogue out of the image.
+*
+!pyproject.toml
+!uv.lock
+!sre_agent
+**/__pycache__

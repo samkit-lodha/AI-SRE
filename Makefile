@@ -5,7 +5,7 @@ KUBECTL       := kubectl --context $(CONTEXT)
 CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring shop agent connect test verify grafana prometheus alertmanager down
+.PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key connect test verify grafana prometheus alertmanager down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -35,9 +35,24 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
 
-agent: ## Create the agent's read-only identity and its database
+agent: agent-image ## Deploy the agent, its database and its read-only identity
 	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
+	@$(MAKE) --no-print-directory agent-key
+	$(KUBECTL) apply -f deploy/local/agent/agent.yaml
+	$(KUBECTL) rollout restart deployment/sre-agent -n sre
+	$(KUBECTL) rollout status deployment/sre-agent -n sre --timeout=180s
+
+agent-image: ## Build the agent's image and load it into the cluster
+	docker build -q -f deploy/agent/Dockerfile -t sre-agent:dev .
+	kind load docker-image sre-agent:dev --name $(CLUSTER)
+
+# Server-side apply, because a normal apply would keep a second copy of the key in an annotation.
+agent-key: ## Copy the Bedrock key from .env to a secret in the local cluster
+	@grep -q '^AWS_BEARER_TOKEN_BEDROCK=.' .env 2>/dev/null || { echo "Add a Bedrock key to .env first. See docs/local-setup.md"; exit 1; }
+	@grep -E '^AWS_(BEARER_TOKEN_BEDROCK|REGION)=' .env \
+		| $(KUBECTL) create secret generic bedrock -n sre --from-env-file=/dev/stdin --dry-run=client -o yaml \
+		| $(KUBECTL) apply --server-side --force-conflicts -f -
 
 connect: ## Forward the database, Prometheus and Alertmanager to this machine, until Ctrl+C
 	@echo "Database on localhost:15432, Prometheus on 19090, Alertmanager on 19093. Press Ctrl+C to stop."
@@ -47,7 +62,7 @@ connect: ## Forward the database, Prometheus and Alertmanager to this machine, u
 	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 19093:9093 & \
 	wait
 
-test: ## Run the linter and unit tests (no cluster needed)
+test: ## Run the linter and tests (the queue tests run only with `make connect`)
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run pytest -q

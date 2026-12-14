@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 1 is in progress. A local cluster runs a sample app, and four failures can be injected on demand. The agent has diagnosed the first one, a bad release, from the command line. Starting it automatically from alerts is next.
+> **Status:** Phase 1 is in progress. A local cluster runs a sample app, and four failures can be injected on demand. The agent runs in the cluster and diagnoses alerts on its own; it can't fix anything yet. Measuring how often it is right comes next.
 
 ## The problem
 
@@ -40,6 +40,7 @@ The reasons are in the [decisions file](docs/decisions.md).
 make up                          # create the local environment
 uv run faults inject bad-deploy  # break the sample app
 uv run faults alerts             # see the alert fire
+uv run sre show                  # see the agent's diagnosis (needs `make connect`)
 uv run faults reset              # restore it
 ```
 

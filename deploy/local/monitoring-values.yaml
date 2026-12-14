@@ -43,9 +43,16 @@ alertmanager:
       group_wait: 10s
       group_interval: 30s
       repeat_interval: 4h
-      routes: []
+      # Alerts about the sample app go to the agent. Everything else is dropped.
+      routes:
+        - matchers: ['namespace = "shop"']
+          receiver: sre-agent
     receivers:
       - name: "null"
+      - name: sre-agent
+        webhook_configs:
+          - url: http://sre-agent.sre.svc.cluster.local/alerts
+            send_resolved: true
 
 grafana:
   sidecar:
