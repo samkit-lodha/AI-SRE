@@ -12,6 +12,8 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 6 | kind on Colima for local development | Accepted |
 | 7 | Injected failures have real causes | Accepted |
 | 8 | Amazon Bedrock for language models | Accepted, reasons to confirm |
+| 9 | A small set of fixed, read-only tools | Accepted |
+| 10 | Postgres in the cluster from Phase 1 | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -79,3 +81,19 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** Bedrock offers models from several providers in the same AWS account as the rest of the platform. In the cluster, the agent can use an AWS role instead of a stored API key.
 - **Cost:** Phase 1 needs an AWS account, although everything except model calls still runs locally. Model calls are billed per token. A smaller model may miss more root causes, so others will be compared on the same failures.
 - **Region:** the account's policies only allow Bedrock API keys in its main region, which is Sydney.
+
+## 9. A small set of fixed, read-only tools
+
+- **Date:** 2026-12-15
+- **Chosen:** five tools for metrics, deployment status, rollout history, pods with events, and logs. The model picks a metric from a list and gives a service name; it never writes a query or command. Kubernetes permissions enforce read-only access to one namespace, in local runs too.
+- **Rejected:** letting the model write PromQL or `kubectl` commands; giving it the developer's own cluster access.
+- **Why:** logs can contain text that tries to steer the model, so a misled model must still be unable to do harm. Short, structured results also cost less and suit smaller models.
+- **Cost:** the agent can't look at anything the tools don't cover, such as ConfigMap contents, Secrets or custom metrics. Each new kind of evidence needs a code change.
+
+## 10. Postgres in the cluster from Phase 1
+
+- **Date:** 2026-12-15
+- **Chosen:** run Postgres with pgvector in the local cluster now, and store incidents, investigations and every tool call.
+- **Rejected:** files or SQLite until Phase 2.
+- **Why:** Alertmanager repeats alerts, and a database rule is a dependable way to keep one open incident per alert. Saved tool calls also let a diagnosis be checked against its evidence.
+- **Cost:** one more service to run locally, and a connection to open before using the command line.

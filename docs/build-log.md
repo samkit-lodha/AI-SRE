@@ -2,6 +2,31 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1, groundwork and tools
+
+**Result:** five read-only tools work against the live cluster. With each failure injected in turn, their output showed the evidence for its cause:
+
+| Failure | Key evidence |
+| --- | --- |
+| `bad-deploy` | Image changed to 1.1.0; about 25% of requests failing within a minute; `KeyError: 'sticker'` |
+| `oom` | Memory limit cut from 256Mi to 96Mi; last exit `OOMKilled` |
+| `bad-config` | Config changed to `shop-config-v2`; `ValueError` on `'eight'` at startup |
+| `traffic-surge` | No rollout; request rate up from 20 to about 80 per second; p95 latency above 4 s |
+
+No model has used the tools yet.
+
+**Surprises**
+
+- **Rollout history had gaps.** Kubernetes reuses a version's record when it returns, so a plain listing compared the wrong revisions and showed changes that never happened. The old revision numbers are kept in an annotation, which fills the gaps.
+- **Bedrock keys are tied to a region.** On AWS's newer account type, the key was refused outside the account's main region with an "explicit deny" error.
+- **Stack traces are long.** One minute of errors exceeded 5,000 log lines. Grouping reduced 212 errors to one entry.
+
+**Not covered yet**
+
+- Logs from deleted pods are still lost.
+- In busy logs only the newest lines are read, so error counts can be too low. The tool says when this happens.
+- Request rate is measured at the app, so when it is overloaded the figure shows what it handled, not what was sent.
+
 ## 2026-12-13: Phase 0, local foundation
 
 **Result:** all four failures can be injected, and each one raises only its own alert. One run of `make verify` took just under 10 minutes:

@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 0 is complete. A local cluster runs a sample app with monitoring, and four failures can be injected on demand. The agent itself starts in Phase 1.
+> **Status:** Phase 1 is in progress. A local cluster runs a sample app, and four failures can be injected on demand. The read-only investigation tools work; the agent that uses them is next.
 
 ## The problem
 

@@ -1,6 +1,6 @@
 # Local setup
 
-Everything in Phases 0–2 runs on one machine. No cloud account is needed.
+Everything in Phases 0–2 runs on one machine, except the agent's model calls. Those use Amazon Bedrock and need an AWS account.
 
 ## Requirements
 
@@ -36,6 +36,7 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
 | `monitoring` | Prometheus, Alertmanager and Grafana |
+| `sre` | The agent's database and its read-only identity |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
 
@@ -58,6 +59,29 @@ uv run faults reset              # return to the healthy baseline
 `make verify` injects all four in turn, and checks that each alert fires and then clears. It takes about 10 minutes.
 
 The tool always uses the `kind-ai-sre` context, so it can't affect another cluster.
+
+## Use the investigation tools
+
+Keep this running in one terminal. It connects your machine to the database and Prometheus:
+
+```sh
+make connect
+```
+
+In another terminal:
+
+```sh
+uv run sre migrate   # create the database tables (first time only)
+uv run sre check     # test the connections
+uv run sre tools     # list the tools
+uv run sre tool get_logs service=shop minutes=10
+```
+
+The tools use the agent's own read-only permissions, not yours, so they can only see the `shop` namespace.
+
+## Connect to Amazon Bedrock
+
+Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. Nothing uses the key until the agent is added.
 
 ## Stop
 

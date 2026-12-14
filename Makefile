@@ -5,12 +5,12 @@ KUBECTL       := kubectl --context $(CONTEXT)
 CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring shop test verify grafana prometheus alertmanager down
+.PHONY: help up runtime cluster images monitoring shop agent connect test verify grafana prometheus alertmanager down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-up: runtime cluster images monitoring shop ## Create the whole local environment
+up: runtime cluster images monitoring shop agent ## Create the whole local environment
 
 runtime: ## Start the Colima container runtime if Docker isn't running
 	@docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 6 --disk 40
@@ -34,6 +34,17 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) apply -f deploy/local/shop/monitor.yaml -f deploy/local/alerts.yaml -f deploy/local/shop/loadgen.yaml
 	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
+
+agent: ## Create the agent's read-only identity and its database
+	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
+	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
+
+connect: ## Forward the database and Prometheus to this machine, until Ctrl+C
+	@echo "Database on localhost:15432, Prometheus on localhost:19090. Press Ctrl+C to stop."
+	@trap 'kill 0' INT TERM EXIT; \
+	$(KUBECTL) port-forward -n sre svc/postgres 15432:5432 & \
+	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 19090:9090 & \
+	wait
 
 test: ## Run the linter and unit tests (no cluster needed)
 	uv run ruff check .

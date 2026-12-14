@@ -1,0 +1,39 @@
+# The agent's identity. It can read workloads, events and logs in the shop namespace, and nothing else:
+# no changes, no Secrets, no ConfigMaps and no other namespaces.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sre
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: investigator
+  namespace: sre
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: investigator
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: investigator
+  namespace: shop
+subjects:
+  - kind: ServiceAccount
+    name: investigator
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: investigator
