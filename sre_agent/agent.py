@@ -51,6 +51,8 @@ How to finish:
 and keep it to one short unbroken piece, such as one field. Don't join separate parts.
 - Name the specific cause by its real name or value, such as the image version, setting or limit, and the \
 exact error or number. A revision number alone means nothing to the reader.
+- Write those names and values into the root cause itself, not only into the quotes: for example the exact \
+key, setting or value an error message names, rather than a general description of it.
 - If the evidence doesn't establish one cause, or the problem isn't there any more, answer inconclusive. \
 That is better than a guess.
 

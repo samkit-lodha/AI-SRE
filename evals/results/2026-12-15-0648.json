@@ -1,0 +1,199 @@
+{
+  "model": "openai.gpt-oss-120b-1:0",
+  "results": [
+    {
+      "case": "false-alarm",
+      "investigation": 33,
+      "outcome": "inconclusive",
+      "checks": {
+        "says_inconclusive": true
+      },
+      "right": true,
+      "root_cause": "The alert reports a high error rate, but current metrics show an error ratio of 0 (0% failures) and no error logs, indicating the service is operating normally now. Without evidence of a recent error spike or a change that could have caused it, the cause cannot be determined.",
+      "seconds_investigating": 5.7,
+      "seconds_after_alert": 6.0,
+      "seconds_after_fault": 6.0,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 34,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The rollout of image shop:1.1.0 introduced a KeyError in the pricing code for unknown SKUs, causing 5xx errors and a high error rate.",
+      "seconds_investigating": 5.1,
+      "seconds_after_alert": 21.2,
+      "seconds_after_fault": 108.4,
+      "tool_calls": 7,
+      "cost": 0.0011
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 35,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The recent rollout to image shop:1.1.0 introduced a bug where the pricing code raises a KeyError for unknown SKUs (e.g., 'sticker'), causing unhandled exceptions and 5xx responses.",
+      "seconds_investigating": 5.8,
+      "seconds_after_alert": 21.0,
+      "seconds_after_fault": 104.9,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 36,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The deployment of shop:1.1.0 introduced a KeyError in the pricing code for unknown SKUs, causing unhandled exceptions and 5xx responses, leading to the high error rate.",
+      "seconds_investigating": 12.6,
+      "seconds_after_alert": 27.7,
+      "seconds_after_fault": 112.8,
+      "tool_calls": 7,
+      "cost": 0.0029
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 37,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop service was updated to image shop:1.1.0, which contains a bug that raises a KeyError for unknown SKUs (e.g., 'sticker'), causing 5xx errors and the observed high error rate.",
+      "seconds_investigating": 6.2,
+      "seconds_after_alert": 22.1,
+      "seconds_after_fault": 113.9,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 38,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The recent deployment of shop:1.1.0 introduced a KeyError for SKU 'sticker' (missing entry in BULK_DISCOUNT), causing unhandled exceptions and a ~25% 5xx error rate.",
+      "seconds_investigating": 6.4,
+      "seconds_after_alert": 22.6,
+      "seconds_after_fault": 105.7,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "oom",
+      "investigation": 39,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The memory limit for the shop container was reduced from 256Mi to 96Mi in revision 60, causing the pods to exceed the new limit and be OOMKilled.",
+      "seconds_investigating": 4.3,
+      "seconds_after_alert": 21.1,
+      "seconds_after_fault": 95.6,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "oom",
+      "investigation": 40,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A recent rollout reduced the container memory limit from 256Mi to 96Mi, causing the pod to exceed its limit and be OOMKilled.",
+      "seconds_investigating": 4.0,
+      "seconds_after_alert": 25.1,
+      "seconds_after_fault": 99.6,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "bad-config",
+      "investigation": 41,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The new ConfigMap (shop-config-v2) set DB_POOL_SIZE to the string \"eight\", which the application tried to parse as an integer and crashed, causing the pod to enter CrashLoopBackOff.",
+      "seconds_investigating": 4.9,
+      "seconds_after_alert": 20.1,
+      "seconds_after_fault": 61.6,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 42,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": false,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "root_cause": "A sudden spike in request rate around 07:09 caused the p95 latency to jump to ~4.7\u202fs.",
+      "seconds_investigating": 3.8,
+      "seconds_after_alert": 20.0,
+      "seconds_after_fault": 93.9,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 43,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true,
+        "avoids_wrong_cause": false
+      },
+      "right": false,
+      "root_cause": "The rollout to revision 63 switched the ConfigMap from shop-config-v2 to shop-config-v1, which sets db_pool_size=4; under the traffic surge this small DB connection pool became a bottleneck, causing p95 latency spikes.",
+      "seconds_investigating": 12.9,
+      "seconds_after_alert": 29.1,
+      "seconds_after_fault": 110.2,
+      "tool_calls": 11,
+      "cost": 0.0051
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 44,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": false,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "root_cause": "A sudden surge in request rate (\u224878 req/s) started around 07:08 and persisted, overwhelming the service and causing the p95 latency to rise to ~4.8\u202fs.",
+      "seconds_investigating": 6.1,
+      "seconds_after_alert": 21.3,
+      "seconds_after_fault": 94.8,
+      "tool_calls": 7,
+      "cost": 0.0012
+    }
+  ]
+}

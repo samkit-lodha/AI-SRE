@@ -21,6 +21,8 @@ from sre_agent.settings import Settings
 RESULTS = Path(__file__).parent / "results"
 # Longer than the 30 minutes the agent usually looks back, so earlier tests don't show up in its data.
 QUIET = timedelta(minutes=35)
+# Before a failure: long enough that undoing the previous test doesn't look like a cause.
+SETTLE = timedelta(minutes=10)
 
 
 def last_change() -> datetime:
@@ -61,7 +63,7 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
     reset()
     if wait_until(lambda: not firing_alerts(), 600) is None:
         sys.exit(f"Alerts are still firing, so {case.name} can't start from a healthy app")
-    if case.fault is None and (wait := last_change() + QUIET - datetime.now(UTC)) > timedelta(0):
+    if (wait := last_change() + (SETTLE if case.fault else QUIET) - datetime.now(UTC)) > timedelta(0):
         print(f"{case.name}: waiting {wait.total_seconds() / 60:.0f} min for a quiet history", flush=True)
         time.sleep(wait.total_seconds())
 
@@ -89,7 +91,8 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
         if row["alert"] != case.alert:
             continue  # a knock-on alert, which isn't what this case tests
         root_cause = (row["diagnosis"] or {}).get("root_cause", row["error"] or "")
-        checks = grade(case, row["status"], root_cause)
+        quotes = [item["quote"] for item in (row["diagnosis"] or {}).get("evidence", [])]
+        checks = grade(case, row["status"], root_cause, quotes)
         results.append(
             {
                 "case": case.name,
@@ -97,7 +100,10 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
                 "outcome": row["status"],
                 "checks": checks,
                 "right": all(checks.values()),
+                # The stricter grading used before 2026-12-15, which ignores the quotes.
+                "right_by_summary_alone": all(grade(case, row["status"], root_cause).values()),
                 "root_cause": root_cause,
+                "quotes": quotes,
                 "seconds_investigating": round((row["finished_at"] - row["started_at"]).total_seconds(), 1),
                 "seconds_after_alert": round((row["finished_at"] - row["alert_started"]).total_seconds(), 1),
                 "seconds_after_fault": round((row["finished_at"] - started).total_seconds(), 1),
@@ -142,7 +148,11 @@ def main() -> None:
                 # Saved after every run, so a crash doesn't lose the earlier ones.
                 path.write_text(json.dumps({"model": settings.model_id, "results": results}, indent=2) + "\n")
 
-    print(f"\n{sum(r['right'] for r in results)} of {len(results)} right. Saved to {path.name}")
+    print(
+        f"\n{sum(r['right'] for r in results)} of {len(results)} right"
+        f" ({sum(r.get('right_by_summary_alone', r['right']) for r in results)} by the summary alone)."
+        f" Saved to {path.name}"
+    )
     answered = [r for r in results if "cost" in r]
     if answered:
         print(
