@@ -42,7 +42,7 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
 | `monitoring` | Prometheus, Alertmanager and Grafana |
-| `sre` | The agent and its database |
+| `sre` | The agent, the fixer and their database |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
 
@@ -109,15 +109,29 @@ uv run sre pause "database outage"     # stop every fix, until:
 uv run sre unpause
 ```
 
-Your login name is recorded with each decision. Fixes are applied from Phase 2, step 6 onward.
+Your login name is recorded with each decision.
 
-To watch the agent work:
+Within a few seconds of an approval, the fixer checks the fix again and applies it, or refuses it and says why. It refuses when the fix is paused, too late, no longer needed, outside the limits, or for a service that has changed since the proposal. It makes at most one change to a service every 10 minutes. To see what it did:
+
+```sh
+uv run sre show 7     # the fix's outcome, at the end
+uv run sre changes    # every approved fix and what became of it, newest first
+```
+
+To watch the agent or the fixer work:
 
 ```sh
 kubectl --context kind-ai-sre logs -n sre deploy/sre-agent -f
+kubectl --context kind-ai-sre logs -n sre deploy/sre-fixer -f
 ```
 
-After changing the agent's code, run `make agent` to deploy it.
+The fixer has its own identity, `sre/fixer`, which can change deployments in `shop` and nothing else. To see exactly what it may do:
+
+```sh
+kubectl --context kind-ai-sre auth can-i --list -n shop --as=system:serviceaccount:sre:fixer
+```
+
+After changing the agent's code, run `make agent` to deploy it and the fixer.
 
 ## Stop
 

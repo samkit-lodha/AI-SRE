@@ -1,6 +1,7 @@
 """The fixes the agent may propose, the form the model fills in, and the checks a proposal must pass.
 
-Nothing here changes the cluster. A person decides on each proposal, and only the fixer applies it.
+Nothing here changes the cluster. A person decides on each proposal, and only the fixer applies it,
+after running the same checks again.
 """
 
 import json
@@ -78,12 +79,26 @@ class Service:
             ],
         }
 
+    def snapshot(self) -> dict:
+        """What a fix may change. Kept with a proposal, so the fixer can tell if it changed since."""
+        return {"revision": self.revision, "replicas": self.replicas, "memory_limit": self.memory_limit}
+
+
+def container_index(deployment) -> int:
+    """The service's own container: the one named after it, or else the first."""
+    containers = deployment.spec.template.spec.containers
+    return next((i for i, c in enumerate(containers) if c.name == deployment.metadata.name), 0)
+
 
 def read_service(sources: Sources, name: str) -> Service:
-    deployment = read_deployment(sources, name)
+    return service_of(sources, read_deployment(sources, name))
+
+
+def service_of(sources: Sources, deployment) -> Service:
+    """The service as this copy of its deployment shows it, with its earlier revisions."""
+    name = deployment.metadata.name
     template = deployment.spec.template
-    containers = template.spec.containers
-    container = next((c for c in containers if c.name == name), containers[0])
+    container = template.spec.containers[container_index(deployment)]
     limits = (container.resources and container.resources.limits) or {}
     current = int((deployment.metadata.annotations or {})[REVISION])
     now = template_settings(template)
@@ -139,11 +154,7 @@ def describe(form: Form, service: Service) -> dict:
         "service": service.name,
         "reason": form.reason,
         "expected": form.expected,
-        "before": {
-            "revision": service.revision,
-            "replicas": service.replicas,
-            "memory_limit": service.memory_limit,
-        },
+        "before": service.snapshot(),
     }
     if form.action == "rollback":
         changes = next(r.changes for r in service.earlier if r.number == form.revision)

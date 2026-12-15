@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     # read-only permissions as inside the cluster, instead of the developer's admin rights.
     kube_context: str = "kind-ai-sre"
     service_account: str = "system:serviceaccount:sre:investigator"
+    # The fixer's own account: the only one that can change anything, and only deployments in `namespace`.
+    fixer_account: str = "system:serviceaccount:sre:fixer"
 
     # Prices are US dollars per million tokens in ap-southeast-2. Change them along with the model.
     model_id: str = "openai.gpt-oss-120b-1:0"

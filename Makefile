@@ -35,13 +35,14 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
 
-agent: agent-image webhook-token ## Deploy the agent, its database and its read-only identity
+agent: agent-image webhook-token ## Deploy the agent, the fixer, their database and their identities
 	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
 	@$(MAKE) --no-print-directory agent-key
-	$(KUBECTL) apply -f deploy/local/agent/agent.yaml
-	$(KUBECTL) rollout restart deployment/sre-agent -n sre
+	$(KUBECTL) apply -f deploy/local/agent/agent.yaml -f deploy/local/agent/fixer.yaml
+	$(KUBECTL) rollout restart deployment/sre-agent deployment/sre-fixer -n sre
 	$(KUBECTL) rollout status deployment/sre-agent -n sre --timeout=180s
+	$(KUBECTL) rollout status deployment/sre-fixer -n sre --timeout=180s
 
 agent-image: ## Build the agent's image and load it into the cluster
 	docker build -q -f deploy/agent/Dockerfile -t sre-agent:dev .
@@ -77,7 +78,7 @@ connect: ## Forward the database, Prometheus and Alertmanager to this machine, u
 	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 19093:9093 & \
 	wait
 
-test: ## Run the linter and tests (the queue tests run only with `make connect`)
+test: ## Run the linter and tests (database tests need `make connect`, permission tests the cluster)
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run pytest -q

@@ -158,3 +158,28 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** a single keypress such as "y", which is too easy to give by habit; a pause that holds approved fixes and applies them later, which could change the cluster long after the situation had moved on; a pause that also stops investigations, which would hide what the agent would have done.
 - **Why:** approving changes a running service, so it should take a deliberate act. During an outage, someone must be able to stop all automatic changes with one command, and be sure nothing happens behind their back once they do.
 - **Cost:** the login name is not a proper identity. Anyone with database access can record any name, as the Phase 2 plan accepts until Phase 3. A fix approved just before a pause is not applied, and has to be proposed again.
+
+## 18. A separate fixer, with its own identity, that checks every approved fix again
+
+- **Date:** 2026-12-15
+- **Chosen:** approved fixes are applied by a second program, the fixer. It runs from the same image but as its own deployment, under its own Kubernetes identity, `sre/fixer`. That identity can read and patch deployments in `shop`, and read their ReplicaSets, which a rollback needs. Nothing else. The fixer gets its work from the database: every approved fix gets one row in a `fixes` table, written before anything is sent, so no fix is handled twice. It doesn't trust the proposal. It checks it again:
+  - It was approved by a person, in time.
+  - Fixes aren't paused.
+  - The alert is still firing.
+  - The fix is for the alert's own service, and that service hasn't been changed by the fixer in the last 10 minutes.
+  - The service is unchanged since the proposal: same revision, pods and memory limit.
+  - The action is within the limits.
+  - Described afresh by the same code, the change reads exactly as the person approved it.
+
+  Kubernetes then tries the change as a dry run, and only after that is it made. The change is a JSON patch that starts with a test of the deployment's version, so Kubernetes refuses it if anything changed after the checks. The row records the patch, the service before and after, the outcome and the identity Kubernetes reported. The investigation ends at the decision, as before. The fixer is not a step in the LangGraph graph.
+- **Rejected:**
+  - Letting the agent apply fixes itself, which would give the program that reads untrusted logs the right to change the cluster.
+  - A step in the graph that waits for the fixer, which would need another pause and resume to carry a conversation that is no longer needed.
+  - Holding a fix while paused, for the reason given in decision 17.
+  - Granting the `deployments/scale` permission as well, which a patch already covers.
+- **Why:** the model reads text anyone can write, so the part that changes the cluster must not depend on it. Separate identities mean a mistake or a manipulated answer in the agent can't change anything, and the fixer's own checks mean a tampered database row can only cause a refusal, not an unexpected change.
+- **Cost:**
+  - Two programs to deploy and watch.
+  - A fix approved while the fixer is down is refused once its 30 minutes are up, and has to be proposed again.
+  - Anyone who can write to the database can still approve a fix that passes every check, which the Phase 2 plan accepts until Phase 3.
+  - A fix that fails partway (no answer from Kubernetes) is left for a person, never retried.

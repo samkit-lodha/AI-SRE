@@ -1,5 +1,11 @@
-# The agent's identity. It can read workloads, events and logs in the shop namespace, and nothing else:
-# no changes, no Secrets, no ConfigMaps and no other namespaces.
+# Two identities, one for each program.
+#
+# The investigator (the agent) can read workloads, events and logs in the shop namespace, and nothing
+# else: no changes, no Secrets, no ConfigMaps and no other namespaces.
+#
+# The fixer can change deployments in the shop namespace, and read their ReplicaSets, which hold the
+# earlier versions a rollback returns to. It can't create or delete anything, read logs, Secrets or
+# ConfigMaps, or touch any other namespace. Scaling is a change to the deployment, so it needs nothing more.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -37,3 +43,36 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: investigator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fixer
+  namespace: sre
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fixer
+  namespace: shop
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, patch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fixer
+  namespace: shop
+subjects:
+  - kind: ServiceAccount
+    name: fixer
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fixer

@@ -86,6 +86,7 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
             who = f" by {row['decided_by']}" if row["decided_by"] else ""
             why = f": {row['reason']}" if row["reason"] else ""
             print(f"{row['decision'].capitalize()}{who} at {row['decided_at'].astimezone():%H:%M}{why}")
+        show_fix_outcome(row)
     cost = (
         row["input_tokens"] * settings.input_price + row["output_tokens"] * settings.output_price
     ) / 1_000_000
@@ -96,6 +97,40 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
         f"{row['input_tokens']} input and {row['output_tokens']} output tokens, ${cost:.4f}. "
         f"Finished {since_alert:.0f} s after the alert started."
     )
+
+
+def show_fix_outcome(row: dict) -> None:
+    """What the fixer did with an approved fix."""
+    status = row["fix_status"]
+    if status == "applied":
+        after = row["fix_after"]
+        now = f" It is now at revision {after['revision']}, with {after['replicas']} pods." if after else ""
+        print(f"Applied at {row['fixed_at'].astimezone():%H:%M} by {row['fixer']}.{now}")
+    elif status == "refused":
+        print(f"Refused by the fixer, so nothing was changed: {row['fix_reason']}")
+    elif status == "failed":
+        print(f"Applying it failed: {row['fix_reason']}")
+    elif status == "applying":
+        print("The fixer is applying it now.")
+    elif row["decision"] == "approved":
+        print("Waiting for the fixer.")
+
+
+def show_changes(connection: psycopg.Connection) -> None:
+    rows = store.changes(connection)
+    if not rows:
+        print("The fixer hasn't handled any approved fix yet.")
+    for row in rows:
+        print(
+            f"{row['investigation_id']:>4}  {row['started_at'].astimezone():%d %b %H:%M}  "
+            f"{row['status'].upper():<8}  {row['change'] or row['action']}"
+        )
+        print(
+            f"      Approved by {row['decided_by']} at {row['decided_at'].astimezone():%H:%M},"
+            f" handled by {row['fixer']}"
+        )
+        if row["reason"]:
+            print(f"      {row['reason']}")
 
 
 def show_recent(connection: psycopg.Connection) -> None:
@@ -168,7 +203,10 @@ def approve(connection: psycopg.Connection, investigation_id: int, without_askin
         store.decide(connection, investigation_id, approved=True, by=person())
     except store.NotDecided as error:
         sys.exit(f"Not approved. {error}")
-    print(f"Approved by {person()}. The agent carries on with it within a few seconds.")
+    print(
+        f"Approved by {person()}. The fixer checks it again and applies it within a few seconds."
+        f" See the result with `sre show {investigation_id}`."
+    )
 
 
 def reject(connection: psycopg.Connection, investigation_id: int, reason: str) -> None:
@@ -244,13 +282,16 @@ def main() -> None:
     stop = commands.add_parser("pause", help="stop all fixes until `sre unpause`: none approved or applied")
     stop.add_argument("reason", help="why, for the record")
     commands.add_parser("unpause", help="allow fixes again")
+    commands.add_parser("changes", help="list what the fixer did with each approved fix, newest first")
     args = parser.parse_args()
     settings = Settings()
 
-    if args.command in ("pending", "approve", "reject", "pause", "unpause"):
+    if args.command in ("pending", "approve", "reject", "pause", "unpause", "changes"):
         with database(settings) as connection:
             if args.command == "pending":
                 show_pending(connection)
+            elif args.command == "changes":
+                show_changes(connection)
             elif args.command == "approve":
                 approve(connection, args.investigation, args.yes)
             elif args.command == "reject":

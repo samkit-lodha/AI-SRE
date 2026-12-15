@@ -1,0 +1,47 @@
+# The fixer applies fixes that a person approved. It runs from the agent's image, but as its own
+# program with its own identity (see permissions.yaml). It gets no Bedrock key and no webhook token:
+# it never calls the model and never receives alerts. All it needs is the database.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sre-fixer
+  namespace: sre
+spec:
+  # One fixer only, so fixes are applied one at a time. At startup it marks any fix it left half-done.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sre-fixer
+  template:
+    metadata:
+      labels:
+        app: sre-fixer
+    spec:
+      serviceAccountName: fixer
+      # Time to finish the fix in hand after being asked to stop.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sre-fixer
+          image: sre-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, sre_agent.fixer]
+          env:
+            - name: SRE_DATABASE_URL
+              value: postgresql://sre:local-only@postgres/sre
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              memory: 384Mi

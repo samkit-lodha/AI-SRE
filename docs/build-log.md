@@ -2,6 +2,46 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 6: the fixer
+
+**What changed**
+
+- A second program, the fixer, applies approved fixes (decision 18). It runs as its own deployment, `sre-fixer`, from the agent's image, with its own identity `sre/fixer`. That identity can read and patch deployments in `shop` and read their ReplicaSets. Nothing else. It gets no Bedrock key and no webhook token.
+- Each approved fix gets one row in a new `fixes` table before anything is sent, so it is handled at most once. The row is the audit record: the exact patch, the service before and after, the outcome and why, and the identity Kubernetes reported for the fixer.
+- Before changing anything, the fixer checks the fix again itself:
+  - approved by a person, in time;
+  - fixes not paused;
+  - the alert still firing;
+  - the alert's own service, with no change from the fixer in 10 minutes;
+  - the service unchanged since the proposal;
+  - within the limits;
+  - described afresh, word for word what was approved.
+- Then Kubernetes tries the change as a dry run, and only then is it made. The patch starts with a test of the deployment's version, so Kubernetes refuses it if the deployment changed after the checks.
+- New command `sre changes` lists every approved fix and what became of it. `sre show N` ends with the fix's outcome. Investigations get three new statuses: `fix_applied`, `fix_refused` and `fix_failed`.
+- `make agent` deploys the fixer too.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Its permissions are tested (the plan's check) | 28 checks ask the cluster what each identity may do. The fixer may read and patch deployments in `shop` and read ReplicaSets. It may not patch deployments in `sre`, `monitoring` or `kube-system`. It may not create, delete or replace deployments, touch pods, logs, Secrets, ConfigMaps, Services or roles, or patch nodes. The investigator may not change anything. Real requests as each identity agreed: a dry-run patch of `sre/sre-agent` as the fixer was forbidden, and so was patching `shop` as the investigator |
+| Unapproved, expired, stale or out-of-limit fixes are refused (the plan's check) | 23 new tests against a real database and a fake Kubernetes. Undecided, rejected and expired fixes are never taken, and are refused even when handed over directly. Twelve other reasons each lead to a refusal: approved too late, too late to apply, paused, alert cleared, another service, changed in the last 10 minutes, an unknown action, scaled since, released since, outside the limits, a description that doesn't match, and a dry run Kubernetes refuses. None of them sends a change for real. A pause that starts during the checks still stops the change |
+| Expired, live | The fixer's first act was to refuse the two approvals left over from steps 3 and 5 (65 and 72): "Its 30 minutes ran out before it could be applied" |
+| A. Bad release, applied | Proposal 73 came 24 s after the alert: "Roll shop back from revision 94 to revision 93: image shop:1.1.0 -> shop:1.0.0". The fixer took it 1.7 s after approval and applied it in 0.6 s. `shop` was back on `shop:1.0.0` as revision 95, and the alert cleared |
+| B. Out of memory 2 minutes later, refused | Proposal 74 (roll back to the 256Mi limit) was refused: "The fixer changed shop 1 min ago, for investigation 73. At most one change per service every 10 minutes." The limit stayed at 96Mi |
+| C. Traffic surge, paused | With the fixer stopped, proposal 75 ("Scale shop from 2 to 4 pods") was approved, then fixes were paused. The fixer, started again, refused it: "Fixes are paused by samkitlodha since 15:24". Still 2 pods |
+| D. Bad config, stale | With the fixer stopped, proposal 76 (roll back to `shop-config-v1`) was approved, then `shop` was scaled to 3 pods by hand. The fixer refused it: "shop has changed since the fix was proposed: pods 2 -> 3". Nothing was changed |
+| Tests | 190 pass: 55 against a real database, 28 against the cluster |
+| Cost | $0.0063 for the four investigations. The fixer calls no model |
+
+Afterwards no alert was firing, no fix was pending, and LangGraph held no saved state.
+
+**Surprises**
+
+- A rollback doesn't bring back the old revision number. Rolling back from 94 to 93 made revision 95, because Kubernetes reuses revision 93's ReplicaSet under the next number. The audit record shows 94 before and 95 after.
+- `kubectl auth can-i --list` shows that the fixer can also read `clustertrustbundles`. That is a Kubernetes default that lets every identity read public CA certificates. It is not one of our grants.
+- A JSON patch can test a field before changing anything. A dry run confirmed that Kubernetes refuses a patch whose `resourceVersion` test fails, so the fixer changes only the version it checked.
+
 ## 2026-12-15: Phase 2, step 5: approval commands
 
 **What changed**

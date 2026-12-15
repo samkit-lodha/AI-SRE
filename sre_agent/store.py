@@ -335,8 +335,11 @@ def carried_on(connection: Connection, investigation_id: int, error: str | None 
             "UPDATE approvals SET resumed_at = now() WHERE investigation_id = %s", (investigation_id,)
         )
         if error:
+            # What the fixer did with an approved fix matters more, so its status is kept.
             connection.execute(
-                "UPDATE investigations SET status = 'failed', error = %s WHERE id = %s",
+                "UPDATE investigations SET error = %s,"
+                " status = CASE WHEN status IN ('fix_applied', 'fix_refused', 'fix_failed') THEN status"
+                " ELSE 'failed' END WHERE id = %s",
                 (error[:1000], investigation_id),
             )
 
@@ -373,9 +376,12 @@ _SUMMARY = (
     " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
     " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts,"
     " p.proposal, p.expires_at, p.expires_at - now() AS time_left,"
-    " p.decision, p.decided_by, p.decided_at, p.reason"
+    " p.decision, p.decided_by, p.decided_at, p.reason,"
+    " f.status AS fix_status, f.reason AS fix_reason, f.fixer, f.finished_at AS fixed_at,"
+    " f.after AS fix_after"
     " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
     " LEFT JOIN approvals p ON p.investigation_id = v.id"
+    " LEFT JOIN fixes f ON f.investigation_id = v.id"
 )
 
 
@@ -387,6 +393,17 @@ def recent(connection: Connection, limit: int = 15) -> list[dict]:
 def load(connection: Connection, investigation_id: int) -> dict | None:
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(f"{_SUMMARY} WHERE v.id = %s", (investigation_id,)).fetchone()
+
+
+def changes(connection: Connection, limit: int = 15) -> list[dict]:
+    """The fixer's audit record, newest first: every approved fix, and what became of it."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            "SELECT f.*, p.proposal ->> 'change' AS change, p.decided_by, p.decided_at"
+            " FROM fixes f JOIN approvals p USING (investigation_id)"
+            " ORDER BY f.started_at DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
 
 
 def load_calls(connection: Connection, investigation_id: int) -> list[dict]:
