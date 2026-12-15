@@ -2,6 +2,34 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 5: approval commands
+
+**What changed**
+
+- New commands (decision 17):
+  - `sre pending` lists fixes waiting for a decision. Each shows the change as code described it, the cause, the model's reasons, and the time left.
+  - `sre approve N` shows the fix again and needs a typed "yes", or `--yes` without a terminal.
+  - `sre reject N "reason"` records why.
+  - `sre pause "reason"` and `sre unpause` turn the stop switch on and off.
+- Every decision and pause records who made it and when. Pauses are kept in a new `pauses` table, one open at a time.
+- Recording a decision now says why it was refused: no proposal, already decided (and by whom), too late, or fixes paused. An approval that would be refused says so before asking for "yes".
+- The time left to decide comes from the database's clock. The Mac's clock differs slightly from the database's, which showed "30 min left" right after a proposal.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Rejecting leaves everything unchanged (the plan's check) | Bad release, proposal 71. Deployment before: revision 92, 2 pods, `shop:1.1.0`, 256Mi. After `sre reject`: the same. The agent carried on 1.7 s later, and the saved state was deleted |
+| The stop switch | During `sre pause`, `sre approve 71 --yes` was refused with who paused, when and why. Rejecting still worked |
+| Approving | A second proposal (72, from `sre investigate`): without a terminal, `sre approve 72` showed the fix and refused without `--yes`. With `--yes`, it was recorded with the login name, and the agent carried on. Nothing was applied, because the fixer comes in step 6 |
+| Tests | 139 pass, 32 of them against a real database. New ones: the typed "yes", refusals explained before asking, pause and unpause, rejecting during a pause, the pending list, and who and why are recorded |
+| Cost | $0.0031 for the two investigations |
+
+**Surprises**
+
+- In the new tests, a pause left over from one test blocked approvals in the next, until the test setup emptied the new table too.
+- Investigation 72 had one quote refused by the evidence check, because it joined separate fields into one. The diagnosis still had enough checked quotes, so it was accepted.
+
 ## 2026-12-15: Phase 2, step 4: fix proposals
 
 **What changed**

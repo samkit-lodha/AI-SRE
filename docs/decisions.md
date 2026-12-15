@@ -150,3 +150,11 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** asking for the fix inside the diagnosis, which would mix two checks in one answer; continuing the whole investigation conversation, which costs several times as many tokens and adds no facts the proposal needs; letting the model name the service or describe the change itself, which would let text from logs reach what a person approves.
 - **Why:** a person must be able to trust that the change described is the change made. The model's part is the judgement: which action, and how big. Everything that can be checked mechanically is checked in code.
 - **Cost:** one extra model call per diagnosed incident, two if the first proposal is refused. A fix outside the three actions can't be proposed at all. Such incidents go to a person with the model's reason.
+
+## 17. Approving in a terminal, and a pause that refuses rather than holds
+
+- **Date:** 2026-12-15
+- **Chosen:** `sre pending` lists proposed fixes. `sre approve N` shows the fix again and asks the person to type "yes". Without a terminal, it needs `--yes`. `sre reject N "reason"` needs a reason. Both record who decided and when, using the computer's login name. `sre pause "reason"` stops every fix until `sre unpause`. While paused, approving is refused, and the fixer (step 6) will refuse fixes approved before the pause. Rejecting is always allowed, because it changes nothing. Every pause is kept with who started and ended it. An approval that would be refused says why before asking.
+- **Rejected:** a single keypress such as "y", which is too easy to give by habit; a pause that holds approved fixes and applies them later, which could change the cluster long after the situation had moved on; a pause that also stops investigations, which would hide what the agent would have done.
+- **Why:** approving changes a running service, so it should take a deliberate act. During an outage, someone must be able to stop all automatic changes with one command, and be sure nothing happens behind their back once they do.
+- **Cost:** the login name is not a proper identity. Anyone with database access can record any name, as the Phase 2 plan accepts until Phase 3. A fix approved just before a pause is not applied, and has to be proposed again.

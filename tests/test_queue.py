@@ -200,8 +200,9 @@ def test_a_proposed_fix_waits_30_minutes_for_a_decision(connection):
 
 def test_a_decision_is_recorded_once(connection):
     investigation = awaiting(connection)
-    assert store.decide(connection, investigation, approved=False, by="sam", reason="not now") is True
-    assert store.decide(connection, investigation, approved=True, by="sam") is False
+    store.decide(connection, investigation, approved=False, by="sam", reason="not now")
+    with pytest.raises(store.NotDecided, match="already rejected by sam"):
+        store.decide(connection, investigation, approved=True, by="kim")
     assert statuses(connection) == ["rejected"]
     assert approval(connection, investigation)[:3] == ("rejected", "sam", "not now")
     assert store.next_decision(connection) == store.Decision(investigation, "rejected", "sam", "not now")
@@ -211,7 +212,8 @@ def test_only_a_proposed_fix_can_be_decided_on(connection):
     store.receive(connection, parse(payload()))
     job = store.take_job(connection, "m", 20)
     store.finish(connection, job.investigation_id, Investigation(DIAGNOSED, [], [], 5, 1, 0.1))
-    assert store.decide(connection, job.investigation_id, approved=True, by="sam") is False
+    with pytest.raises(store.NotDecided, match="no proposed fix"):
+        store.decide(connection, job.investigation_id, approved=True, by="sam")
     assert statuses(connection) == ["diagnosed"]
 
 
@@ -219,7 +221,8 @@ def test_a_proposed_fix_nobody_decided_on_in_time_expires(connection):
     investigation = awaiting(connection)
     connection.execute("UPDATE approvals SET expires_at = now() - interval '1 second'")
     # Too late even before the worker notices.
-    assert store.decide(connection, investigation, approved=True, by="sam") is False
+    with pytest.raises(store.NotDecided, match="ran out"):
+        store.decide(connection, investigation, approved=True, by="sam")
     assert store.close_undecided(connection) == 1
     assert statuses(connection) == ["expired"]
     assert store.next_decision(connection).decision == "expired"
@@ -231,7 +234,33 @@ def test_a_proposed_fix_is_cancelled_when_its_alert_clears(connection):
     store.resolve_alert(connection, "f1")
     assert store.close_undecided(connection) == 1
     assert statuses(connection) == ["cancelled"]
-    assert store.decide(connection, investigation, approved=True, by="sam") is False
+    with pytest.raises(store.NotDecided, match="already cancelled"):
+        store.decide(connection, investigation, approved=True, by="sam")
+
+
+def test_a_pause_stops_approvals_but_not_rejections(connection):
+    first, second = awaiting(connection, "f1"), awaiting(connection, "f2", service="cart")
+    assert store.pause(connection, "kim", "investigating the database") is True
+    assert store.pause(connection, "sam", "again") is False  # one pause at a time
+    with pytest.raises(store.NotDecided, match="paused by kim since .*: investigating the database"):
+        store.decide(connection, first, approved=True, by="sam")
+    store.decide(connection, second, approved=False, by="sam", reason="not during a pause")
+    assert statuses(connection) == ["awaiting_approval", "rejected"]
+
+    assert store.unpause(connection, "kim") is True
+    assert store.unpause(connection, "kim") is False
+    store.decide(connection, first, approved=True, by="sam")
+    assert statuses(connection) == ["approved", "rejected"]
+    # Every pause is kept, with who started and ended it.
+    assert connection.execute("SELECT paused_by, unpaused_by FROM pauses").fetchall() == [("kim", "kim")]
+
+
+def test_pending_lists_only_undecided_fixes_oldest_first(connection):
+    first, second, third = (awaiting(connection, f"f{n}", service=f"s{n}") for n in range(3))
+    store.decide(connection, second, approved=False, by="sam", reason="no")
+    connection.execute("UPDATE approvals SET expires_at = now() WHERE investigation_id = %s", (third,))
+    [item] = store.pending(connection)
+    assert (item["id"], item["proposal"], item["root_cause"]) == (first, FIX, "x")
 
 
 def test_each_decision_is_carried_out_once_oldest_first(connection):

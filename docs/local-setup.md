@@ -97,6 +97,20 @@ uv run sre show 7 --steps   # also every tool result the agent saw
 uv run sre investigate      # investigate a firing alert again, from this machine
 ```
 
+## Decide on a proposed fix
+
+When the agent finds a cause, it proposes one fix and waits up to 30 minutes for a person. Nothing changes without an approval. With `make connect` running:
+
+```sh
+uv run sre pending                     # fixes waiting for a decision
+uv run sre approve 7                   # shows the fix again, then asks you to type yes
+uv run sre reject 7 "a deploy is due"  # nothing will be changed
+uv run sre pause "database outage"     # stop every fix, until:
+uv run sre unpause
+```
+
+Your login name is recorded with each decision. Fixes are applied from Phase 2, step 6 onward.
+
 To watch the agent work:
 
 ```sh

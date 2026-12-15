@@ -196,22 +196,98 @@ def finish(connection: Connection, investigation_id: int, investigation: Investi
             )
 
 
-def decide(connection: Connection, investigation_id: int, approved: bool, by: str, reason: str = "") -> bool:
-    """Record a person's decision on a proposed fix. Returns False if there is nothing to decide:
-    no proposal, a decision already made, or too late."""
+class NotDecided(Exception):
+    """Why a decision on a proposed fix could not be recorded."""
+
+
+def refusal(connection: Connection, investigation_id: int, approved: bool, lock: bool = False) -> str | None:
+    """Why a decision can't be recorded now, or None if it can: there is no proposal, it has already
+    been decided, the time ran out, or, for an approval, fixes are paused. A rejection is allowed
+    even during a pause, because it changes nothing."""
+    row = connection.execute(
+        "SELECT decision, decided_by, expires_at <= now() FROM approvals WHERE investigation_id = %s"
+        + (" FOR UPDATE" if lock else ""),
+        (investigation_id,),
+    ).fetchone()
+    if row is None:
+        return f"Investigation {investigation_id} has no proposed fix."
+    decided, decided_by, late = row
+    if decided:
+        return f"Investigation {investigation_id} was already {decided}" + (
+            f" by {decided_by}." if decided_by else "."
+        )
+    if late:
+        return f"The {DECISION_MINUTES} minutes to decide on investigation {investigation_id} ran out."
+    if approved and (pause := current_pause(connection)):
+        return (
+            f"Fixes are paused by {pause.by} since {pause.at.astimezone():%H:%M}: {pause.reason}."
+            " Nothing can be approved until someone runs `sre unpause`."
+        )
+    return None
+
+
+def decide(connection: Connection, investigation_id: int, approved: bool, by: str, reason: str = "") -> None:
+    """Record a person's decision on a proposed fix, with their name and the time. Raises NotDecided
+    with the reason if it can't be recorded."""
     decision = "approved" if approved else "rejected"
     with connection.transaction():
         # The row lock makes this and close_undecided wait for each other, so only one of them wins.
-        decided = connection.execute(
+        if problem := refusal(connection, investigation_id, approved, lock=True):
+            raise NotDecided(problem)
+        connection.execute(
             "UPDATE approvals SET decision = %s, decided_by = %s, decided_at = now(), reason = %s"
-            " WHERE investigation_id = %s AND decision IS NULL AND expires_at > now()",
+            " WHERE investigation_id = %s",
             (decision, by, reason or None, investigation_id),
+        )
+        connection.execute(
+            "UPDATE investigations SET status = %s WHERE id = %s", (decision, investigation_id)
+        )
+
+
+def pending(connection: Connection) -> list[dict]:
+    """Proposed fixes still waiting for a decision, oldest first."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            "SELECT v.id, i.alert, v.diagnosis ->> 'root_cause' AS root_cause, p.proposal,"
+            " p.requested_at, p.expires_at, p.expires_at - now() AS time_left"
+            " FROM approvals p JOIN investigations v ON v.id = p.investigation_id"
+            " JOIN incidents i ON i.id = v.incident_id"
+            " WHERE p.decision IS NULL AND p.expires_at > now() ORDER BY p.requested_at, v.id"
+        ).fetchall()
+
+
+@dataclass(frozen=True)
+class Pause:
+    by: str
+    at: datetime
+    reason: str
+
+
+def current_pause(connection: Connection) -> Pause | None:
+    row = connection.execute(
+        "SELECT paused_by, paused_at, reason FROM pauses WHERE unpaused_at IS NULL"
+    ).fetchone()
+    return Pause(*row) if row else None
+
+
+def pause(connection: Connection, by: str, reason: str) -> bool:
+    """Stop all fixes. Returns False if they were already paused."""
+    return bool(
+        connection.execute(
+            "INSERT INTO pauses (paused_by, reason) VALUES (%s, %s)"
+            " ON CONFLICT ((true)) WHERE unpaused_at IS NULL DO NOTHING",
+            (by, reason),
         ).rowcount
-        if decided:
-            connection.execute(
-                "UPDATE investigations SET status = %s WHERE id = %s", (decision, investigation_id)
-            )
-    return bool(decided)
+    )
+
+
+def unpause(connection: Connection, by: str) -> bool:
+    """Allow fixes again. Returns False if they weren't paused."""
+    return bool(
+        connection.execute(
+            "UPDATE pauses SET unpaused_by = %s, unpaused_at = now() WHERE unpaused_at IS NULL", (by,)
+        ).rowcount
+    )
 
 
 def close_undecided(connection: Connection) -> int:
@@ -296,7 +372,8 @@ _SUMMARY = (
     "SELECT v.*, i.alert, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
     " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
     " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts,"
-    " p.proposal, p.expires_at, p.decision, p.decided_by, p.decided_at, p.reason"
+    " p.proposal, p.expires_at, p.expires_at - now() AS time_left,"
+    " p.decision, p.decided_by, p.decided_at, p.reason"
     " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
     " LEFT JOIN approvals p ON p.investigation_id = v.id"
 )

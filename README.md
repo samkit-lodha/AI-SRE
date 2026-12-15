@@ -41,6 +41,7 @@ make up                          # create the local environment
 uv run faults inject bad-deploy  # break the sample app
 uv run faults alerts             # see the alert fire
 uv run sre show                  # see the agent's diagnosis (needs `make connect`)
+uv run sre pending               # see the fix it proposes, then approve or reject it
 uv run faults reset              # restore it
 ```
 

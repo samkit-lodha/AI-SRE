@@ -1,8 +1,12 @@
-"""Investigate an alert, check the agent's connections, or run one of its tools by hand."""
+"""Investigate an alert, decide on proposed fixes, check the agent's connections, or run one of its
+tools by hand."""
 
 import argparse
+import getpass
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpx
 import psycopg
@@ -104,6 +108,77 @@ def show_recent(connection: psycopg.Connection) -> None:
         print(f"{row['id']:>4}  {when}  {row['status']:<17} {row['alert']:<19} {cause[:90]}")
 
 
+@contextmanager
+def database(settings: Settings) -> Iterator[psycopg.Connection]:
+    try:
+        with db.connect(settings) as connection:
+            connection.autocommit = True
+            yield connection
+    except psycopg.OperationalError as error:
+        sys.exit(f"Could not reach the database. Is `make connect` running?\n{error}")
+
+
+def person() -> str:
+    """Who is running the command. It is recorded with every decision and pause."""
+    return getpass.getuser()
+
+
+def show_pause(connection: psycopg.Connection) -> None:
+    if pause := store.current_pause(connection):
+        print(
+            f"FIXES ARE PAUSED by {pause.by} since {pause.at.astimezone():%d %b %H:%M}: {pause.reason}\n"
+            "Nothing can be approved or applied until someone runs `sre unpause`.\n"
+        )
+
+
+def show_proposal(item: dict) -> None:
+    """A proposed fix, as a person needs it to decide. The first line is written by code."""
+    fix = item["proposal"]
+    minutes = max(0, item["time_left"].total_seconds() // 60)  # by the database's clock, which set it
+    print(
+        f"Investigation {item['id']}: {item['alert']} on {fix['service']}, {minutes:.0f} min left to decide"
+    )
+    print(f"  Fix:      {fix['change']}")
+    print(f"  Cause:    {item['root_cause']}")
+    print(f"  Why:      {fix['reason']}")
+    print(f"  Expected: {fix['expected']}")
+
+
+def show_pending(connection: psycopg.Connection) -> None:
+    show_pause(connection)
+    waiting = store.pending(connection)
+    if not waiting:
+        print("No fixes are waiting for a decision.")
+    for item in waiting:
+        show_proposal(item)
+        print(f'  sre approve {item["id"]}   or   sre reject {item["id"]} "why not"\n')
+
+
+def approve(connection: psycopg.Connection, investigation_id: int, without_asking: bool) -> None:
+    if problem := store.refusal(connection, investigation_id, approved=True):
+        sys.exit(f"Not approved. {problem}")
+    row = store.load(connection, investigation_id)
+    show_proposal(row | {"root_cause": row["diagnosis"]["root_cause"]})
+    if not without_asking:
+        if not sys.stdin.isatty():
+            sys.exit("Not approved. Run it in a terminal to be asked, or add --yes.")
+        if input("\nApprove this change? Type yes to approve: ").strip().lower() != "yes":
+            sys.exit("Not approved. Nothing was changed.")
+    try:
+        store.decide(connection, investigation_id, approved=True, by=person())
+    except store.NotDecided as error:
+        sys.exit(f"Not approved. {error}")
+    print(f"Approved by {person()}. The agent carries on with it within a few seconds.")
+
+
+def reject(connection: psycopg.Connection, investigation_id: int, reason: str) -> None:
+    try:
+        store.decide(connection, investigation_id, approved=False, by=person(), reason=reason)
+    except store.NotDecided as error:
+        sys.exit(f"Not rejected. {error}")
+    print(f"Rejected by {person()}. Nothing will be changed, and the incident stays with a person.")
+
+
 def run_investigation(settings: Settings, name: str | None) -> None:
     """Investigate an alert that is firing now, and save every step."""
     try:
@@ -159,8 +234,37 @@ def main() -> None:
     run = commands.add_parser("tool", help="run one tool, for example: sre tool get_logs service=shop")
     run.add_argument("name", choices=TOOLS)
     run.add_argument("arguments", nargs="*", metavar="name=value")
+    commands.add_parser("pending", help="list the proposed fixes waiting for a decision")
+    yes = commands.add_parser("approve", help="approve a proposed fix, after seeing it once more")
+    yes.add_argument("investigation", type=int)
+    yes.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    no = commands.add_parser("reject", help="reject a proposed fix; nothing will be changed")
+    no.add_argument("investigation", type=int)
+    no.add_argument("reason", help="why, for the record")
+    stop = commands.add_parser("pause", help="stop all fixes until `sre unpause`: none approved or applied")
+    stop.add_argument("reason", help="why, for the record")
+    commands.add_parser("unpause", help="allow fixes again")
     args = parser.parse_args()
     settings = Settings()
+
+    if args.command in ("pending", "approve", "reject", "pause", "unpause"):
+        with database(settings) as connection:
+            if args.command == "pending":
+                show_pending(connection)
+            elif args.command == "approve":
+                approve(connection, args.investigation, args.yes)
+            elif args.command == "reject":
+                reject(connection, args.investigation, args.reason)
+            elif args.command == "pause":
+                if store.pause(connection, person(), args.reason):
+                    print("All fixes are paused. None can be approved or applied until `sre unpause`.")
+                else:
+                    show_pause(connection)
+            elif store.unpause(connection, person()):
+                print("Fixes are allowed again. Each one still needs a person's approval.")
+            else:
+                print("Fixes weren't paused.")
+        return
 
     if args.command == "investigate":
         try:
