@@ -27,7 +27,24 @@ FIRST_CALLS: tuple[tuple[str, dict], ...] = (
     ("get_metric", {"metric": "latency_p95"}),
     ("get_logs", {"level": "errors"}),
 )
+# What an engineer would also look at first for each kind of alert, like the first steps of a runbook.
+FIRST_CALLS_FOR: dict[str, tuple[tuple[str, dict], ...]] = {
+    "HighLatency": (
+        ("get_metric", {"metric": "connection_pool_use"}),
+        ("get_metric", {"metric": "connection_wait"}),
+        ("get_metric", {"metric": "cpu"}),
+        ("get_metric", {"metric": "ready_replicas"}),
+    ),
+    "ContainerOOMKilled": (("get_metric", {"metric": "memory"}),),
+    # A crash-looping container's own logs restart with it, so read the copy that crashed.
+    "PodCrashLooping": (("get_logs", {"level": "errors", "previous": True}),),
+}
 MAX_REJECTED_ANSWERS = 2
+
+
+def first_calls(alert: Alert) -> tuple[tuple[str, dict], ...]:
+    return FIRST_CALLS + FIRST_CALLS_FOR.get(alert.name, ())
+
 
 SYSTEM = f"""\
 You are a site reliability engineer finding the root cause of one Kubernetes alert. You can only read.
@@ -41,6 +58,8 @@ usual ones. If things are normal now, answer inconclusive, even if something wen
 in the logs, a reason for a crash, or a metric that moved.
 - Not every problem comes from a change to the service. Check whether demand or resource use moved at the \
 same time as the symptom.
+- If demand or resource use explains the symptom, find the limit that was reached, such as the number of \
+pods, CPU, memory or database connections, and how close to it the service is.
 - If things were normal for a while after a change, the change probably isn't the cause.
 - Only call a tool to answer a specific question. Stop when you know the cause and the mechanism; you \
 don't need to check everything.
@@ -53,6 +72,8 @@ and keep it to one short unbroken piece, such as one field. Don't join separate 
 exact error or number. A revision number alone means nothing to the reader.
 - Write those names and values into the root cause itself, not only into the quotes: for example the exact \
 key, setting or value an error message names, rather than a general description of it.
+- When a limit was reached, name it with its numbers, for example how many pods there are, how full they \
+are and how much demand rose, so the reader knows what to change.
 - If the evidence doesn't establish one cause, or the problem isn't there any more, answer inconclusive. \
 That is better than a guess.
 
@@ -128,10 +149,12 @@ def investigate(
         on_call(call)
         return call
 
+    first = first_calls(alert)
+
     def gather(state: State) -> dict:
         calls = [
             call_tool(name, {"service": alert.service} | extra, number)
-            for number, (name, extra) in enumerate(FIRST_CALLS, 1)
+            for number, (name, extra) in enumerate(first, 1)
         ]
         sections = [
             f"Time now: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
@@ -144,7 +167,7 @@ def investigate(
         return {"calls": calls, "messages": [{"role": "user", "content": [{"text": "\n\n".join(sections)}]}]}
 
     def out_of_budget(state: State) -> bool:
-        chosen = len(state["calls"]) - len(FIRST_CALLS)
+        chosen = len(state["calls"]) - len(first)
         return chosen >= max_tool_calls or time.monotonic() - started >= max_seconds
 
     def think(state: State) -> dict:
@@ -173,7 +196,7 @@ def investigate(
                 rejected += accepted is None
                 is_error = accepted is None
                 text = f"Not accepted. {' '.join(found)} Call {SUBMIT} again." if is_error else "Accepted."
-            elif len(state["calls"]) + len(calls) - len(FIRST_CALLS) >= max_tool_calls:
+            elif len(state["calls"]) + len(calls) - len(first) >= max_tool_calls:
                 text, is_error = f"The limit on tool calls is reached. Call {SUBMIT}.", True
             else:
                 number = len(state["calls"]) + len(calls) + 1

@@ -140,6 +140,28 @@ def test_tool_schemas_are_plain():
     assert "$ref" not in text and "$defs" not in text
 
 
+def test_each_kind_of_alert_gets_its_own_first_checks():
+    def first(name: str) -> list:
+        return agent.first_calls(Alert("f", {"alertname": name}, {}, datetime(2026, 1, 1, tzinfo=UTC)))
+
+    assert first("HighErrorRate") == agent.FIRST_CALLS
+    assert ("get_metric", {"metric": "connection_pool_use"}) in first("HighLatency")
+    assert ("get_metric", {"metric": "memory"}) in first("ContainerOOMKilled")
+    assert ("get_logs", {"level": "errors", "previous": True}) in first("PodCrashLooping")
+    for extras in agent.FIRST_CALLS_FOR.values():
+        for name, arguments in extras:
+            TOOLS[name].arguments.model_validate({"service": "shop"} | arguments)
+
+
+def test_extra_first_checks_dont_use_up_the_models_tool_calls(fake_tools):
+    labels = {"alertname": "HighLatency", "service": "shop"}
+    latency = Alert("f", labels, {}, datetime(2026, 1, 1, tzinfo=UTC))
+    model = ScriptedModel([("get_logs", {"minutes": 1})], [(agent.SUBMIT, GOOD)])
+    result = agent.investigate(latency, model, None, 1, 60)
+    assert len(result.calls) == len(agent.first_calls(latency)) + 1
+    assert model.forced == [None, agent.SUBMIT]
+
+
 def test_a_repeated_call_points_to_the_first_result(fake_tools):
     result = run(ScriptedModel([("get_logs", {})], [("get_logs", {})], [(agent.SUBMIT, GOOD)]))
     first, second = result.calls[-2:]

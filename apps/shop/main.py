@@ -31,6 +31,12 @@ LATENCY = Histogram(
 )
 BUILD_INFO = Gauge("app_build_info", "Running release", ["version"])
 BUILD_INFO.labels(VERSION).set(1)
+# How busy the database connections are, as real services report it. Counters of seconds rather than
+# gauges, so that short bursts between scrapes still show up.
+DB_CONNECTIONS = Gauge("db_pool_connections", "Database connections in the pool")
+DB_CONNECTIONS.set(DB_POOL_SIZE)
+DB_BUSY = Counter("db_pool_busy_seconds", "Time database connections spent running queries")
+DB_WAIT = Counter("db_pool_wait_seconds", "Time requests spent waiting for a free database connection")
 
 app = FastAPI(title="shop", version=VERSION)
 db_pool = asyncio.Semaphore(DB_POOL_SIZE)
@@ -62,8 +68,12 @@ async def observe(request: Request, call_next):
 @app.get("/quote")
 async def quote(sku: str, quantity: int = 1, quote_id: str = ""):
     # Stands in for a database query on a connection pool of fixed size.
+    asked = time.perf_counter()
     async with db_pool:
+        got = time.perf_counter()
+        DB_WAIT.inc(got - asked)
         await asyncio.sleep(DB_QUERY_SECONDS)
+        DB_BUSY.inc(time.perf_counter() - got)
     total = price_for(sku, quantity)
     remember(quote_id or f"{sku}-{time.time_ns()}")
     return {"sku": sku, "quantity": quantity, "total": total, "version": VERSION}

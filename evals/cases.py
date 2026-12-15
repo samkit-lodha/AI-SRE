@@ -67,7 +67,9 @@ CASES = {
             3,
             # Only traffic changes in this test. An early answer blamed a config change and still matched.
             wrong_cause=r"config|rollout|roll(ed)? ?(out|back)|revision|release|new (image|version)",
-            blames_traffic=r"traffic|request rate|requests per second|request volume|\bload\b|demand",
+            blames_traffic=(
+                r"traffic|request rate|requests per second|request volume|requests? spikes?|\bload\b|demand"
+            ),
             finds_detail=(
                 r"replica|capacity|pool|saturat|overload|overwhelm|scal(e|ing)|more than .* can handle"
                 r"|exceed"

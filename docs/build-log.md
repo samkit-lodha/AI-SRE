@@ -2,6 +2,38 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 2: sharper investigation
+
+**What changed**
+
+- The sample app now reports its database connections: how many each pod has (`db_pool_connections`), how long they spend running queries (`db_pool_busy_seconds`), and how long requests wait for a free one (`db_pool_wait_seconds`). The agent reads these as two new metrics: `connection_pool_use` (0 to 1) and `connection_wait` (seconds per request).
+- What the agent checks before the model sees anything now depends on the alert. Slow responses also get connection use, connection wait, CPU and ready pods. A memory failure also gets memory use. A crash loop also gets the logs of the copy that crashed. These checks don't count against the model's 12 tool calls.
+- The prompt now asks for the limit that was reached, with its numbers, whenever demand or resource use explains the symptom.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Six saved Phase 1 cases replayed with the new prompt | All still right, none rejected. The old traffic surge now names the limit: "exceeding the capacity of the two shop pods" |
+| Live test: 3 traffic surges, 1 memory failure, 1 bad config (run `2026-12-15-1129`) | **5 of 5 right**, median 21 s after the alert, 11 tool calls, $0.01 for all five |
+| Do the surges name the limit? | All three name the connection pool at about 100% and requests waiting 2.4 to 3 s for a connection. In Phase 1's final run none named a limit |
+| Tests | 76 pass, 17 of them against a real database |
+
+The three surge answers:
+
+> A sudden traffic surge around 11:30 increased request rate to ~79 rps, exhausting the database connection pool (usage ~100%) and causing requests to wait ~2.4 s for a connection, which raised the p95 latency to ~4.7 s.
+
+> A sudden increase in request rate (~78 rps) saturated the service's database connection pool (usage ~100%), causing requests to wait ~2.5 s for a connection and raising p95 latency to ~4.8 s.
+
+> During request spikes the service's database connection pool reached its limit (usage ~1.0) causing requests to wait up to ~3 s for a connection, which raised p95 latency to >4 s.
+
+**Surprises**
+
+- The rules first marked the third surge wrong, because "request spikes" wasn't on the list of words that blame traffic. It was added, and the run was graded again. Earlier runs grade the same with it.
+- The third surge quoted peaks from the two surges before it. The cases run 10 minutes apart, but the metric tool looks back 30 minutes, so earlier surges were still in view. The cause was the same, so the answer was right, but the test suite in step 9 should keep cases of one kind more than 30 minutes apart.
+- "~79 rps" is the rate the service managed to answer, not the 120 rps sent. Two pods with 4 connections each, at 0.1 s a query, top out at 80 a second, so the answered rate itself shows the limit. No answer said how many pods there were, which the fix in step 4 will need.
+- One replayed bad-release answer added "readiness-probe failures", which nothing in the evidence shows. The cause it named was right.
+
 ## 2026-12-15: Phase 2, step 1: triage and safer intake
 
 **What changed**

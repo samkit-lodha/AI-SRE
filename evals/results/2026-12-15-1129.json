@@ -1,0 +1,119 @@
+{
+  "model": "openai.gpt-oss-120b-1:0",
+  "results": [
+    {
+      "case": "traffic-surge",
+      "investigation": 59,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true,
+        "avoids_wrong_cause": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "A sudden traffic surge around 11:30 increased request rate to ~79\u202frps, exhausting the database connection pool (usage ~100%) and causing requests to wait ~2.4\u202fs for a connection, which raised the p95 latency to ~4.7\u202fs.",
+      "quotes": [
+        "latest...value\":4.6832",
+        "latest...value\":78.88",
+        "latest...value\":0.9976",
+        "latest...value\":2.3681"
+      ],
+      "seconds_investigating": 4.8,
+      "seconds_after_alert": 20.7,
+      "seconds_after_fault": 97.0,
+      "tool_calls": 11,
+      "cost": 0.0012
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 60,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true,
+        "avoids_wrong_cause": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "A sudden increase in request rate (~78 rps) saturated the service's database connection pool (usage ~100%), causing requests to wait ~2.5\u202fs for a connection and raising p95 latency to ~4.8\u202fs.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-15T11:42:19Z\",\"value\":78.72}",
+        "\"latest\":{\"time\":\"2026-12-15T11:42:19Z\",\"value\":0.9976}",
+        "\"latest\":{\"time\":\"2026-12-15T11:42:19Z\",\"value\":2.3385}",
+        "\"latest\":{\"time\":\"2026-12-15T11:42:19Z\",\"value\":4.7419}"
+      ],
+      "seconds_investigating": 5.5,
+      "seconds_after_alert": 20.9,
+      "seconds_after_fault": 96.5,
+      "tool_calls": 11,
+      "cost": 0.0014
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 61,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": false,
+        "finds_detail": true,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "right_by_summary_alone": false,
+      "root_cause": "During request spikes the service's database connection pool reached its limit (usage ~1.0) causing requests to wait up to ~3\u202fs for a connection, which raised p95 latency to >4\u202fs.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-15T11:53:59Z\",\"value\":78.88}",
+        "\"highest\":{\"time\":\"2026-12-15T11:43:29Z\",\"value\":9.419}",
+        "\"highest\":{\"time\":\"2026-12-15T11:41:59Z\",\"value\":0.9972}",
+        "\"highest\":{\"time\":\"2026-12-15T11:31:29Z\",\"value\":2.8989}"
+      ],
+      "seconds_investigating": 6.3,
+      "seconds_after_alert": 21.9,
+      "seconds_after_fault": 97.4,
+      "tool_calls": 11,
+      "cost": 0.0014
+    },
+    {
+      "case": "oom",
+      "investigation": 62,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The deployment revision 80 reduced the container memory limit from 256Mi to 96Mi (rolled out at 2026-12-15T12:04:10Z), but the pod was using ~121Mi memory, exceeding the new limit and triggering OOMKilled.",
+      "quotes": [
+        "\"highest\":{\"time\":\"2026-12-15T11:43:10Z\",\"value\":121.4219}",
+        "\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137"
+      ],
+      "seconds_investigating": 4.3,
+      "seconds_after_alert": 20.8,
+      "seconds_after_fault": 96.4,
+      "tool_calls": 8,
+      "cost": 0.0011
+    },
+    {
+      "case": "bad-config",
+      "investigation": 63,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The new ConfigMap shop-config-v2 sets DB_POOL_SIZE='eight', which cannot be parsed as an integer, causing the shop container to crash on startup.",
+      "quotes": [
+        "ValueError: invalid literal for int() with base 10: 'eight'",
+        "\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\""
+      ],
+      "seconds_investigating": 5.2,
+      "seconds_after_alert": 20.7,
+      "seconds_after_fault": 64.2,
+      "tool_calls": 8,
+      "cost": 0.0012
+    }
+  ]
+}

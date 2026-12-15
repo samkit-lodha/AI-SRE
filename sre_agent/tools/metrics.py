@@ -32,6 +32,15 @@ METRICS = {
     ),
     "cpu": ("CPU cores used by all pods", f"sum(rate(container_cpu_usage_seconds_total{{{_PODS}}}[1m]))"),
     "ready_replicas": ("pods", f"sum(kube_deployment_status_replicas_ready{{{_DEPLOYMENT}}})"),
+    "connection_pool_use": (
+        "share of the service's database connections in use, from 0 to 1, across all pods",
+        f"sum(rate(db_pool_busy_seconds_total{{{_HTTP}}}[1m])) / sum(db_pool_connections{{{_HTTP}}})",
+    ),
+    "connection_wait": (
+        "average seconds a request waits for a free database connection",
+        f"sum(rate(db_pool_wait_seconds_total{{{_HTTP}}}[1m]))"
+        f" / sum(rate(http_requests_total{{{_HTTP}}}[1m]))",
+    ),
 }
 
 
