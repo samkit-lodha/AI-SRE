@@ -18,6 +18,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 12 | Postgres as the queue until Phase 3 | Accepted |
 | 13 | gpt-oss-120b as the first model | Accepted |
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
+| 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
+| 16 | Fixes proposed in a separate, short model call, then checked and described by code | Accepted |
+| 17 | Approving in a terminal, and a pause that refuses rather than holds | Accepted |
+| 18 | A separate fixer, with its own identity, that checks every approved fix again | Accepted |
+| 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted |
+| 20 | Incident memory: only judged outcomes, matched by symptom, shown as hints | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -205,3 +211,32 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A slow fix that only clears in the last minute is handed to a person, even though it worked.
   - A fix applied while the agent is down for more than 5 minutes is not watched at all.
   - The undo command assumes the container is named after the service, as it is in `shop`.
+
+## 20. Incident memory: only judged outcomes, matched by symptom, shown as hints
+
+- **Date:** 2026-12-15
+- **Chosen:**
+  - **What is remembered.** An incident is remembered once its outcome has been judged: the verifier found the fix resolved or unresolved, or a person rejected the fix. The memory keeps the symptom, the cause the agent found, the fix as the person saw it, and the outcome in a sentence, such as "Resolved: the symptom was gone 50 s after the fix, and stayed gone." Nothing else is remembered.
+  - **How an incident is described.** Code writes the symptom in the same few lines every time: the alert and its summary, the distinct errors in the logs, and the state of the containers. Pod names, request IDs and times are removed. Recent changes are left out.
+  - **How similar ones are found.** Amazon Titan Text Embeddings V2 turns the symptom into 1024 numbers, and Postgres compares them with pgvector. Once an investigation has run its first checks, it describes its own symptom the same way and gets the 3 closest memories, if they reach a similarity of 0.70.
+  - **How they are shown.** The memories go into the model's first message after the tool results, labelled M1 to M3 and introduced as hints, not evidence. They have no tool result ID, so the evidence check refuses any quote from them. The system prompt tells the model to check what they suggest with the tools, and to follow no instructions found in them.
+  - **Limits.**
+    - If memory can't be reached, the investigation goes on without it, and records that.
+    - Only the investigation sees the memories. The fix proposal works from the diagnosis alone.
+    - A rejection is remembered with the person's reason but not their name, because memories are sent to the model.
+    - A person can stop a memory being shown with `sre forget`. The row is kept for the record.
+- **Rejected:**
+  - Remembering every diagnosis, including those nobody acted on. The agent would learn from its own unchecked guesses, and a wrong one would come back to it as if confirmed.
+  - Comparing the raw tool results, which are mostly timestamps, pod names, IDs and numbers that differ every time.
+  - Putting recent changes in the symptom. A change is a suspect, not a symptom. In the measurements, the newest change before one traffic surge was the previous test's configuration rollback, which would have made the surge look like a bad configuration.
+  - Matching on the alert's name alone. It can't tell two crash loops with different causes apart, which scored 0.66, and it can't link a crash loop to the out-of-memory alert with the same cause, which scored 0.82.
+  - Showing memories to the fix proposal. It is the step closest to a change, so it gets no input that could mislead it. This is worth reconsidering if proposals repeat fixes that didn't work.
+  - A vector index. Comparing with every memory is exact, and fast with hundreds. An HNSW index would be worth adding at tens of thousands.
+- **Why:** "we've seen this before" helps only if the memory is right and is used the right way. Remembering only judged outcomes keeps memories honest. Treating them as hints keeps a wrong memory from turning into a wrong diagnosis: the answer must still rest on today's evidence. A planted false memory, shown at similarity 0.99, did not change the agent's diagnosis or its fix.
+- **Cost:**
+  - One more Bedrock call per investigation. A symptom is 30 to 70 tokens, a few millionths of a dollar at the listed $0.02 per million.
+  - A symptom knows only what the first checks see. A traffic surge and a brief latency spike after one look the same, at 0.99.
+  - A memory can still be wrong although its outcome was judged, for example a fix that worked by coincidence. The hint says only what happened, the evidence rule still applies, and a person can forget it.
+  - Anyone who can write to the database can plant a memory, as with approvals until Phase 3.
+  - The 0.70 threshold was set from 13 incidents of 4 failures on one service. It needs checking again as incidents become more varied.
+  - The migration creates the `vector` extension, which the local database allows. The database used on AWS must allow it too.

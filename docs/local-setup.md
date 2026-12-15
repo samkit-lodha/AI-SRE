@@ -124,6 +124,18 @@ Once a fix is applied, the agent watches the service for up to 5 minutes. It is 
 uv run sre show 7 --steps   # also every check made after the fix
 ```
 
+## See what the agent remembers
+
+Once a fix is verified, found not to help, or rejected, the incident is remembered. A later investigation of a similar incident is shown up to 3 of these as hints of where to look, never as evidence. `sre show N` lists the ones it was shown.
+
+```sh
+uv run sre memory           # what is remembered, newest first, and how often each was shown
+uv run sre forget 4         # stop showing memory 4, for example because it is wrong
+uv run sre forget --all     # stop showing all of them; asks you to type yes
+```
+
+Forgotten memories stay in the database for the record. Memory needs the Bedrock key, for Amazon Titan Text Embeddings V2. If Bedrock or the database can't be reached, the investigation goes on without memory and records that.
+
 To watch the agent or the fixer work:
 
 ```sh

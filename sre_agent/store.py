@@ -8,6 +8,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from sre_agent import memory
 from sre_agent.agent import Investigation, ToolCall
 from sre_agent.alerts import Alert
 
@@ -176,15 +177,25 @@ def thread(investigation_id: int) -> str:
 
 def finish(connection: Connection, investigation_id: int, investigation: Investigation) -> None:
     """Save what the investigation found. If it proposed a fix, it now waits for a person's decision."""
+    recollection = investigation.recollection
     with connection.transaction():
         connection.execute(
             "UPDATE investigations SET status = %s, diagnosis = %s, input_tokens = %s, output_tokens = %s,"
+            " symptom = %s, embedding = %s::vector, embedding_tokens = %s, recalled = %s,"
             " finished_at = now() WHERE id = %s",
             (
                 "awaiting_approval" if investigation.waiting else investigation.diagnosis.outcome,
                 Jsonb(investigation.diagnosis.model_dump() | {"problems": investigation.problems}),
                 investigation.input_tokens,
                 investigation.output_tokens,
+                recollection and recollection.symptom,
+                recollection and memory.vector(recollection.embedding),
+                recollection.tokens if recollection else 0,
+                Jsonb(
+                    [{"memory": h["memory"], "similarity": h["similarity"]} for h in recollection.hints]
+                    if recollection
+                    else []
+                ),
                 investigation_id,
             ),
         )
@@ -242,6 +253,14 @@ def decide(connection: Connection, investigation_id: int, approved: bool, by: st
         connection.execute(
             "UPDATE investigations SET status = %s WHERE id = %s", (decision, investigation_id)
         )
+        if not approved:
+            # The person's name stays in the approval. The memory is shown to the model, so it says only why.
+            memory.remember(
+                connection,
+                investigation_id,
+                "rejected",
+                f"Rejected by a person: {reason}" if reason else "Rejected by a person, who gave no reason.",
+            )
 
 
 def pending(connection: Connection) -> list[dict]:

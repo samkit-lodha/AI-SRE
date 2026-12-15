@@ -43,6 +43,7 @@ uv run faults alerts             # see the alert fire
 uv run sre show                  # see the agent's diagnosis (needs `make connect`)
 uv run sre pending               # see the fix it proposes, then approve or reject it
 uv run sre changes               # see what the fixer did with each approved fix
+uv run sre memory                # see the past incidents the agent remembers
 uv run faults reset              # restore it
 ```
 

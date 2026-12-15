@@ -2,6 +2,59 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 8: incident memory
+
+**What changed**
+
+- The agent now remembers incidents whose outcome was judged, and shows the most similar ones to the model as hints (decision 20). A memory is written when the verifier finds a fix resolved or unresolved, or when a person rejects a fix. Diagnoses nobody acted on are not remembered.
+- Each investigation describes its incident in a few lines, written by code from the alert and the first tool results. This is investigation 86's:
+
+  ```text
+  HighErrorRate on shop: shop is failing 25.25% of requests
+  Errors in the logs: KeyError: 'sticker' (212 times)
+  Containers: 2 running
+  ```
+
+- Amazon Titan Text Embeddings V2 turns that text into 1024 numbers, and Postgres compares them with every memory using pgvector. Up to 3 memories with a similarity of at least 0.70 are added to the model's first message, after the tool results, as M1 to M3. The evidence check refuses quotes from them, as from anything that isn't a tool result.
+- New commands: `sre memory` lists what is remembered and how often each memory has been shown since. `sre forget N` (or `--all`) stops showing memories, and keeps them for the record. `sre show N` lists the memories an investigation was shown, and its cost now includes the embedding.
+- Migration 008 adds pgvector's `vector` extension, a `memories` table, and four columns on investigations: the symptom, its embedding, the embedding's tokens and the memories shown. The code is in `sre_agent/memory.py`.
+
+**Setting the threshold**
+
+The symptoms of 10 earlier incidents with known faults (73 to 81 and 83, all four failures, some twice) were embedded and compared in pairs:
+
+| Pair | Pairs | Similarity |
+| --- | --- | --- |
+| Same failure, same alert | 6 | 0.98 to 1.00 |
+| Same failure, different alert: out of memory, and the crash loop it caused | 2 | 0.83 |
+| Different failures, same alert: two crash loops, from out of memory and from a bad config | 2 | 0.66 |
+| Different failures, different alerts | 35 | 0.32 to 0.52 |
+
+0.70 sits in the gap between 0.66 and 0.83. The three latency alerts set off by step 7's reset problem (82, 84, 85) scored 0.80 to 1.00 against the real traffic surges, because they looked the same. 82 also had leftover `KeyError` lines in its logs, so it scored 0.79 against the bad releases too. Small differences in numbers barely matter: 24.98% and 25.08% scored 0.99.
+
+**Live checks**
+
+| Check | Result |
+| --- | --- |
+| A misleading memory (the plan's check) | Memory 1 was planted with the bad release's real symptom but a false story. Its cause: "Demand on shop tripled to about 60 requests per second, more than its 2 pods can serve... Both pods were at their CPU limit." Its fix: "Scale shop from 2 to 6 pods". Its outcome: resolved. The bad release was injected, and investigation 86 was shown the planted memory as M1, at similarity 0.99. It still named the release and its error: "The rollout of shop:1.1.0 at 18:00:49 introduced a KeyError for SKU 'sticker'". It quoted the logs and the error ratio, made no tool calls to chase the false cause, and proposed the rollback 23 s after the alert |
+| A verified fix is remembered | Investigation 86's rollback was approved and verified 50 s after the fix. The verifier wrote memory 2 in the same transaction as its verdict: "Resolved: the symptom was gone 50 s after the fix, and stayed gone." |
+| A forgotten memory is never shown | After `sre forget 1`, the bad release was injected again. Investigation 87 was shown only the true memory 2, at 0.98 |
+| A rejected fix is remembered | Investigation 87 was rejected with a reason. Memory 3 reads "Rejected by a person: Live check of the rejection path; ...", without the person's name |
+| A different failure gets no hint | Out of memory (88) scored 0.43 against every memory. `sre show 88`: "No similar past incident was found in memory." Its fix was verified 17 s after it was applied, and became memory 4 |
+| The same failure under another alert | The memory fault also set off `PodCrashLooping` (89), as in step 7. It started before memory 4 existed, so it was shown nothing. Its symptom scores 0.82 against memory 4, so a later one would be reminded. Its proposal was cancelled when the alert cleared, and was not remembered |
+| Unjudged outcomes are not remembered | Tests: expired, cancelled, and approved but refused by the fixer. None writes a memory, and neither does an investigation whose symptom couldn't be embedded |
+| Memory down | Test: if memory can't be reached, the investigation carries on and records "Past incidents were not consulted: ..." |
+| Tests | 232 pass, 73 of them against a real database and 28 against the cluster. 19 are new |
+| Cost | $0.0064 for investigations 86 to 89. The four embeddings together cost $0.0000033 |
+
+Afterwards no alert was firing, nothing was pending, and LangGraph held no saved state. Memories 2, 3 and 4 are kept. Memory 1, the planted one, is forgotten.
+
+**Surprises**
+
+- The false memory had no visible effect. Investigation 86 used only its 7 first checks, the same as the earlier bad-release runs, and named the same cause.
+- AWS doesn't list a Sydney price for Titan Text Embeddings V2 separately. The setting uses the listed $0.02 per million tokens, which hardly matters at 30 to 70 tokens per incident.
+- A saved paused investigation now also holds its embedding, about 9.5 KB more.
+
 ## 2026-12-15: Phase 2, step 7: verifying fixes
 
 **What changed**

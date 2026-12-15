@@ -7,7 +7,7 @@ Every 15 seconds the agent checks three things. All of them only read:
 
 The fix is resolved once all three have held at every check for a full minute. If that hasn't happened
 5 minutes after the watch began, a person takes over, with a command that undoes the fix if they decide
-to. No second fix is tried.
+to. No second fix is tried. Either way, the incident is remembered with its outcome, for later ones.
 """
 
 import logging
@@ -22,7 +22,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from sre_agent import db
+from sre_agent import db, memory
 from sre_agent.alerts import service_from
 from sre_agent.settings import Settings
 from sre_agent.tools import Sources, ToolError, open_sources
@@ -174,6 +174,7 @@ def record(connection: Connection, fix: dict, check: Check, namespace: str) -> s
             },
         ).fetchone()
         stayed_clear, time_up, clear_since, after_fix = row
+        # The verdict is for the person reading the record. The lesson is what incident memory keeps.
         if stayed_clear:
             status, undo = "resolved", None
             verdict = (
@@ -181,17 +182,24 @@ def record(connection: Connection, fix: dict, check: Check, namespace: str) -> s
                 f" {_duration(after_fix.total_seconds())} after the fix, and stayed gone at every check"
                 f" for a minute: {'; '.join(check.seen)}."
             )
+            lesson = (
+                f"Resolved: the symptom was gone {_duration(after_fix.total_seconds())} after the fix,"
+                " and stayed gone."
+            )
         elif time_up:
             status, undo = "unresolved", undo_command(fix, namespace)
             if check.clear:
                 since = clear_since.astimezone(UTC)
                 now = f"the symptom has been gone only since {since:%H:%M:%S} UTC, too briefly"
+                lesson = "the symptom came and went, and hadn't stayed gone for a minute"
             else:
                 now = "; ".join(check.seen)
+                lesson = "the symptom was still there"
             verdict = (
                 f"Not resolved {WATCH_MINUTES} minutes after the fix: {now}. A person should take over."
                 " No second fix will be tried."
             )
+            lesson = f"Not resolved: {WATCH_MINUTES} minutes after the fix, {lesson}."
         else:
             return None
         connection.execute(
@@ -202,6 +210,7 @@ def record(connection: Connection, fix: dict, check: Check, namespace: str) -> s
         connection.execute(
             "UPDATE investigations SET status = %s WHERE id = %s", (status, fix["investigation_id"])
         )
+        memory.remember(connection, fix["investigation_id"], status, lesson)
     return status
 
 

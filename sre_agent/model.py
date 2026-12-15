@@ -1,5 +1,7 @@
-"""Calls to a language model through Amazon Bedrock's Converse API, which is the same for every model."""
+"""Calls to models on Amazon Bedrock: a language model through the Converse API, which is the same for
+every model, and an embedding model, which turns text into numbers that can be compared by meaning."""
 
+import json
 import os
 from dataclasses import dataclass
 
@@ -23,20 +25,26 @@ class Reply:
     output_tokens: int
 
 
+def _bedrock(read_timeout: int):
+    load_dotenv()  # boto3 reads the Bedrock key from the environment, not from .env
+    region = os.environ.get("AWS_REGION")
+    if not region:
+        raise ModelError("AWS_REGION is not set. See .env.example")
+    return boto3.client(
+        "bedrock-runtime",
+        region_name=region,
+        config=Config(
+            connect_timeout=10,
+            read_timeout=read_timeout,
+            retries={"mode": "standard", "total_max_attempts": 3},
+        ),
+    )
+
+
 class BedrockModel:
     def __init__(self, model_id: str):
-        load_dotenv()  # boto3 reads the Bedrock key from the environment, not from .env
-        region = os.environ.get("AWS_REGION")
-        if not region:
-            raise ModelError("AWS_REGION is not set. See .env.example")
         self.model_id = model_id
-        self._client = boto3.client(
-            "bedrock-runtime",
-            region_name=region,
-            config=Config(
-                connect_timeout=10, read_timeout=60, retries={"mode": "standard", "total_max_attempts": 3}
-            ),
-        )
+        self._client = _bedrock(read_timeout=60)
 
     def reply(
         self, system: str, messages: list[dict], tools: list[dict], must_use: str | None = None
@@ -59,6 +67,32 @@ class BedrockModel:
             input_tokens=response["usage"]["inputTokens"],
             output_tokens=response["usage"]["outputTokens"],
         )
+
+
+@dataclass(frozen=True)
+class Embedding:
+    vector: list[float]
+    tokens: int  # input tokens, which is what an embedding costs
+
+
+class TitanEmbedder:
+    """Amazon Titan Text Embeddings V2. Texts with a similar meaning get vectors that point the same way."""
+
+    DIMENSIONS = 1024  # the most detailed of the sizes it offers: 256, 512 or 1024
+    MAX_CHARACTERS = 20_000  # well under its limit of 8,192 tokens
+
+    def __init__(self, model_id: str):
+        self.model_id = model_id
+        self._client = _bedrock(read_timeout=20)
+
+    def embed(self, text: str) -> Embedding:
+        body = {"inputText": text[: self.MAX_CHARACTERS], "dimensions": self.DIMENSIONS, "normalize": True}
+        try:
+            response = self._client.invoke_model(modelId=self.model_id, body=json.dumps(body))
+            answer = json.loads(response["body"].read())
+        except (BotoCoreError, ClientError) as error:
+            raise ModelError(str(error)) from error
+        return Embedding(answer["embedding"], answer["inputTextTokenCount"])
 
 
 def tool_spec(name: str, description: str, schema: dict) -> dict:

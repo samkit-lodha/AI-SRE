@@ -1,5 +1,5 @@
-"""Investigate an alert, decide on proposed fixes, check the agent's connections, or run one of its
-tools by hand."""
+"""Investigate an alert, decide on proposed fixes, see what the agent remembers, check its connections,
+or run one of its tools by hand."""
 
 import argparse
 import getpass
@@ -12,10 +12,10 @@ from datetime import datetime
 import httpx
 import psycopg
 
-from sre_agent import alerts, db, store
+from sre_agent import alerts, db, memory, store
 from sre_agent.agent import Agent, ToolCall
 from sre_agent.fixes import FixProposer
-from sre_agent.model import BedrockModel, ModelError
+from sre_agent.model import BedrockModel, ModelError, TitanEmbedder
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
 
@@ -77,6 +77,7 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
         print(f"\n{len(diagnosis['problems'])} problem(s) found by the checks:")
     for problem in diagnosis["problems"]:
         print(f"  - {problem[:300]}")
+    show_recalled(connection, row)
     if fix := row["proposal"]:
         print(f"\nProposed fix: {fix.get('change', json.dumps(fix))}")
         if "reason" in fix:
@@ -89,15 +90,54 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
             print(f"{row['decision'].capitalize()}{who} at {row['decided_at'].astimezone():%H:%M}{why}")
         show_fix_outcome(row)
     cost = (
-        row["input_tokens"] * settings.input_price + row["output_tokens"] * settings.output_price
+        row["input_tokens"] * settings.input_price
+        + row["output_tokens"] * settings.output_price
+        + row["embedding_tokens"] * settings.embedding_price
     ) / 1_000_000
     seconds = (row["finished_at"] - row["started_at"]).total_seconds()
     since_alert = (row["finished_at"] - row["alert_started"]).total_seconds()
+    embedded = f", {row['embedding_tokens']} embedded" if row["embedding_tokens"] else ""
     print(
         f"\n{seconds:.0f} s, {row['calls']} tool calls, "
-        f"{row['input_tokens']} input and {row['output_tokens']} output tokens, ${cost:.4f}. "
+        f"{row['input_tokens']} input and {row['output_tokens']} output tokens{embedded}, ${cost:.4f}. "
         f"Finished {since_alert:.0f} s after the alert started."
     )
+
+
+def show_recalled(connection: psycopg.Connection, row: dict) -> None:
+    """The similar past incidents the investigation was shown as hints."""
+    if not row["symptom"]:
+        return
+    if not row["recalled"]:
+        print("\nNo similar past incident was found in memory.")
+        return
+    found = memory.load(connection, [item["memory"] for item in row["recalled"]])
+    print("\nSimilar past incidents shown as hints, not evidence:")
+    for number, item in enumerate(row["recalled"], 1):
+        past = found.get(item["memory"], {})
+        print(
+            f"  M{number}  memory {item['memory']}, similarity {item['similarity']:.2f}:"
+            f" investigation {past.get('investigation_id')}, {past.get('alert')},"
+            f" {memory.OUTCOMES.get(past.get('outcome'), '?').lower()}"
+        )
+
+
+def show_memories(connection: psycopg.Connection) -> None:
+    rows = memory.memories(connection)
+    if not rows:
+        print("Nothing is remembered yet. An incident is remembered once its fix is verified or rejected.")
+    for row in rows:
+        forgotten = (
+            f"  FORGOTTEN by {row['forgotten_by']} at {row['forgotten_at'].astimezone():%d %b %H:%M}"
+            if row["forgotten_at"]
+            else ""
+        )
+        print(
+            f"{row['id']:>4}  {row['happened_at'].astimezone():%d %b %H:%M}  {row['alert']}"
+            f" on {row['service']}, investigation {row['investigation_id']},"
+            f" shown {row['shown']} time(s){forgotten}"
+        )
+        print(f"      Cause: {row['root_cause'][:200]}\n      Fix:   {row['fix']}\n      {row['detail']}")
 
 
 def show_fix_outcome(row: dict) -> None:
@@ -242,6 +282,21 @@ def reject(connection: psycopg.Connection, investigation_id: int, reason: str) -
     print(f"Rejected by {person()}. Nothing will be changed, and the incident stays with a person.")
 
 
+def forget(connection: psycopg.Connection, memory_id: int | None, without_asking: bool) -> None:
+    if memory_id is None and not without_asking:
+        if not sys.stdin.isatty():
+            sys.exit("Nothing was forgotten. Run it in a terminal to be asked, or add --yes.")
+        if input("Forget every past incident? Type yes to forget them all: ").strip().lower() != "yes":
+            sys.exit("Nothing was forgotten.")
+    forgotten = memory.forget(connection, person(), memory_id)
+    if memory_id is not None and not forgotten:
+        sys.exit(f"There is no memory {memory_id}, or it was already forgotten.")
+    print(
+        f"Forgot {forgotten} past incident(s). They are kept for the record, but no investigation will"
+        " be shown them."
+    )
+
+
 def run_investigation(settings: Settings, name: str | None) -> None:
     """Investigate an alert that is firing now, and save every step."""
     try:
@@ -264,6 +319,7 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             settings.max_seconds,
             propose=FixProposer(model, sources),
             checkpointer=saved,
+            recall=memory.Memory(TitanEmbedder(settings.embedding_model_id), connection),
         )
         incident, _ = store.open_incident(connection, alert)
         investigation = store.start_manual(connection, incident, model.model_id)
@@ -308,15 +364,25 @@ def main() -> None:
     stop.add_argument("reason", help="why, for the record")
     commands.add_parser("unpause", help="allow fixes again")
     commands.add_parser("changes", help="list what the fixer did with each approved fix, newest first")
+    commands.add_parser("memory", help="list the past incidents the agent remembers, newest first")
+    drop = commands.add_parser("forget", help="stop showing a remembered incident to the agent")
+    which = drop.add_mutually_exclusive_group(required=True)
+    which.add_argument("memory", nargs="?", type=int, help="the memory's number, from `sre memory`")
+    which.add_argument("--all", action="store_true", help="forget every past incident")
+    drop.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     args = parser.parse_args()
     settings = Settings()
 
-    if args.command in ("pending", "approve", "reject", "pause", "unpause", "changes"):
+    if args.command in ("pending", "approve", "reject", "pause", "unpause", "changes", "memory", "forget"):
         with database(settings) as connection:
             if args.command == "pending":
                 show_pending(connection)
             elif args.command == "changes":
                 show_changes(connection)
+            elif args.command == "memory":
+                show_memories(connection)
+            elif args.command == "forget":
+                forget(connection, args.memory, args.yes)
             elif args.command == "approve":
                 approve(connection, args.investigation, args.yes)
             elif args.command == "reject":

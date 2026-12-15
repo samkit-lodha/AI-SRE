@@ -1,5 +1,6 @@
-"""The service that runs in the cluster: receives alerts, investigates them one at a time, carries on
-paused investigations once a person has decided on their proposed fix, and verifies applied fixes."""
+"""The service that runs in the cluster: receives alerts, investigates them one at a time with any similar
+past incidents as hints, carries on paused investigations once a person has decided on their proposed fix,
+and verifies applied fixes."""
 
 import hmac
 import logging
@@ -16,7 +17,8 @@ from pydantic import BaseModel
 from sre_agent import alerts, db, store, verify
 from sre_agent.agent import Agent
 from sre_agent.fixes import FixProposer
-from sre_agent.model import BedrockModel
+from sre_agent.memory import Memory
+from sre_agent.model import BedrockModel, TitanEmbedder
 from sre_agent.settings import Settings
 from sre_agent.tools import open_sources
 
@@ -97,6 +99,7 @@ def work(settings: Settings, stopping: threading.Event) -> None:
     """Keep investigating until told to stop, reconnecting if the database goes away. A decision on
     a proposed fix is carried out before any new investigation starts."""
     model = BedrockModel(settings.model_id)
+    embedder = TitanEmbedder(settings.embedding_model_id)
     sources = open_sources(settings)
     while not stopping.is_set():
         try:
@@ -109,6 +112,7 @@ def work(settings: Settings, stopping: threading.Event) -> None:
                     settings.max_seconds,
                     propose=FixProposer(model, sources),
                     checkpointer=saved,
+                    recall=Memory(embedder, connection),
                 )
                 if unfinished := store.recover(connection):
                     log.warning("%d unfinished investigation(s) from an earlier run", unfinished)

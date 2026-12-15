@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     model_id: str = "openai.gpt-oss-120b-1:0"
     input_price: float = 0.1545
     output_price: float = 0.618
+    # Describes each incident as numbers, to find similar past ones. AWS lists $0.02 per million tokens;
+    # its Sydney price wasn't published separately when this was set.
+    embedding_model_id: str = "amazon.titan-embed-text-v2:0"
+    embedding_price: float = 0.02
 
     # An investigation that reaches a limit must give its best supported answer or say it has none.
     max_tool_calls: int = 12
