@@ -24,6 +24,7 @@ import logging
 import signal
 import threading
 import time
+from datetime import UTC
 
 import psycopg
 from kubernetes.client import ApiClient, ApiException
@@ -101,8 +102,9 @@ def approved(connection: Connection, investigation_id: int) -> tuple[dict, Alert
 
 def refuse_if_paused(connection: Connection) -> None:
     if pause := store.current_pause(connection):
-        at = pause.at.astimezone()
-        raise Refused(f"Fixes are paused by {pause.by} since {at:%H:%M}: {pause.reason}.")
+        # Stored with the record, so the time names its zone.
+        at = pause.at.astimezone(UTC)
+        raise Refused(f"Fixes are paused by {pause.by} since {at:%H:%M} UTC: {pause.reason}.")
 
 
 def refuse_if_changed_recently(connection: Connection, service: str) -> None:

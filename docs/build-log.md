@@ -2,6 +2,47 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 7: verifying fixes
+
+**What changed**
+
+- After the fixer applies a fix, the agent watches the service for up to 5 minutes, checking every 15 seconds (decision 19). Each check asks Prometheus whether the alert's own condition still holds for the service, asks Kubernetes whether the rollout has finished, and checks that the service is serving requests.
+- **Resolved** means every check for a full minute was clear. Otherwise, after 5 minutes, the fix is **unresolved**: `sre pending` lists it under "NEEDS A PERSON" with a command that would undo it. Nothing is retried.
+- The watching runs on its own thread in the agent, and the health check covers both threads. Every check is kept, with what it saw: `sre show N --steps` lists them.
+- New investigation statuses: `resolved` and `unresolved`.
+
+**Every failure, end to end (the second checkpoint)**
+
+Each run went from the injected failure to the alert, the investigation, the proposal, approval with `sre approve N --yes`, the fixer and the verdict. All four were resolved.
+
+| Failure | Proposed after the alert | The fix, as approved | Applied after approval | Symptom gone after the fix | Resolved after the fix | Checks | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bad release (77) | 24 s | Roll back from revision 100 to 99: image `shop:1.1.0 -> shop:1.0.0` | 2.5 s | 50 s | 1 min 54 s | 8 | $0.0014 |
+| Out of memory (78) | 21 s | Roll back from revision 102 to 101: memory limit `96Mi -> 256Mi` | 2.4 s | 33 s | 1 min 38 s | 7 | $0.0014 |
+| Bad config (80) | 21 s | Roll back from revision 104 to 103: config `shop-config-v2 -> shop-config-v1` | 2.0 s | 2 min 9 s | 3 min 13 s | 13 | $0.0016 |
+| Traffic surge (81) | 25 s | Scale from 2 to 4 pods | 0.7 s | 1 min 21 s | 2 min 25 s | 10 | $0.0031 |
+
+- The median time from alert to proposal was 23 s. The bad release went from alert to verified fix in 2 min 23 s. The other three approvals were held back on purpose until the fixer's 10-minute limit allowed another change to `shop`, so their alert-to-verified times measure that wait, not the agent.
+- A typical verdict: "Resolved: the symptom has been gone since 16:43:42, 50 s after the fix, and stayed gone at every check for a minute: HighErrorRate's condition no longer holds; all 2 pods ready on the latest version; serving 20.1 requests per second."
+- The bad config was slowest to clear, as expected: its alert looks back 2 minutes, so it held on for 2 minutes after the crashing pod was gone.
+
+**Other checks**
+
+| Check | Result |
+| --- | --- |
+| A fix that doesn't work is handed to a person | With a bad release live, investigation 83's correct proposal was replaced in the database with a wrong one that is still allowed, "Scale shop from 2 to 3 pods", and approved. This stands in for a person approving the wrong fix. The fixer applied it. All 20 checks over 5 minutes found the error ratio still about 25%. The verdict: "Not resolved 5 minutes after the fix: HighErrorRate's condition still holds, at 0.252. A person should take over. No second fix will be tried." `sre pending` listed it under "NEEDS A PERSON" with `kubectl scale deployment/shop -n shop --replicas=2`, which worked when run. Nothing was retried, and no second investigation started. The listing went away once the alert cleared |
+| Tests | 213 pass, 63 of them against a real database and 28 against the cluster. New ones cover checking only the alert's own service, a stuck rollout, old pods left over, no traffic, Prometheus down, no such rule, the minute of quiet, a symptom that returns, the 5-minute limit, the undo command for each action, and the hand-over list |
+| Cost | $0.0165 for the nine investigations in this step's live checks, including four set off by the problems below |
+
+Afterwards no alert was firing, nothing was pending or being watched, and LangGraph held no saved state.
+
+**Surprises**
+
+- One problem can raise two alerts. The memory fault also made the pod crash-loop, so `PodCrashLooping` opened a second incident (79). It got the same diagnosis and the same proposed fix as the memory alert. It was cancelled when the first fix cleared its alert. Had both been approved, the fixer's 10-minute limit would have refused the second. Grouping by alert name (decision 14) can't see that two alerts share a cause.
+- Resetting after a traffic surge set off a latency alert of its own (82). `faults reset` brought `shop` back to 2 pods before the traffic went down. Restoring traffic first wasn't enough on its own (84 and 85 came from testing that). The load generator runs Python as the container's main process, which ignores the stop signal, so each old pod kept sending 120 requests per second for its full 30-second grace period, next to the new one. The load generator is now replaced outright, with 1 second to stop, and `faults reset` restores traffic first. A surge followed by a reset then raised no alert. This matters for the 17-run test suite in step 9.
+- The surge's investigation cost twice as much as the others, because its first answer paraphrased numbers ("latest value 78.72") instead of quoting them, and the evidence check sent it back once.
+- The agent's pod runs in UTC, but the command line shows local time. Verdicts and the fixer's pause message are stored as text, so they now name UTC.
+
 ## 2026-12-15: Phase 2, step 6: the fixer
 
 **What changed**

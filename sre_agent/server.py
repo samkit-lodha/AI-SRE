@@ -1,5 +1,5 @@
-"""The service that runs in the cluster: receives alerts, investigates them one at a time, and
-carries on paused investigations once a person has decided on their proposed fix."""
+"""The service that runs in the cluster: receives alerts, investigates them one at a time, carries on
+paused investigations once a person has decided on their proposed fix, and verifies applied fixes."""
 
 import hmac
 import logging
@@ -13,7 +13,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from sre_agent import alerts, db, store
+from sre_agent import alerts, db, store, verify
 from sre_agent.agent import Agent
 from sre_agent.fixes import FixProposer
 from sre_agent.model import BedrockModel
@@ -138,12 +138,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(401, "missing or wrong token")
 
     stopping = threading.Event()
-    worker = threading.Thread(target=work, args=(settings, stopping), daemon=True)
+    # Verifying runs on its own, so a long investigation can't delay the checks on a fix.
+    threads = {
+        "worker": threading.Thread(target=work, args=(settings, stopping), daemon=True),
+        "verifier": threading.Thread(target=verify.watch, args=(settings, stopping), daemon=True),
+    }
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.migrate(settings)
-        worker.start()
+        for thread in threads.values():
+            thread.start()
         yield
         stopping.set()
 
@@ -151,8 +156,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict:
-        if not worker.is_alive():
-            raise HTTPException(503, "the worker has stopped")
+        if stopped := [name for name, thread in threads.items() if not thread.is_alive()]:
+            raise HTTPException(503, f"stopped: {', '.join(stopped)}")
         return {"status": "ok"}
 
     @app.post("/alerts", dependencies=[Depends(from_alertmanager)])

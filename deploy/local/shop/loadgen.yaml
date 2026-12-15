@@ -11,6 +11,11 @@ metadata:
   namespace: traffic
 spec:
   replicas: 1
+  # A change of rate replaces the pod outright and stops the old one at once. Python as the container's
+  # main process ignores the stop signal, so an old pod would otherwise keep sending its old rate for
+  # 30 seconds next to the new one.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: loadgen
@@ -19,6 +24,7 @@ spec:
       labels:
         app: loadgen
     spec:
+      terminationGracePeriodSeconds: 1
       containers:
         - name: loadgen
           image: shop:1.0.0

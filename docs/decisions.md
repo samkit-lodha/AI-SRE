@@ -183,3 +183,25 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A fix approved while the fixer is down is refused once its 30 minutes are up, and has to be proposed again.
   - Anyone who can write to the database can still approve a fix that passes every check, which the Phase 2 plan accepts until Phase 3.
   - A fix that fails partway (no answer from Kubernetes) is left for a person, never retried.
+
+## 19. Verifying a fix by the alert's own condition, plus a finished rollout and live traffic
+
+- **Date:** 2026-12-15
+- **Chosen:** once the fixer applies a fix, the agent watches the service for up to 5 minutes, checking every 15 seconds. Each check asks three questions, and only reads:
+  1. Does the alert's own condition, the query Prometheus runs for that alert rule, still hold for this service?
+  2. Has the rollout finished, with every pod the deployment wants ready on its latest version and no old ones left?
+  3. Is the service serving requests?
+
+  The fix is **resolved** once every check for a full minute says no, yes and yes, the same minute most alerts must hold before they fire. Otherwise, after 5 minutes, it is **unresolved**: the incident goes to a person, `sre pending` lists it under "NEEDS A PERSON", and the verdict comes with a command that would undo the fix, written by code from the fixer's record. Nothing is undone or retried automatically. The watching runs on a thread of its own in the agent, so a long investigation can't delay it. Every check is kept with what it saw.
+- **Rejected:**
+  - Waiting for Alertmanager to report the alert resolved, which lags behind and says nothing about a stuck rollout.
+  - Writing a check for each alert in our own code, which would copy the alert rules and could drift from them.
+  - Asking the model whether the fix worked, which is slower, costs money, and could be misled. This is a yes or no question that can be measured.
+  - Undoing a failed fix or trying another automatically, which the Phase 2 plan rules out.
+  - A step in the LangGraph graph, which would hold the only worker for minutes.
+- **Why:** "the alert stopped" alone can be wrong in two ways. A service that is down sends no metrics, so its error ratio looks fine. And a rollout to a broken version can stall while the old pods keep serving. Checking the rollout and the traffic closes both gaps. A minute of quiet, rather than one good check, keeps a symptom that comes and goes from counting as fixed.
+- **Cost:**
+  - A service with no traffic can never be verified. That is fine for `shop`, which always has its load generator.
+  - A slow fix that only clears in the last minute is handed to a person, even though it worked.
+  - A fix applied while the agent is down for more than 5 minutes is not watched at all.
+  - The undo command assumes the container is named after the service, as it is in `shop`.

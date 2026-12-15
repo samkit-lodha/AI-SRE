@@ -7,6 +7,7 @@ import json
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
 import httpx
 import psycopg
@@ -114,6 +115,21 @@ def show_fix_outcome(row: dict) -> None:
         print("The fixer is applying it now.")
     elif row["decision"] == "approved":
         print("Waiting for the fixer.")
+    if row["verification"] == "watching":
+        print(f"Watching the symptom until {row['watch_until'].astimezone():%H:%M:%S} at the latest.")
+    elif row["verification"]:
+        print(f"\n{row['verdict']}")
+    if row["undo"]:
+        print(f"If a person decides to undo the fix: {row['undo']}")
+
+
+def show_checks(row: dict) -> None:
+    """Every check made after the fix."""
+    if row["checks"]:
+        print("\nChecks after the fix:")
+    for check in row["checks"] or []:
+        at = datetime.fromisoformat(check["at"]).astimezone()
+        print(f"  {at:%H:%M:%S}  {'clear' if check['clear'] else 'not yet'}: {'; '.join(check['seen'])}")
 
 
 def show_changes(connection: psycopg.Connection) -> None:
@@ -131,6 +147,10 @@ def show_changes(connection: psycopg.Connection) -> None:
         )
         if row["reason"]:
             print(f"      {row['reason']}")
+        if row["verification"] == "watching":
+            print("      Watching the symptom now.")
+        elif row["verification"]:
+            print(f"      {row['verdict']}")
 
 
 def show_recent(connection: psycopg.Connection) -> None:
@@ -187,6 +207,11 @@ def show_pending(connection: psycopg.Connection) -> None:
     for item in waiting:
         show_proposal(item)
         print(f'  sre approve {item["id"]}   or   sre reject {item["id"]} "why not"\n')
+    for item in store.handed_over(connection):
+        print(f"\nNEEDS A PERSON. Investigation {item['id']}: {item['alert']} still fires after a fix.")
+        print(f"  Fix applied: {item['change']}\n  {item['verdict']}")
+        if item["undo"]:
+            print(f"  If you decide to undo it: {item['undo']}")
 
 
 def approve(connection: psycopg.Connection, investigation_id: int, without_asking: bool) -> None:
@@ -321,6 +346,8 @@ def main() -> None:
                     show_recent(connection)
                 else:
                     show_investigation(connection, args.investigation, settings)
+                    if args.steps:
+                        show_checks(store.load(connection, args.investigation))
                     for call in store.load_calls(connection, args.investigation) if args.steps else []:
                         print(f"\nE{call['position']} {call['tool']} {call['arguments']}\n{call['result']}")
         except psycopg.OperationalError as error:

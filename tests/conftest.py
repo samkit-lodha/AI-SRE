@@ -37,7 +37,7 @@ def connection(settings):
     with db.connect(settings) as connection:
         connection.autocommit = True
         connection.execute(
-            "TRUNCATE incidents, alerts, investigations, tool_calls, approvals, pauses, fixes,"
+            "TRUNCATE incidents, alerts, investigations, tool_calls, approvals, pauses, fixes, verifications,"
             " checkpoints, checkpoint_blobs, checkpoint_writes"
         )
         yield connection

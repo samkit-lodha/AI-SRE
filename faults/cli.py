@@ -38,11 +38,12 @@ def inject(fault: Fault) -> None:
 
 
 def reset() -> None:
-    """Restore the healthy baseline, whatever was injected or changed since."""
-    for name in ("shop.yaml", "loadgen.yaml"):
-        kubectl("apply", "-f", str(MANIFESTS / name))
-    kubectl("rollout", "status", "deployment/shop", "-n", "shop", "--timeout=180s")
+    """Restore the healthy baseline, whatever was injected or changed since. Traffic goes back first:
+    scaling the app down to its usual 2 pods while a surge is still running sets off a latency alert."""
+    kubectl("apply", "-f", str(MANIFESTS / "loadgen.yaml"))
     kubectl("rollout", "status", "deployment/loadgen", "-n", "traffic", "--timeout=180s")
+    kubectl("apply", "-f", str(MANIFESTS / "shop.yaml"))
+    kubectl("rollout", "status", "deployment/shop", "-n", "shop", "--timeout=180s")
     kubectl("delete", "configmap", "shop-config-v2", "-n", "shop", "--ignore-not-found")
 
 

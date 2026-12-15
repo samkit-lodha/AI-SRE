@@ -378,10 +378,12 @@ _SUMMARY = (
     " p.proposal, p.expires_at, p.expires_at - now() AS time_left,"
     " p.decision, p.decided_by, p.decided_at, p.reason,"
     " f.status AS fix_status, f.reason AS fix_reason, f.fixer, f.finished_at AS fixed_at,"
-    " f.after AS fix_after"
+    " f.after AS fix_after,"
+    " w.status AS verification, w.verdict, w.undo, w.deadline AS watch_until, w.checks"
     " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
     " LEFT JOIN approvals p ON p.investigation_id = v.id"
     " LEFT JOIN fixes f ON f.investigation_id = v.id"
+    " LEFT JOIN verifications w ON w.investigation_id = v.id"
 )
 
 
@@ -395,12 +397,25 @@ def load(connection: Connection, investigation_id: int) -> dict | None:
         return cursor.execute(f"{_SUMMARY} WHERE v.id = %s", (investigation_id,)).fetchone()
 
 
+def handed_over(connection: Connection) -> list[dict]:
+    """Applied fixes that didn't resolve the problem, while its alert still fires. A person must take over."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            "SELECT w.investigation_id AS id, i.alert, p.proposal ->> 'change' AS change, w.verdict, w.undo"
+            " FROM verifications w JOIN approvals p USING (investigation_id)"
+            " JOIN investigations v ON v.id = w.investigation_id JOIN incidents i ON i.id = v.incident_id"
+            " WHERE w.status = 'unresolved' AND i.resolved_at IS NULL ORDER BY w.finished_at"
+        ).fetchall()
+
+
 def changes(connection: Connection, limit: int = 15) -> list[dict]:
     """The fixer's audit record, newest first: every approved fix, and what became of it."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT f.*, p.proposal ->> 'change' AS change, p.decided_by, p.decided_at"
+            "SELECT f.*, p.proposal ->> 'change' AS change, p.decided_by, p.decided_at,"
+            " w.status AS verification, w.verdict"
             " FROM fixes f JOIN approvals p USING (investigation_id)"
+            " LEFT JOIN verifications w USING (investigation_id)"
             " ORDER BY f.started_at DESC LIMIT %s",
             (limit,),
         ).fetchall()

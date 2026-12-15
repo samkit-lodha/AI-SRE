@@ -9,6 +9,11 @@ import httpx
 _COLLECTION_LABELS = {"endpoint", "instance", "job", "prometheus", "service", "uid"}
 
 
+def service_from(labels: dict[str, str]) -> str:
+    """The affected service. On alerts about a pod, the service label names the metrics collector."""
+    return labels["container"] if "pod" in labels else labels["service"]
+
+
 @dataclass(frozen=True)
 class Alert:
     fingerprint: str
@@ -22,8 +27,7 @@ class Alert:
 
     @property
     def service(self) -> str:
-        """The affected service. On alerts about a pod, the service label names the metrics collector."""
-        return self.labels["container"] if "pod" in self.labels else self.labels["service"]
+        return service_from(self.labels)
 
     @property
     def problem(self) -> str:

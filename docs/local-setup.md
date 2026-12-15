@@ -118,6 +118,12 @@ uv run sre show 7     # the fix's outcome, at the end
 uv run sre changes    # every approved fix and what became of it, newest first
 ```
 
+Once a fix is applied, the agent watches the service for up to 5 minutes. It is resolved when, for a full minute, the alert's condition no longer holds, every pod is ready on the new version and the service is serving requests. Otherwise a person takes over: `sre pending` lists it under "NEEDS A PERSON", with a command that would undo the fix. Nothing is retried automatically.
+
+```sh
+uv run sre show 7 --steps   # also every check made after the fix
+```
+
 To watch the agent or the fixer work:
 
 ```sh
