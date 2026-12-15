@@ -17,7 +17,7 @@ from sre_agent.tools import TOOLS, Sources, ToolError
 
 SUBMIT = "submit_diagnosis"
 # Useful for every alert, so they are run before the model is asked anything.
-# Traffic is included because a model that isn't shown it tends to blame the latest change instead.
+# Traffic and logs are included because a model that hasn't seen them tends to guess a cause instead.
 FIRST_CALLS: tuple[tuple[str, dict], ...] = (
     ("get_deployment", {}),
     ("get_rollout_history", {}),
@@ -25,6 +25,7 @@ FIRST_CALLS: tuple[tuple[str, dict], ...] = (
     ("get_metric", {"metric": "request_rate"}),
     ("get_metric", {"metric": "error_ratio"}),
     ("get_metric", {"metric": "latency_p95"}),
+    ("get_logs", {"level": "errors"}),
 )
 MAX_REJECTED_ANSWERS = 2
 
@@ -32,7 +33,9 @@ SYSTEM = f"""\
 You are a site reliability engineer finding the root cause of one Kubernetes alert. You can only read.
 
 How to work:
-- The alert tells you the symptom. Find what caused it.
+- The alert tells you the symptom. First check that it is there now: compare the latest values with the \
+usual ones. If things are normal now, answer inconclusive, even if something went wrong earlier.
+- Then find what caused it.
 - Compare times. A change matters if it came shortly before the symptom started. Older changes usually don't.
 - A recent change is only a suspect. Find the mechanism that links it to the symptom, for example an error \
 in the logs, a reason for a crash, or a metric that moved.
@@ -44,7 +47,8 @@ don't need to check everything.
 - Each tool result has an ID such as E1. Don't repeat a call that has already been answered.
 
 How to finish:
-- Call {SUBMIT} once the evidence establishes the cause. Copy each quote exactly from the tool result.
+- Call {SUBMIT} once the evidence establishes the cause. Copy each quote exactly from the tool result, \
+and keep it to one short unbroken piece, such as one field. Don't join separate parts.
 - Name the specific cause by its real name or value, such as the image version, setting or limit, and the \
 exact error or number. A revision number alone means nothing to the reader.
 - If the evidence doesn't establish one cause, or the problem isn't there any more, answer inconclusive. \

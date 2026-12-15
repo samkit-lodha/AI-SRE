@@ -20,6 +20,12 @@ def test_every_failure_has_a_case():
         ("bad-config", "diagnosed", "The image is broken", False),
         ("traffic-surge", "diagnosed", "Traffic rose sixfold, beyond what two replicas can serve", True),
         ("traffic-surge", "diagnosed", "A recent config change slowed the app", False),
+        (
+            "traffic-surge",
+            "diagnosed",
+            "A recent ConfigMap change reduced the pool size, causing latency when request rate surged.",
+            False,
+        ),
         ("false-alarm", "inconclusive", "", True),
         ("false-alarm", "diagnosed", "Release 1.1.0", False),
     ],

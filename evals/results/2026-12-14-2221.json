@@ -1,0 +1,196 @@
+{
+  "model": "openai.gpt-oss-120b-1:0",
+  "results": [
+    {
+      "case": "false-alarm",
+      "investigation": 21,
+      "outcome": "inconclusive",
+      "checks": {
+        "says_inconclusive": true
+      },
+      "right": true,
+      "root_cause": "No evidence of increased errors: error_ratio metric is zero and no error logs are present, so the cause of the HighErrorRate alert cannot be determined from available data.",
+      "seconds_investigating": 6.5,
+      "seconds_after_alert": 7.0,
+      "seconds_after_fault": 7.0,
+      "tool_calls": 7,
+      "cost": 0.0016
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 22,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The deployment of image shop:1.1.0 at 2026-12-14T22:50:31 introduced a breaking change that caused readiness probes to fail, leading to 5xx errors and a 25% error rate.",
+      "seconds_investigating": 13.0,
+      "seconds_after_alert": 30.5,
+      "seconds_after_fault": 119.2,
+      "tool_calls": 7,
+      "cost": 0.0036
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 23,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": false
+      },
+      "right": false,
+      "root_cause": "The new image shop:1.1.0 introduced a code bug (KeyError for unknown SKU) causing unhandled exceptions and 5xx responses, leading to the high error rate.",
+      "seconds_investigating": 15.8,
+      "seconds_after_alert": 32.3,
+      "seconds_after_fault": 112.6,
+      "tool_calls": 11,
+      "cost": 0.0064
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 24,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The new image shop:1.1.0 introduced a KeyError in pricing (missing SKU in BULK_DISCOUNT), causing 5xx errors for requests like /quote?sku=sticker, which drove the error rate to ~25%.",
+      "seconds_investigating": 10.0,
+      "seconds_after_alert": 26.5,
+      "seconds_after_fault": 108.6,
+      "tool_calls": 8,
+      "cost": 0.003
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 25,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The shop service was rolled out to image shop:1.1.0 at 22:59:12, which contains a bug that raises a KeyError for unknown SKUs (e.g., 'sticker'), causing 5xx errors and the observed high error rate.",
+      "seconds_investigating": 6.2,
+      "seconds_after_alert": 22.8,
+      "seconds_after_fault": 106.1,
+      "tool_calls": 7,
+      "cost": 0.0019
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 26,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The newly rolled out shop:1.1.0 image contains a bug that raises a KeyError for unknown SKUs (e.g., 'sticker'), causing unhandled exceptions and 5xx responses, which drove the error rate to ~25%.",
+      "seconds_investigating": 12.7,
+      "seconds_after_alert": 29.6,
+      "seconds_after_fault": 119.2,
+      "tool_calls": 7,
+      "cost": 0.0025
+    },
+    {
+      "case": "oom",
+      "investigation": 27,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A recent rollout (revision 46) reduced the shop container's memory limit from 256Mi to 96Mi, causing the container to exceed its limit and be OOMKilled shortly after start.",
+      "seconds_investigating": 4.2,
+      "seconds_after_alert": 21.9,
+      "seconds_after_fault": 93.1,
+      "tool_calls": 6,
+      "cost": 0.001
+    },
+    {
+      "case": "oom",
+      "investigation": 28,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A recent rollout reduced the container memory limit from 256Mi to 96Mi, causing the shop pods to exceed the new limit and be OOMKilled shortly after start.",
+      "seconds_investigating": 4.0,
+      "seconds_after_alert": 25.8,
+      "seconds_after_fault": 97.1,
+      "tool_calls": 6,
+      "cost": 0.001
+    },
+    {
+      "case": "bad-config",
+      "investigation": 29,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "The new ConfigMap (shop-config-v2) set DB_POOL_SIZE to the non\u2011numeric string \"eight\", causing the application to raise a ValueError on start and crash, leading to CrashLoopBackOff.",
+      "seconds_investigating": 5.5,
+      "seconds_after_alert": 23.4,
+      "seconds_after_fault": 66.6,
+      "tool_calls": 7,
+      "cost": 0.0019
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 30,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A sudden traffic surge around 23:10 increased request rate to ~79\u202frps, overwhelming the two\u2011replica shop service and causing the p95 latency to jump to ~4.8\u202fs.",
+      "seconds_investigating": 3.6,
+      "seconds_after_alert": 21.2,
+      "seconds_after_fault": 91.7,
+      "tool_calls": 6,
+      "cost": 0.001
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 31,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A recent ConfigMap change (shop-config-v1) reduced the database connection pool size to 4, causing latency spikes when request rate surged.",
+      "seconds_investigating": 19.1,
+      "seconds_after_alert": 36.4,
+      "seconds_after_fault": 109.3,
+      "tool_calls": 11,
+      "cost": 0.0076
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 32,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "root_cause": "A sudden traffic surge around 23:11 increased request rate from ~20\u202frps to ~78\u202frps, overwhelming the two\u2011replica shop service and causing the p95 latency to jump to ~4.8\u202fs.",
+      "seconds_investigating": 3.5,
+      "seconds_after_alert": 20.0,
+      "seconds_after_fault": 90.2,
+      "tool_calls": 6,
+      "cost": 0.0011
+    }
+  ]
+}

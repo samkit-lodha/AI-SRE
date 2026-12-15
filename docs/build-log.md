@@ -2,6 +2,27 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1, second measurement
+
+Model: gpt-oss-120b, with traffic, errors and latency always shown first. Results are in `evals/results/2026-12-14-2221.json`.
+
+| Case | Right by the original rules | Read by hand |
+| --- | --- | --- |
+| Bad release | 3 of 5 | All 5 blamed 1.1.0. One guessed the mechanism without reading the logs. One quoted the `sticker` error but summed it up as "unknown SKU" |
+| Out of memory | 2 of 2 (one run, two alerts) | Right |
+| Bad config | 1 of 1 | Right |
+| Traffic surge | 3 of 3 | **2 of 3.** One blamed a config change and still matched the keywords |
+| False alarm | 1 of 1 | Right: inconclusive |
+
+Median 25 s from alert to diagnosis, 7 tool calls, $0.03 in total for 12 investigations.
+
+**Changes made afterwards, not yet measured in a full run**
+
+- Error logs are now always shown first, so the mechanism doesn't have to be guessed.
+- The agent is told to check that the symptom is still there. Before this, a fake alert soon after real failures was blamed on them in both attempts. Afterwards, three out of three were inconclusive.
+- The agent is told to keep quotes to one unbroken piece, since joined-up quotes were being refused.
+- The traffic surge rule now fails any answer that blames a change. The saved results keep their original grades.
+
 ## 2026-12-15: Phase 1, first measurement
 
 Model: Amazon Nova 2 Lite. Results are in `evals/results/2026-12-14-2123.json` (file names use UTC).

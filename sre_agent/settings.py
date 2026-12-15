@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     service_account: str = "system:serviceaccount:sre:investigator"
 
     # Prices are US dollars per million tokens in ap-southeast-2. Change them along with the model.
-    model_id: str = "global.amazon.nova-2-lite-v1:0"
-    input_price: float = 0.32
-    output_price: float = 2.63
+    model_id: str = "openai.gpt-oss-120b-1:0"
+    input_price: float = 0.1545
+    output_price: float = 0.618
 
     # An investigation that reaches a limit must give its best supported answer or say it has none.
     max_tool_calls: int = 12
