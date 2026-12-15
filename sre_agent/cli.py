@@ -56,6 +56,8 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
     if row is None:
         sys.exit(f"There is no investigation {investigation_id}")
     print(f"\nInvestigation {row['id']}: {row['alert']}, {row['status'].upper()}")
+    grouped = f", {row['alerts']} alerts grouped in this incident" if row["alerts"] > 1 else ""
+    print(f"Severity: {row['severity']}{grouped}")
     if row["error"]:
         print(row["error"])
     if not (diagnosis := row["diagnosis"]):

@@ -8,14 +8,14 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 from psycopg import Connection
 from psycopg.rows import dict_row
 
 from evals.cases import CASES, Case, grade
 from faults.catalog import FAULTS
 from faults.cli import firing_alerts, inject, kubectl, reset, wait_until
-from sre_agent import db, store
-from sre_agent.alerts import parse
+from sre_agent import db
 from sre_agent.settings import Settings
 
 RESULTS = Path(__file__).parent / "results"
@@ -36,15 +36,18 @@ def last_change() -> datetime:
     return max(datetime.fromisoformat(at) for at in times)
 
 
-def raise_false_alarm(connection: Connection, alert: str) -> None:
-    """Queue an alert about a problem that doesn't exist."""
-    payload = {
-        "fingerprint": f"false-alarm-{time.time_ns()}",
-        "labels": {"alertname": alert, "namespace": "shop", "service": "shop", "severity": "critical"},
-        "annotations": {"summary": "shop is failing 12% of requests"},
-        "startsAt": datetime.now(UTC).isoformat(),
-    }
-    store.receive(connection, parse(payload))
+def false_alarm(settings: Settings, alert: str, started: datetime, ends: datetime) -> None:
+    """Tell Alertmanager about a problem that doesn't exist, so it reaches the agent like any alert.
+    Sending it again with an end time in the past clears it."""
+    body = [
+        {
+            "labels": {"alertname": alert, "namespace": "shop", "service": "shop", "severity": "critical"},
+            "annotations": {"summary": "shop is failing 12% of requests"},
+            "startsAt": started.isoformat(),
+            "endsAt": ends.isoformat(),
+        }
+    ]
+    httpx.post(f"{settings.alertmanager_url}/api/v2/alerts", json=body, timeout=10).raise_for_status()
 
 
 def finished_since(connection: Connection, newest_id: int) -> list[dict] | None:
@@ -72,7 +75,7 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
     if case.fault:
         inject(FAULTS[case.fault])
     else:
-        raise_false_alarm(connection, case.alert)
+        false_alarm(settings, case.alert, started, started + timedelta(minutes=15))
 
     rows: list[dict] = []
 
@@ -82,6 +85,8 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
         return any(row["alert"] == case.alert for row in rows)
 
     answered = wait_until(expected_alert_is_answered, 600)
+    if not case.fault:
+        false_alarm(settings, case.alert, started, datetime.now(UTC))
     reset()
     if answered is None:
         return [{"case": case.name, "outcome": "no answer", "checks": {}, "right": False, "root_cause": ""}]

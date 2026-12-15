@@ -5,7 +5,7 @@ KUBECTL       := kubectl --context $(CONTEXT)
 CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key connect test verify grafana prometheus alertmanager down
+.PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -23,7 +23,7 @@ images: ## Build both shop releases and load them into the cluster
 	docker build -q --build-arg RELEASE=1.1.0 -t shop:1.1.0 apps/shop
 	kind load docker-image shop:1.0.0 shop:1.1.0 --name $(CLUSTER)
 
-monitoring: ## Install Prometheus, Alertmanager and Grafana
+monitoring: webhook-token ## Install Prometheus, Alertmanager and Grafana
 	helm upgrade --install monitoring kube-prometheus-stack \
 		--repo https://prometheus-community.github.io/helm-charts --version $(CHART_VERSION) \
 		--kube-context $(CONTEXT) --namespace monitoring --create-namespace \
@@ -35,7 +35,7 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
 
-agent: agent-image ## Deploy the agent, its database and its read-only identity
+agent: agent-image webhook-token ## Deploy the agent, its database and its read-only identity
 	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
 	@$(MAKE) --no-print-directory agent-key
@@ -53,6 +53,21 @@ agent-key: ## Copy the Bedrock key from .env to a secret in the local cluster
 	@grep -E '^AWS_(BEARER_TOKEN_BEDROCK|REGION)=' .env \
 		| $(KUBECTL) create secret generic bedrock -n sre --from-env-file=/dev/stdin --dry-run=client -o yaml \
 		| $(KUBECTL) apply --server-side --force-conflicts -f -
+
+# Alertmanager must show this token to the agent, so nothing else in the cluster can open incidents.
+# It's made once, kept only in the cluster, and never printed.
+webhook-token: ## Create the token Alertmanager sends to the agent, if it doesn't exist yet
+	@for ns in sre monitoring; do \
+		$(KUBECTL) create namespace $$ns --dry-run=client -o yaml | $(KUBECTL) apply -f - >/dev/null; \
+	done
+	@token=$$($(KUBECTL) get secret sre-webhook -n sre -o jsonpath='{.data.token}' 2>/dev/null | base64 -d); \
+	[ -n "$$token" ] || token=$$(openssl rand -hex 32); \
+	for ns in sre monitoring; do \
+		printf 'token=%s\n' "$$token" \
+		| $(KUBECTL) create secret generic sre-webhook -n $$ns --from-env-file=/dev/stdin --dry-run=client -o yaml \
+		| $(KUBECTL) apply --server-side --force-conflicts -f - >/dev/null; \
+	done
+	@echo "The webhook token is in place in the sre and monitoring namespaces"
 
 connect: ## Forward the database, Prometheus and Alertmanager to this machine, until Ctrl+C
 	@echo "Database on localhost:15432, Prometheus on 19090, Alertmanager on 19093. Press Ctrl+C to stop."

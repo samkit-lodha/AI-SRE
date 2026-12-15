@@ -30,6 +30,13 @@ spec:
               value: postgresql://sre:local-only@postgres/sre
             - name: SRE_PROMETHEUS_URL
               value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+            - name: SRE_ALERTMANAGER_URL
+              value: http://monitoring-kube-prometheus-alertmanager.monitoring:9093
+            - name: SRE_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sre-webhook
+                  key: token
           envFrom:
             - secretRef:
                 name: bedrock

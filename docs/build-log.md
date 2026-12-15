@@ -2,6 +2,32 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 1: triage and safer intake
+
+**What changed**
+
+- An incident is now one alert name on one service, holding every alert about that problem (decision 14). Incidents carry the alert's severity, and critical ones are investigated first.
+- Every minute the agent asks Alertmanager what is firing, and clears alerts it no longer reports.
+- Work whose alerts cleared while it waited in the queue is skipped, not investigated.
+- Alertmanager must send a secret token. `make webhook-token` creates it once, in the `sre` and `monitoring` namespaces only.
+- The false alarm test now goes through Alertmanager like a real alert. In Phase 1 it was written straight into the database, which skipped the intake being tested.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Memory failure, which raises one alert per pod | 2 alerts, **1 incident, 1 investigation** (57, right cause). Phase 1 gave two |
+| Alerts sent inside the cluster without the token, or with a wrong one | Both refused with 401, nothing saved |
+| The database change, tried first on a copy of the real data | All 53 incidents kept with their alerts. Three false-alarm incidents left open by Phase 1 tests were closed |
+| First sync after the agent started | Cleared the last of those leftover alerts |
+| A false alarm sent through Alertmanager | Inconclusive 14 s after the alert, and closed when it ended |
+| Tests | 74 pass, 17 of them against a real database |
+
+**Surprises**
+
+- The Alertmanager image has no shell, so its loaded configuration had to be checked through its API.
+- Incident numbers can skip. When an alert joins an open incident, Postgres still uses up a number on the insert it didn't need.
+
 ## 2026-12-15: Phase 1 done
 
 Model: gpt-oss-120b. Results are in `evals/results/2026-12-15-0721.json`.

@@ -1,6 +1,7 @@
 """Saving incidents, investigations and tool calls. The database also serves as the work queue."""
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from psycopg import Connection
 from psycopg.rows import dict_row
@@ -19,38 +20,87 @@ class Job:
 
 
 def open_incident(connection: Connection, alert: Alert) -> tuple[int, bool]:
-    """Return the alert's open incident, and whether it is new."""
+    """Add the alert to the open incident for its problem, or open one. Returns the incident and
+    whether it is new. A repeated alert changes nothing."""
     with connection.transaction():
         # A later start means the alert stopped and came back, so the "resolved" message was lost.
         # Without this, the old incident would hide every future alert of the same kind.
         connection.execute(
-            "UPDATE incidents SET resolved_at = now()"
+            "UPDATE alerts SET resolved_at = now()"
             " WHERE fingerprint = %s AND resolved_at IS NULL AND started_at < %s",
             (alert.fingerprint, alert.started_at),
         )
+        _close_finished_incidents(connection)
+        if repeated := connection.execute(
+            "SELECT incident_id FROM alerts WHERE fingerprint = %s AND resolved_at IS NULL",
+            (alert.fingerprint,),
+        ).fetchone():
+            return repeated[0], False
+
         new = connection.execute(
-            "INSERT INTO incidents (fingerprint, alert, labels, annotations, started_at)"
-            " VALUES (%s, %s, %s, %s, %s)"
-            " ON CONFLICT (fingerprint) WHERE resolved_at IS NULL DO NOTHING RETURNING id",
-            (alert.fingerprint, alert.name, Jsonb(alert.labels), Jsonb(alert.annotations), alert.started_at),
+            "INSERT INTO incidents (key, fingerprint, alert, severity, labels, annotations, started_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (key) WHERE resolved_at IS NULL DO NOTHING RETURNING id",
+            (
+                alert.problem,
+                alert.fingerprint,
+                alert.name,
+                alert.severity,
+                Jsonb(alert.labels),
+                Jsonb(alert.annotations),
+                alert.started_at,
+            ),
         ).fetchone()
-        if new:
-            return new[0], True
-        existing = connection.execute(
-            "SELECT id FROM incidents WHERE fingerprint = %s AND resolved_at IS NULL", (alert.fingerprint,)
-        ).fetchone()
-        return existing[0], False
+        incident_id = (
+            new[0]
+            if new
+            else connection.execute(
+                "SELECT id FROM incidents WHERE key = %s AND resolved_at IS NULL", (alert.problem,)
+            ).fetchone()[0]
+        )
+        connection.execute(
+            "INSERT INTO alerts (incident_id, fingerprint, labels, annotations, started_at)"
+            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (fingerprint) WHERE resolved_at IS NULL DO NOTHING",
+            (incident_id, alert.fingerprint, Jsonb(alert.labels), Jsonb(alert.annotations), alert.started_at),
+        )
+        return incident_id, new is not None
 
 
-def resolve_incident(connection: Connection, fingerprint: str) -> None:
+def _close_finished_incidents(connection: Connection) -> None:
+    """An incident is over when every alert in it has cleared."""
     connection.execute(
-        "UPDATE incidents SET resolved_at = now() WHERE fingerprint = %s AND resolved_at IS NULL",
-        (fingerprint,),
+        "UPDATE incidents i SET resolved_at = now() WHERE resolved_at IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.incident_id = i.id AND a.resolved_at IS NULL)"
     )
 
 
+def resolve_alert(connection: Connection, fingerprint: str) -> None:
+    with connection.transaction():
+        connection.execute(
+            "UPDATE alerts SET resolved_at = now() WHERE fingerprint = %s AND resolved_at IS NULL",
+            (fingerprint,),
+        )
+        _close_finished_incidents(connection)
+
+
+def sync(connection: Connection, namespace: str, firing: set[str], checked_at: datetime) -> int:
+    """Clear the namespace's open alerts that Alertmanager no longer reports, given the fingerprints it
+    reported at checked_at. This catches "resolved" messages that were lost. Returns how many cleared."""
+    with connection.transaction():
+        cleared = connection.execute(
+            "UPDATE alerts SET resolved_at = now()"
+            " WHERE resolved_at IS NULL AND labels ->> 'namespace' = %s AND NOT (fingerprint = ANY(%s))"
+            # An alert received after the check may simply be newer than Alertmanager's answer.
+            " AND received_at < %s",
+            (namespace, list(firing), checked_at),
+        ).rowcount
+        _close_finished_incidents(connection)
+    return cleared
+
+
 def receive(connection: Connection, alert: Alert) -> bool:
-    """Open an incident and queue its investigation together. Returns False for a repeated alert."""
+    """Add the alert to an incident, and queue an investigation if the incident is new.
+    Returns False if the alert was repeated or joined an incident already open."""
     with connection.transaction():
         incident_id, is_new = open_incident(connection, alert)
         if is_new:
@@ -66,11 +116,19 @@ def _queue(connection: Connection, incident_id: int) -> None:
 
 
 def take_job(connection: Connection, model: str, max_per_hour: int) -> Job | None:
-    """Claim the oldest queued investigation, unless the hourly limit on model spending is reached."""
+    """Claim the next queued investigation, critical alerts first, unless the hourly limit on model
+    spending is reached. Work whose alerts have already cleared is skipped, not investigated."""
+    connection.execute(
+        "UPDATE investigations SET status = 'skipped', finished_at = now(),"
+        " error = 'The alert cleared before the investigation started'"
+        " WHERE status = 'queued'"
+        " AND incident_id IN (SELECT id FROM incidents WHERE resolved_at IS NOT NULL)"
+    )
     row = connection.execute(
         "UPDATE investigations SET status = 'running', started_at = now(), model = %s"
-        " WHERE id = (SELECT id FROM investigations WHERE status = 'queued'"
-        "             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+        " WHERE id = (SELECT v.id FROM investigations v JOIN incidents i ON i.id = v.incident_id"
+        "             WHERE v.status = 'queued'"
+        "             ORDER BY i.severity = 'critical' DESC, v.id LIMIT 1 FOR UPDATE OF v SKIP LOCKED)"
         " AND (SELECT count(*) FROM investigations"
         "      WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour') < %s"
         " RETURNING id, incident_id",
@@ -150,8 +208,9 @@ def recover(connection: Connection) -> int:
 
 
 _SUMMARY = (
-    "SELECT v.*, i.alert, i.labels, i.started_at AS alert_started, i.resolved_at,"
-    " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls"
+    "SELECT v.*, i.alert, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
+    " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
+    " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts"
     " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
 )
 

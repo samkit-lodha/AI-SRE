@@ -10,4 +10,4 @@ RUN uv sync --frozen --no-dev --no-install-project --no-cache
 COPY sre_agent ./sre_agent
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
 USER 10001
-CMD ["uvicorn", "sre_agent.server:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "--factory", "sre_agent.server:create_app", "--host", "0.0.0.0", "--port", "8000"]

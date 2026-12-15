@@ -1,5 +1,6 @@
 """Settings, read from environment variables or .env. The defaults suit local development."""
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,3 +30,7 @@ class Settings(BaseSettings):
     max_seconds: int = 180
     # Caps model spending if alerts come in a flood. The rest wait in the queue.
     max_investigations_per_hour: int = 20
+
+    # Alertmanager must send this as a bearer token. The service won't start without it.
+    # `make webhook-token` creates one in the cluster; it's never needed on this machine.
+    webhook_token: SecretStr | None = None

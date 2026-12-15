@@ -63,6 +63,6 @@ These are starting targets. Reset them once Phase 2 gives a baseline.
 ## Open questions
 
 - [ ] Are these the right four failure types?
-- [ ] Where do approvals happen: Slack, a small web page or the command line?
+- [x] Where do approvals happen: Slack, a small web page or the command line? The command line in Phase 2. A web page could come with the Phase 5 demo site, and Slack after the move to AWS.
 - [x] Which model provider will the agent use? Amazon Bedrock ([decision 8](decisions.md)). It starts with Nova 2 Lite.
 - [ ] What is the monthly AWS budget for Phases 3 and 4?

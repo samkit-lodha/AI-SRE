@@ -46,6 +46,8 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
 
+Alertmanager sends alerts to the agent with a secret token, so nothing else in the cluster can open incidents. `make up` creates it once and keeps it only in the cluster; there is nothing to set on your machine.
+
 ## Inject a failure
 
 ```sh

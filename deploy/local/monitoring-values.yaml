@@ -36,6 +36,9 @@ prometheus:
         memory: 512Mi
 
 alertmanager:
+  alertmanagerSpec:
+    # Mounted at /etc/alertmanager/secrets/sre-webhook. `make webhook-token` creates it.
+    secrets: [sre-webhook]
   config:
     route:
       receiver: "null"
@@ -53,6 +56,10 @@ alertmanager:
         webhook_configs:
           - url: http://sre-agent.sre.svc.cluster.local/alerts
             send_resolved: true
+            http_config:
+              authorization:
+                type: Bearer
+                credentials_file: /etc/alertmanager/secrets/sre-webhook/token
 
 grafana:
   sidecar:

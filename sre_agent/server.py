@@ -1,11 +1,15 @@
 """The service that runs in the cluster: receives alerts, and investigates them one at a time."""
 
+import hmac
 import logging
 import threading
+import time
 from contextlib import asynccontextmanager
+from typing import Annotated
 
+import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from sre_agent import alerts, db, store
@@ -15,6 +19,8 @@ from sre_agent.settings import Settings
 from sre_agent.tools import open_sources
 
 POLL_SECONDS = 2
+# How often to ask Alertmanager what is still firing, in case a "resolved" message was lost.
+SYNC_SECONDS = 60
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -56,6 +62,18 @@ def work_once(connection: psycopg.Connection, model, sources, settings: Settings
     return True
 
 
+def sync_alerts(connection: psycopg.Connection, settings: Settings) -> None:
+    """Clear the alerts that Alertmanager no longer reports."""
+    checked_at = connection.execute("SELECT now()").fetchone()[0]
+    try:
+        firing = alerts.firing(settings.alertmanager_url, settings.namespace)
+    except httpx.HTTPError as error:
+        log.warning("could not ask Alertmanager what is firing: %s", error)
+        return
+    if cleared := store.sync(connection, settings.namespace, {a.fingerprint for a in firing}, checked_at):
+        log.info("%d alert(s) had cleared without a resolved message", cleared)
+
+
 def work(settings: Settings, stopping: threading.Event) -> None:
     """Keep investigating until told to stop, reconnecting if the database goes away."""
     model = BedrockModel(settings.model_id)
@@ -66,7 +84,11 @@ def work(settings: Settings, stopping: threading.Event) -> None:
                 connection.autocommit = True
                 if unfinished := store.recover(connection):
                     log.warning("%d unfinished investigation(s) from an earlier run", unfinished)
+                synced = 0.0
                 while not stopping.is_set():
+                    if time.monotonic() - synced >= SYNC_SECONDS:
+                        sync_alerts(connection, settings)
+                        synced = time.monotonic()
                     if not work_once(connection, model, sources, settings):
                         stopping.wait(POLL_SECONDS)
         except psycopg.OperationalError:
@@ -74,7 +96,17 @@ def work(settings: Settings, stopping: threading.Event) -> None:
             stopping.wait(POLL_SECONDS)
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Run with `uvicorn --factory sre_agent.server:create_app`."""
+    settings = settings or Settings()
+    if settings.webhook_token is None or not settings.webhook_token.get_secret_value():
+        raise RuntimeError("Set SRE_WEBHOOK_TOKEN, so that only Alertmanager can open incidents")
+    expected = f"Bearer {settings.webhook_token.get_secret_value()}".encode()
+
+    def from_alertmanager(authorization: Annotated[str, Header()] = "") -> None:
+        if not hmac.compare_digest(authorization.encode(), expected):
+            raise HTTPException(401, "missing or wrong token")
+
     stopping = threading.Event()
     worker = threading.Thread(target=work, args=(settings, stopping), daemon=True)
 
@@ -94,7 +126,7 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(503, "the worker has stopped")
         return {"status": "ok"}
 
-    @app.post("/alerts")
+    @app.post("/alerts", dependencies=[Depends(from_alertmanager)])
     def receive(message: AlertmanagerMessage) -> dict:
         """Alertmanager's webhook. If this fails, Alertmanager sends the same alerts again."""
         opened = 0
@@ -109,13 +141,10 @@ def create_app(settings: Settings) -> FastAPI:
                 if alert.labels.get("namespace") != settings.namespace:
                     continue
                 if payload.get("status") == "resolved":
-                    store.resolve_incident(connection, alert.fingerprint)
+                    store.resolve_alert(connection, alert.fingerprint)
                 elif store.receive(connection, alert):
                     opened += 1
-                    log.info("incident opened alert=%s service=%s", alert.name, alert.service)
+                    log.info("incident opened problem=%s severity=%s", alert.problem, alert.severity)
         return {"opened": opened}
 
     return app
-
-
-app = create_app(Settings())

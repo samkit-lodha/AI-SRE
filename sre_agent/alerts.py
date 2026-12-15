@@ -25,6 +25,15 @@ class Alert:
         """The affected service. On alerts about a pod, the service label names the metrics collector."""
         return self.labels["container"] if "pod" in self.labels else self.labels["service"]
 
+    @property
+    def problem(self) -> str:
+        """Alerts with the same problem belong to one incident, for example one alert per pod."""
+        return f"{self.name}/{self.labels['namespace']}/{self.service}"
+
+    @property
+    def severity(self) -> str:
+        return self.labels.get("severity", "unknown")
+
     def describe(self) -> dict:
         return {
             "alert": self.name,
