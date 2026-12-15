@@ -8,7 +8,7 @@ import httpx
 import psycopg
 
 from sre_agent import alerts, db, store
-from sre_agent.agent import ToolCall, investigate
+from sre_agent.agent import Agent, ToolCall
 from sre_agent.model import BedrockModel, ModelError
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
@@ -71,6 +71,14 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
         print(f"\n{len(diagnosis['problems'])} problem(s) found by the evidence check:")
     for problem in diagnosis["problems"]:
         print(f"  - {problem[:300]}")
+    if row["proposal"] is not None:
+        print(f"\nProposed fix: {json.dumps(row['proposal'])}")
+        if row["decision"] is None:
+            print(f"Waiting for a decision until {row['expires_at'].astimezone():%H:%M}")
+        else:
+            who = f" by {row['decided_by']}" if row["decided_by"] else ""
+            why = f": {row['reason']}" if row["reason"] else ""
+            print(f"{row['decision'].capitalize()}{who} at {row['decided_at'].astimezone():%H:%M}{why}")
     cost = (
         row["input_tokens"] * settings.input_price + row["output_tokens"] * settings.output_price
     ) / 1_000_000
@@ -90,7 +98,7 @@ def show_recent(connection: psycopg.Connection) -> None:
     for row in rows:
         cause = row["diagnosis"]["root_cause"] if row["diagnosis"] else row["error"] or ""
         when = f"{row['created_at'].astimezone():%d %b %H:%M}"
-        print(f"{row['id']:>4}  {when}  {row['status']:<12} {row['alert']:<19} {cause[:90]}")
+        print(f"{row['id']:>4}  {when}  {row['status']:<17} {row['alert']:<19} {cause[:90]}")
 
 
 def run_investigation(settings: Settings, name: str | None) -> None:
@@ -104,9 +112,12 @@ def run_investigation(settings: Settings, name: str | None) -> None:
         sys.exit(f"{name} is not firing." if name else "No alerts are firing.")
     alert = matching[0]
 
-    with db.connect(settings) as connection:
+    with db.connect(settings) as connection, db.checkpoints(settings) as saved:
         connection.autocommit = True  # so that each step is kept even if a later one fails
         model = BedrockModel(settings.model_id)
+        agent = Agent(
+            model, open_sources(settings), settings.max_tool_calls, settings.max_seconds, checkpointer=saved
+        )
         incident, _ = store.open_incident(connection, alert)
         investigation = store.start_manual(connection, incident, model.model_id)
         print(f"Incident {incident}, investigation {investigation}: {alert.name} on {alert.service}")
@@ -116,14 +127,8 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             show_call(call)
 
         try:
-            result = investigate(
-                alert,
-                model,
-                open_sources(settings),
-                settings.max_tool_calls,
-                settings.max_seconds,
-                on_call,
-            )
+            # A paused investigation is carried on by the agent in the cluster, once decided.
+            result = agent.investigate(alert, store.thread(investigation), on_call)
         except BaseException as error:
             store.fail(connection, investigation, f"{type(error).__name__}: {error}")
             raise
@@ -170,8 +175,7 @@ def main() -> None:
         sys.exit(0 if check(settings) else 1)
     elif args.command == "migrate":
         try:
-            with db.connect(settings) as connection:
-                applied = db.migrate(connection)
+            applied = db.migrate(settings)
         except psycopg.OperationalError as error:
             sys.exit(f"Could not reach the database. Is `make connect` running?\n{error}")
         print("Applied " + ", ".join(applied) if applied else "Already up to date.")

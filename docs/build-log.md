@@ -2,6 +2,34 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 3: pause and resume
+
+**What changed**
+
+- The investigation graph has two new steps after a diagnosis. `propose` asks for a fix, and `decide` pauses until a person decides on it (decision 15). Fix proposals themselves come in step 4. Until then nothing is proposed, so the agent in the cluster never pauses on its own.
+- While paused, LangGraph keeps the investigation's state in Postgres, through `langgraph-checkpoint-postgres`. The state is saved when the graph stops, and deleted once the investigation carries on.
+- A new `approvals` table holds each proposal, its 30-minute deadline, the decision, who made it, when, and when the investigation carried on.
+- New statuses: `awaiting_approval`, `approved`, `rejected`, `expired`, and `cancelled` for when the alert clears before anyone decides.
+- The worker carries on decided investigations before it starts new ones. With the alert check every minute, it also closes proposals that ran out of time or whose alert cleared.
+- `investigate()` became an `Agent` with `investigate` and `resume`. `sre show` prints the proposal and its decision.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Restart while waiting (the plan's check) | A real investigation of a bad release (65) paused at a placeholder proposal. The agent in the cluster was restarted, then the proposal was approved. The new pod carried on 0.6 s later, and the saved state was deleted |
+| The alert clears while waiting | Investigation 66 was paused the same way, then the bad release was undone. 52 s after the incident closed, the proposal was cancelled with "The alert cleared before anyone decided" |
+| Leftovers | LangGraph's tables were empty afterwards |
+| Tests | 91 pass, 25 of them against a real database. New ones: pause and resume in memory and in Postgres, saved classes come back as themselves, a failed investigation leaves no saved state, a decision is recorded once, late decisions are refused, expiry, cancelling, each decision carried out once and oldest first, and a decision that can't be carried out is recorded, not retried |
+| Cost | $0.0035 for the three live investigations |
+
+**Surprises**
+
+- LangGraph only rebuilds classes from saved state if they are on an allowed list. A class left off comes back as a plain dict, with only a warning in the log. A test now checks that every class in the state comes back as itself.
+- LangGraph creates some of its indexes with `CREATE INDEX CONCURRENTLY`, which can't run inside a transaction. Its setup gets its own connection after our migrations.
+- LangGraph also saves the state when an investigation fails partway. Without a cleanup, every failure would have left saved state behind for good.
+- With nowhere to save, LangGraph warns that the "save only at the end" setting has no effect, so the setting is passed only when there is a store.
+
 ## 2026-12-15: Phase 2, step 2: sharper investigation
 
 **What changed**

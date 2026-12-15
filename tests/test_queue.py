@@ -2,49 +2,15 @@
 
 from datetime import UTC, datetime, timedelta
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
-from sre_agent import db, server, store
+from sre_agent import server, store
 from sre_agent.agent import Investigation
 from sre_agent.alerts import parse
 from sre_agent.diagnosis import Diagnosis
-from sre_agent.settings import Settings
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
-TOKEN = "test-token"
-
-
-@pytest.fixture(scope="module")
-def settings():
-    """A database of its own, so tests never touch saved incidents."""
-    real = Settings()
-    try:
-        admin = psycopg.connect(real.database_url, autocommit=True, connect_timeout=2)
-    except psycopg.OperationalError:
-        pytest.skip("the database isn't reachable; run `make connect`")
-    with admin:
-        admin.execute("DROP DATABASE IF EXISTS sre_test")
-        admin.execute("CREATE DATABASE sre_test")
-        yield real.model_copy(
-            update={
-                "database_url": real.database_url.rsplit("/", 1)[0] + "/sre_test",
-                "webhook_token": SecretStr(TOKEN),
-            }
-        )
-        admin.execute("DROP DATABASE sre_test WITH (FORCE)")
-
-
-@pytest.fixture
-def connection(settings):
-    with db.connect(settings) as connection:
-        db.migrate(connection)
-        connection.commit()
-        connection.autocommit = True
-        connection.execute("TRUNCATE incidents, alerts, investigations, tool_calls")
-        yield connection
 
 
 def payload(fingerprint="f1", status="firing", minutes=0, **labels) -> dict:
@@ -172,22 +138,125 @@ class Model:
     model_id = "m"
 
 
-def test_the_worker_saves_results_and_survives_errors(connection, settings, monkeypatch):
-    diagnosis = Diagnosis(outcome="inconclusive", root_cause="x", confidence="low", evidence=[])
-    outcomes = [RuntimeError("boom"), Investigation(diagnosis, [], [], 5, 1, 0.1)]
+class FakeAgent:
+    """Plays back investigations, or errors to raise, and records what it was asked to resume."""
 
-    def investigate(*_):
-        outcome = outcomes.pop(0)
+    model = Model
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.resumed = []
+
+    def next(self):
+        outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
-    monkeypatch.setattr(server, "investigate", investigate)
+    def investigate(self, alert, thread, on_call):
+        return self.next()
+
+    def resume(self, thread, decision):
+        self.resumed.append((thread, decision))
+        return self.next() if self.outcomes else None
+
+
+INCONCLUSIVE = Diagnosis(outcome="inconclusive", root_cause="x", confidence="low", evidence=[])
+DIAGNOSED = Diagnosis(outcome="diagnosed", root_cause="x", confidence="high", evidence=[])
+FIX = {"action": "scale", "service": "shop", "replicas": 4}
+
+
+def test_the_worker_saves_results_and_survives_errors(connection, settings):
+    agent = FakeAgent(RuntimeError("boom"), Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1))
     store.receive(connection, parse(payload()))
-    assert server.work_once(connection, Model, None, settings) is True
-    assert server.work_once(connection, Model, None, settings) is True
-    assert server.work_once(connection, Model, None, settings) is False
+    assert server.work_once(connection, agent, settings) is True
+    assert server.work_once(connection, agent, settings) is True
+    assert server.work_once(connection, agent, settings) is False
     assert statuses(connection) == ["failed", "inconclusive"]
+
+
+def awaiting(connection, fingerprint="f1", **labels) -> int:
+    """An investigation that proposed FIX, and now waits for a decision."""
+    store.receive(connection, parse(payload(fingerprint, **labels)))
+    job = store.take_job(connection, "m", 20)
+    store.finish(connection, job.investigation_id, Investigation(DIAGNOSED, [], [], 5, 1, 0.1, proposal=FIX))
+    return job.investigation_id
+
+
+def approval(connection, investigation_id: int) -> tuple:
+    return connection.execute(
+        "SELECT decision, decided_by, reason, expires_at - requested_at FROM approvals"
+        " WHERE investigation_id = %s",
+        (investigation_id,),
+    ).fetchone()
+
+
+def test_a_proposed_fix_waits_30_minutes_for_a_decision(connection):
+    investigation = awaiting(connection)
+    assert statuses(connection) == ["awaiting_approval"]
+    assert approval(connection, investigation) == (None, None, None, timedelta(minutes=30))
+    assert store.next_decision(connection) is None
+
+
+def test_a_decision_is_recorded_once(connection):
+    investigation = awaiting(connection)
+    assert store.decide(connection, investigation, approved=False, by="sam", reason="not now") is True
+    assert store.decide(connection, investigation, approved=True, by="sam") is False
+    assert statuses(connection) == ["rejected"]
+    assert approval(connection, investigation)[:3] == ("rejected", "sam", "not now")
+    assert store.next_decision(connection) == store.Decision(investigation, "rejected", "sam", "not now")
+
+
+def test_only_a_proposed_fix_can_be_decided_on(connection):
+    store.receive(connection, parse(payload()))
+    job = store.take_job(connection, "m", 20)
+    store.finish(connection, job.investigation_id, Investigation(DIAGNOSED, [], [], 5, 1, 0.1))
+    assert store.decide(connection, job.investigation_id, approved=True, by="sam") is False
+    assert statuses(connection) == ["diagnosed"]
+
+
+def test_a_proposed_fix_nobody_decided_on_in_time_expires(connection):
+    investigation = awaiting(connection)
+    connection.execute("UPDATE approvals SET expires_at = now() - interval '1 second'")
+    # Too late even before the worker notices.
+    assert store.decide(connection, investigation, approved=True, by="sam") is False
+    assert store.close_undecided(connection) == 1
+    assert statuses(connection) == ["expired"]
+    assert store.next_decision(connection).decision == "expired"
+
+
+def test_a_proposed_fix_is_cancelled_when_its_alert_clears(connection):
+    investigation = awaiting(connection)
+    assert store.close_undecided(connection) == 0
+    store.resolve_alert(connection, "f1")
+    assert store.close_undecided(connection) == 1
+    assert statuses(connection) == ["cancelled"]
+    assert store.decide(connection, investigation, approved=True, by="sam") is False
+
+
+def test_each_decision_is_carried_out_once_oldest_first(connection):
+    first, second = awaiting(connection, "f1"), awaiting(connection, "f2", service="cart")
+    store.decide(connection, second, approved=True, by="sam")
+    store.decide(connection, first, approved=False, by="kim")
+    agent = FakeAgent()
+    assert [server.carry_on_once(connection, agent) for _ in range(3)] == [True, True, False]
+    assert agent.resumed == [
+        (f"investigation-{second}", {"decision": "approved", "by": "sam", "reason": None}),
+        (f"investigation-{first}", {"decision": "rejected", "by": "kim", "reason": None}),
+    ]
+
+
+def test_a_decision_that_cant_be_carried_out_is_recorded_and_not_retried(connection):
+    investigation = awaiting(connection)
+    store.decide(connection, investigation, approved=True, by="sam")
+    agent = FakeAgent(LookupError("no saved state"))
+    assert server.carry_on_once(connection, agent) is True
+    assert server.carry_on_once(connection, agent) is False
+    assert statuses(connection) == ["failed"]
+
+
+def signed(settings) -> dict:
+    return {"Authorization": f"Bearer {settings.webhook_token.get_secret_value()}"}
 
 
 def test_webhook(connection, settings, monkeypatch):
@@ -197,18 +266,23 @@ def test_webhook(connection, settings, monkeypatch):
         payload("f2", namespace="monitoring"),  # not ours
         {"status": "firing"},  # unreadable
     ]
-    signed = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(server.create_app(settings)) as client:
         assert client.get("/healthz").status_code == 200
-        assert client.post("/alerts", json={"alerts": messages}, headers=signed).json() == {"opened": 1}
-        client.post("/alerts", json={"alerts": [payload("f1", status="resolved")]}, headers=signed)
-        assert client.post("/alerts", json={"nonsense": 1}, headers=signed).status_code == 422
+        response = client.post("/alerts", json={"alerts": messages}, headers=signed(settings))
+        assert response.json() == {"opened": 1}
+        client.post("/alerts", json={"alerts": [payload("f1", status="resolved")]}, headers=signed(settings))
+        assert client.post("/alerts", json={"nonsense": 1}, headers=signed(settings)).status_code == 422
     assert open_incidents(connection) == []
 
 
-@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN}])
-def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monkeypatch, headers):
+@pytest.mark.parametrize("wrong", ["missing", "wrong", "without Bearer"])
+def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monkeypatch, wrong):
     monkeypatch.setattr(server, "work", lambda settings, stopping: stopping.wait())
+    headers = {
+        "missing": {},
+        "wrong": {"Authorization": "Bearer wrong"},
+        "without Bearer": {"Authorization": settings.webhook_token.get_secret_value()},
+    }[wrong]
     with TestClient(server.create_app(settings)) as client:
         assert client.post("/alerts", json={"alerts": [payload()]}, headers=headers).status_code == 401
     assert statuses(connection) == []

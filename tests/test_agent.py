@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 
-from sre_agent import agent
+from sre_agent import agent, db
 from sre_agent.alerts import Alert
 from sre_agent.diagnosis import Diagnosis, verify
 from sre_agent.model import Reply, tool_spec
@@ -89,7 +90,7 @@ def fake_tools(monkeypatch):
 
 
 def run(model, max_tool_calls=12, max_seconds=60):
-    return agent.investigate(ALERT, model, None, max_tool_calls, max_seconds)
+    return agent.Agent(model, None, max_tool_calls, max_seconds).investigate(ALERT)
 
 
 def test_a_supported_answer_ends_the_investigation(fake_tools):
@@ -157,7 +158,7 @@ def test_extra_first_checks_dont_use_up_the_models_tool_calls(fake_tools):
     labels = {"alertname": "HighLatency", "service": "shop"}
     latency = Alert("f", labels, {}, datetime(2026, 1, 1, tzinfo=UTC))
     model = ScriptedModel([("get_logs", {"minutes": 1})], [(agent.SUBMIT, GOOD)])
-    result = agent.investigate(latency, model, None, 1, 60)
+    result = agent.Agent(model, None, 1, 60).investigate(latency)
     assert len(result.calls) == len(agent.first_calls(latency)) + 1
     assert model.forced == [None, agent.SUBMIT]
 
@@ -167,3 +168,106 @@ def test_a_repeated_call_points_to_the_first_result(fake_tools):
     first, second = result.calls[-2:]
     assert not first.is_error
     assert second.is_error and first.id in second.result
+
+
+FIX = {"action": "rollback", "service": "shop"}
+
+
+class Proposer:
+    """Proposes FIX, and records what it was shown."""
+
+    def __init__(self, fix=FIX):
+        self.fix = fix
+        self.shown = []
+
+    def __call__(self, alert, diagnosis, calls):
+        self.shown.append((alert, diagnosis, calls))
+        return self.fix
+
+
+def pausing_agent(saver, proposer=None):
+    """Answers at once with GOOD, then proposes a fix."""
+    return agent.Agent(ScriptedModel([(agent.SUBMIT, GOOD)]), None, 12, 60, proposer or Proposer(), saver)
+
+
+def check_pause_and_resume(saver):
+    """Pause at a proposed fix, then carry on with a decision through a new agent, which has
+    nothing but the saved state to go on, as after a restart."""
+    paused = pausing_agent(saver).investigate(ALERT, "t1")
+    assert paused.waiting and paused.proposal == FIX
+    assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is not None
+
+    decision = {"decision": "approved", "by": "sam", "reason": None}
+    resumed = pausing_agent(saver, Proposer(fix=None)).resume("t1", decision)
+    assert resumed.decision == decision and not resumed.waiting
+    assert resumed.proposal == FIX  # the saved one, not proposed again
+    # Every class in the state comes back as itself, not as a dict.
+    assert isinstance(resumed.diagnosis, Diagnosis) and resumed.diagnosis.evidence[0].quote == "shop:1.1.0"
+    assert isinstance(resumed.calls[0], agent.ToolCall)
+    assert [call.id for call in resumed.calls] == [call.id for call in paused.calls]
+    assert resumed.input_tokens == paused.input_tokens
+    # The saved state is kept only while waiting.
+    assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
+
+
+def test_a_proposed_fix_pauses_the_investigation_until_a_decision(fake_tools):
+    check_pause_and_resume(InMemorySaver(serde=agent.SERIALIZER))
+
+
+def test_pausing_survives_a_restart_with_the_state_in_postgres(fake_tools, settings, connection):
+    with db.checkpoints(settings) as saver:
+        pausing_agent(saver).investigate(ALERT, "t1")
+    # Another connection, another agent: only the database is shared.
+    with db.checkpoints(settings) as saver:
+        decision = {"decision": "rejected", "by": "sam", "reason": "not now"}
+        resumed = pausing_agent(saver).resume("t1", decision)
+        assert resumed.decision == decision
+        assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
+    with db.checkpoints(settings) as saver:
+        check_pause_and_resume(saver)
+
+
+def test_the_proposer_sees_the_alert_the_accepted_diagnosis_and_the_evidence(fake_tools):
+    proposer = Proposer()
+    pausing_agent(InMemorySaver(serde=agent.SERIALIZER), proposer).investigate(ALERT, "t1")
+    [(alert, diagnosis, calls)] = proposer.shown
+    assert alert == ALERT and diagnosis.outcome == "diagnosed" and calls[0].tool == "get_deployment"
+
+
+def test_no_fix_is_proposed_after_an_inconclusive_answer(fake_tools):
+    proposer = Proposer()
+    model = ScriptedModel([(agent.SUBMIT, answer(outcome="inconclusive"))])
+    saver = InMemorySaver(serde=agent.SERIALIZER)
+    result = agent.Agent(model, None, 12, 60, proposer, saver).investigate(ALERT, "t1")
+    assert not result.waiting and proposer.shown == []
+    assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
+
+
+def test_without_a_proposal_nothing_waits_and_nothing_is_kept(fake_tools):
+    saver = InMemorySaver(serde=agent.SERIALIZER)
+    result = pausing_agent(saver, Proposer(fix=None)).investigate(ALERT, "t1")
+    assert result.diagnosis.outcome == "diagnosed" and not result.waiting
+    assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
+
+
+def test_a_failed_investigation_leaves_nothing_saved(fake_tools):
+    class Broken:
+        model_id = "broken"
+
+        def reply(self, *_):
+            raise RuntimeError("the model is down")
+
+    saver = InMemorySaver(serde=agent.SERIALIZER)
+    with pytest.raises(RuntimeError):
+        agent.Agent(Broken(), None, 12, 60, Proposer(), saver).investigate(ALERT, "t1")
+    assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
+
+
+def test_only_a_saved_investigation_can_be_resumed(fake_tools):
+    with pytest.raises(LookupError):
+        pausing_agent(InMemorySaver(serde=agent.SERIALIZER)).resume("unknown", {"decision": "approved"})
+
+
+def test_proposing_a_fix_needs_somewhere_to_save_the_pause():
+    with pytest.raises(ValueError, match="checkpointer"):
+        agent.Agent(ScriptedModel([]), None, 12, 60, Proposer())

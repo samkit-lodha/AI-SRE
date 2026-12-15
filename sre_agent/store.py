@@ -1,4 +1,5 @@
-"""Saving incidents, investigations and tool calls. The database also serves as the work queue."""
+"""Saving incidents, investigations, tool calls and decisions on proposed fixes. The database also
+serves as the work queue."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,6 +12,8 @@ from sre_agent.agent import Investigation, ToolCall
 from sre_agent.alerts import Alert
 
 MAX_ATTEMPTS = 2
+# How long a person has to decide on a proposed fix.
+DECISION_MINUTES = 30
 
 
 @dataclass(frozen=True)
@@ -166,18 +169,100 @@ def save_call(connection: Connection, investigation_id: int, call: ToolCall) -> 
     )
 
 
+def thread(investigation_id: int) -> str:
+    """The name LangGraph saves the investigation's state under while it waits for a decision."""
+    return f"investigation-{investigation_id}"
+
+
 def finish(connection: Connection, investigation_id: int, investigation: Investigation) -> None:
-    connection.execute(
-        "UPDATE investigations SET status = %s, diagnosis = %s, input_tokens = %s, output_tokens = %s,"
-        " finished_at = now() WHERE id = %s",
-        (
-            investigation.diagnosis.outcome,
-            Jsonb(investigation.diagnosis.model_dump() | {"problems": investigation.problems}),
-            investigation.input_tokens,
-            investigation.output_tokens,
-            investigation_id,
-        ),
-    )
+    """Save what the investigation found. If it proposed a fix, it now waits for a person's decision."""
+    with connection.transaction():
+        connection.execute(
+            "UPDATE investigations SET status = %s, diagnosis = %s, input_tokens = %s, output_tokens = %s,"
+            " finished_at = now() WHERE id = %s",
+            (
+                "awaiting_approval" if investigation.waiting else investigation.diagnosis.outcome,
+                Jsonb(investigation.diagnosis.model_dump() | {"problems": investigation.problems}),
+                investigation.input_tokens,
+                investigation.output_tokens,
+                investigation_id,
+            ),
+        )
+        if investigation.waiting:
+            connection.execute(
+                "INSERT INTO approvals (investigation_id, proposal, expires_at)"
+                " VALUES (%s, %s, now() + make_interval(mins => %s))",
+                (investigation_id, Jsonb(investigation.proposal), DECISION_MINUTES),
+            )
+
+
+def decide(connection: Connection, investigation_id: int, approved: bool, by: str, reason: str = "") -> bool:
+    """Record a person's decision on a proposed fix. Returns False if there is nothing to decide:
+    no proposal, a decision already made, or too late."""
+    decision = "approved" if approved else "rejected"
+    with connection.transaction():
+        # The row lock makes this and close_undecided wait for each other, so only one of them wins.
+        decided = connection.execute(
+            "UPDATE approvals SET decision = %s, decided_by = %s, decided_at = now(), reason = %s"
+            " WHERE investigation_id = %s AND decision IS NULL AND expires_at > now()",
+            (decision, by, reason or None, investigation_id),
+        ).rowcount
+        if decided:
+            connection.execute(
+                "UPDATE investigations SET status = %s WHERE id = %s", (decision, investigation_id)
+            )
+    return bool(decided)
+
+
+def close_undecided(connection: Connection) -> int:
+    """Close proposals nobody decided on in time, and those whose alerts cleared before anyone did.
+    Returns how many were closed."""
+    return connection.execute(
+        "WITH closed AS ("
+        "  UPDATE approvals a SET decided_at = now(),"
+        "    decision = CASE WHEN a.expires_at <= now() THEN 'expired' ELSE 'cancelled' END,"
+        "    reason = CASE WHEN a.expires_at <= now() THEN 'Nobody decided in time'"
+        "                  ELSE 'The alert cleared before anyone decided' END"
+        "  FROM investigations v JOIN incidents i ON i.id = v.incident_id"
+        "  WHERE v.id = a.investigation_id AND a.decision IS NULL"
+        "    AND (a.expires_at <= now() OR i.resolved_at IS NOT NULL)"
+        "  RETURNING a.investigation_id, a.decision)"
+        " UPDATE investigations v SET status = closed.decision"
+        " FROM closed WHERE v.id = closed.investigation_id"
+    ).rowcount
+
+
+@dataclass(frozen=True)
+class Decision:
+    investigation_id: int
+    decision: str  # approved, rejected, expired or cancelled
+    by: str | None
+    reason: str | None
+
+    def as_resume_value(self) -> dict:
+        return {"decision": self.decision, "by": self.by, "reason": self.reason}
+
+
+def next_decision(connection: Connection) -> Decision | None:
+    """The oldest decision that its investigation hasn't carried on with yet."""
+    row = connection.execute(
+        "SELECT investigation_id, decision, decided_by, reason FROM approvals"
+        " WHERE decision IS NOT NULL AND resumed_at IS NULL ORDER BY decided_at, investigation_id LIMIT 1"
+    ).fetchone()
+    return Decision(*row) if row else None
+
+
+def carried_on(connection: Connection, investigation_id: int, error: str | None = None) -> None:
+    """Mark a decision as carried out, or record why the investigation couldn't carry on with it."""
+    with connection.transaction():
+        connection.execute(
+            "UPDATE approvals SET resumed_at = now() WHERE investigation_id = %s", (investigation_id,)
+        )
+        if error:
+            connection.execute(
+                "UPDATE investigations SET status = 'failed', error = %s WHERE id = %s",
+                (error[:1000], investigation_id),
+            )
 
 
 def fail(connection: Connection, investigation_id: int, error: str) -> None:
@@ -210,8 +295,10 @@ def recover(connection: Connection) -> int:
 _SUMMARY = (
     "SELECT v.*, i.alert, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
     " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
-    " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts"
+    " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts,"
+    " p.proposal, p.expires_at, p.decision, p.decided_by, p.decided_at, p.reason"
     " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
+    " LEFT JOIN approvals p ON p.investigation_id = v.id"
 )
 
 

@@ -1,4 +1,5 @@
-"""The investigation: gather the basics, let the model look further, then check its answer."""
+"""The investigation: gather the basics, let the model look further, then check its answer.
+A proposed fix pauses the investigation until a person decides, with its state saved in the meantime."""
 
 import json
 import operator
@@ -7,11 +8,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Protocol, TypedDict
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
 from sre_agent.alerts import Alert
-from sre_agent.diagnosis import Diagnosis, verify
+from sre_agent.diagnosis import Diagnosis, Evidence, verify
 from sre_agent.model import Reply, tool_spec
 from sre_agent.tools import TOOLS, Sources, ToolError
 
@@ -100,7 +104,14 @@ class ToolCall:
     duration_ms: int
 
 
+# Given the alert, the accepted diagnosis and the tool calls behind it: a fix for a person to decide on,
+# or None when there is nothing to propose.
+Proposer = Callable[[Alert, Diagnosis, list[ToolCall]], dict | None]
+
+
 class State(TypedDict):
+    alert: Alert
+    began: float  # time.time() when the investigation started
     messages: Annotated[list[dict], operator.add]
     calls: Annotated[list[ToolCall], operator.add]
     input_tokens: Annotated[int, operator.add]
@@ -108,6 +119,13 @@ class State(TypedDict):
     rejected: Annotated[int, operator.add]
     problems: Annotated[list[str], operator.add]
     diagnosis: Diagnosis | None
+    proposal: dict | None
+    decision: dict | None
+
+
+# The only classes a saved state is allowed to contain, besides plain data. Loading the saved state
+# builds only these, so a tampered row can't run code. Any other class would come back as a dict.
+SERIALIZER = JsonPlusSerializer(allowed_msgpack_modules=[Alert, ToolCall, Diagnosis, Evidence])
 
 
 @dataclass(frozen=True)
@@ -117,146 +135,232 @@ class Investigation:
     problems: list[str]  # quotes that were removed and answers that were refused
     input_tokens: int
     output_tokens: int
-    seconds: float
+    seconds: float  # since the investigation began, including any wait for a decision
+    proposal: dict | None = None  # the fix put to a person
+    decision: dict | None = None  # their answer, once given
+
+    @property
+    def waiting(self) -> bool:
+        """Paused until a person decides on the proposal."""
+        return self.proposal is not None and self.decision is None
 
 
-def investigate(
-    alert: Alert,
-    model: Model,
-    sources: Sources,
-    max_tool_calls: int,
-    max_seconds: float,
-    on_call: Callable[[ToolCall], None] = lambda call: None,
-) -> Investigation:
-    """Investigate one alert. `on_call` receives each tool call as soon as it finishes."""
-    started = time.monotonic()
-    tools = [tool_spec(t.name, t.description, t.arguments.model_json_schema()) for t in TOOLS.values()]
-    tools.append(tool_spec(SUBMIT, "Give the final answer.", Diagnosis.model_json_schema()))
+@dataclass
+class Agent:
+    model: Model
+    sources: Sources
+    max_tool_calls: int
+    max_seconds: float
+    propose: Proposer | None = None
+    checkpointer: BaseCheckpointSaver | None = None  # where a paused investigation is kept
 
-    def call_tool(name: str, arguments: dict, number: int, earlier: list[ToolCall] = ()) -> ToolCall:
-        began = time.monotonic()
+    def __post_init__(self) -> None:
+        if self.propose is not None and self.checkpointer is None:
+            raise ValueError("Proposing a fix pauses the investigation, which needs a checkpointer")
+
+    def investigate(
+        self,
+        alert: Alert,
+        thread: str | None = None,
+        on_call: Callable[[ToolCall], None] = lambda call: None,
+    ) -> Investigation:
+        """Investigate one alert. `on_call` receives each tool call as soon as it finishes. If a fix is
+        proposed, the investigation pauses, and its state is saved under `thread` until resumed."""
+        start = State(
+            alert=alert,
+            began=time.time(),
+            messages=[],
+            calls=[],
+            input_tokens=0,
+            output_tokens=0,
+            rejected=0,
+            problems=[],
+            diagnosis=None,
+            proposal=None,
+            decision=None,
+        )
+        return self._run(start, thread, on_call)
+
+    def resume(self, thread: str, decision: dict) -> Investigation:
+        """Carry on a paused investigation with a person's decision on its proposal."""
+        if self.checkpointer is None or self.checkpointer.get_tuple(_config(thread)) is None:
+            raise LookupError(f"There is no paused investigation saved as {thread}")
+        return self._run(Command(resume=decision), thread, lambda call: None)
+
+    def _run(self, start: State | Command, thread: str | None, on_call: Callable) -> Investigation:
+        # Each round is two steps, and every round uses up a tool call or a rejected answer.
+        config = {"recursion_limit": 2 * (self.max_tool_calls + MAX_REJECTED_ANSWERS) + 10}
+        saving = {}
+        if self.checkpointer is not None:
+            if thread is None:
+                raise ValueError("Name a thread to save the investigation's state under")
+            config |= _config(thread)
+            # The state is saved when the graph stops, which is all a pause needs. An investigation
+            # that crashes midway starts again from the beginning, as before.
+            saving = {"durability": "exit"}
+        graph = self._graph(on_call).compile(checkpointer=self.checkpointer)
         try:
-            for call in earlier:
-                if (call.tool, call.arguments) == (name, arguments):
-                    raise ToolError(f"You already have this result: it is {call.id}. Use it, or finish.")
-            if name not in TOOLS:
-                raise ToolError(f"There is no tool named '{name}'")
-            result, is_error = TOOLS[name].run(sources, arguments), False
-        except ToolError as error:
-            result, is_error = str(error), True
-        milliseconds = round((time.monotonic() - began) * 1000)
-        call = ToolCall(f"E{number}", name, arguments, result, is_error, milliseconds)
-        on_call(call)
-        return call
-
-    first = first_calls(alert)
-
-    def gather(state: State) -> dict:
-        calls = [
-            call_tool(name, {"service": alert.service} | extra, number)
-            for number, (name, extra) in enumerate(first, 1)
-        ]
-        sections = [
-            f"Time now: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
-            f"Alert:\n{json.dumps(alert.describe(), indent=1)}",
-            *(
-                f"{call.id}, result of {call.tool} {json.dumps(call.arguments)}:\n{call.result}"
-                for call in calls
+            final = graph.invoke(start, config, **saving)
+        except BaseException:
+            if self.checkpointer is not None:
+                self.checkpointer.delete_thread(thread)  # a failed investigation is run again from scratch
+            raise
+        result = Investigation(
+            diagnosis=final["diagnosis"]
+            or Diagnosis(
+                outcome="inconclusive",
+                root_cause="The model's answers were rejected because their evidence could not be verified.",
+                confidence="low",
+                evidence=[],
             ),
-        ]
-        return {"calls": calls, "messages": [{"role": "user", "content": [{"text": "\n\n".join(sections)}]}]}
+            calls=final["calls"],
+            problems=final["problems"],
+            input_tokens=final["input_tokens"],
+            output_tokens=final["output_tokens"],
+            seconds=time.time() - final["began"],
+            proposal=final["proposal"],
+            decision=final["decision"],
+        )
+        if self.checkpointer is not None and not result.waiting:
+            self.checkpointer.delete_thread(thread)  # kept only while a decision is awaited
+        return result
 
-    def out_of_budget(state: State) -> bool:
-        chosen = len(state["calls"]) - len(first)
-        return chosen >= max_tool_calls or time.monotonic() - started >= max_seconds
+    def _graph(self, on_call: Callable[[ToolCall], None]) -> StateGraph:
+        tools = [tool_spec(t.name, t.description, t.arguments.model_json_schema()) for t in TOOLS.values()]
+        tools.append(tool_spec(SUBMIT, "Give the final answer.", Diagnosis.model_json_schema()))
 
-    def think(state: State) -> dict:
-        must_use = SUBMIT if out_of_budget(state) else None
-        reply = model.reply(SYSTEM, state["messages"], tools, must_use)
-        return {
-            "messages": [reply.message],
-            "input_tokens": reply.input_tokens,
-            "output_tokens": reply.output_tokens,
-        }
+        def call_tool(name: str, arguments: dict, number: int, earlier: list[ToolCall] = ()) -> ToolCall:
+            began = time.monotonic()
+            try:
+                for call in earlier:
+                    if (call.tool, call.arguments) == (name, arguments):
+                        raise ToolError(f"You already have this result: it is {call.id}. Use it, or finish.")
+                if name not in TOOLS:
+                    raise ToolError(f"There is no tool named '{name}'")
+                result, is_error = TOOLS[name].run(self.sources, arguments), False
+            except ToolError as error:
+                result, is_error = str(error), True
+            milliseconds = round((time.monotonic() - began) * 1000)
+            call = ToolCall(f"E{number}", name, arguments, result, is_error, milliseconds)
+            on_call(call)
+            return call
 
-    def act(state: State) -> dict:
-        """Answer every tool request in the model's last message."""
-        requests = [block["toolUse"] for block in state["messages"][-1]["content"] if "toolUse" in block]
-        if not requests:
-            reminder = f"Call a tool to continue, or call {SUBMIT} to finish."
-            return {"messages": [{"role": "user", "content": [{"text": reminder}]}], "rejected": 1}
+        def gather(state: State) -> dict:
+            alert = state["alert"]
+            calls = [
+                call_tool(name, {"service": alert.service} | extra, number)
+                for number, (name, extra) in enumerate(first_calls(alert), 1)
+            ]
+            sections = [
+                f"Time now: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
+                f"Alert:\n{json.dumps(alert.describe(), indent=1)}",
+                *(
+                    f"{call.id}, result of {call.tool} {json.dumps(call.arguments)}:\n{call.result}"
+                    for call in calls
+                ),
+            ]
+            return {
+                "calls": calls,
+                "messages": [{"role": "user", "content": [{"text": "\n\n".join(sections)}]}],
+            }
 
-        calls: list[ToolCall] = []
-        answers, problems, rejected, accepted = [], [], 0, None
-        for request in requests:
-            if request["name"] == SUBMIT:
-                # Quotes can only come from results the model had already seen.
-                accepted, found = review(request["input"], state["calls"])
-                problems += found
-                rejected += accepted is None
-                is_error = accepted is None
-                text = f"Not accepted. {' '.join(found)} Call {SUBMIT} again." if is_error else "Accepted."
-            elif len(state["calls"]) + len(calls) - len(first) >= max_tool_calls:
-                text, is_error = f"The limit on tool calls is reached. Call {SUBMIT}.", True
-            else:
-                number = len(state["calls"]) + len(calls) + 1
-                call = call_tool(request["name"], request["input"], number, [*state["calls"], *calls])
-                calls.append(call)
-                text, is_error = f"{call.id}:\n{call.result}", call.is_error
-            answers.append(
-                {
-                    "toolResult": {
-                        "toolUseId": request["toolUseId"],
-                        "content": [{"text": text}],
-                        "status": "error" if is_error else "success",
-                    }
-                }
+        def chosen(state: State) -> int:
+            """Tool calls the model asked for, not counting the first checks."""
+            return len(state["calls"]) - len(first_calls(state["alert"]))
+
+        def think(state: State) -> dict:
+            out_of_budget = (
+                chosen(state) >= self.max_tool_calls or time.time() - state["began"] >= self.max_seconds
             )
-        return {
-            "calls": calls,
-            "messages": [{"role": "user", "content": answers}],
-            "rejected": rejected,
-            "problems": problems,
-            "diagnosis": accepted,
-        }
+            reply = self.model.reply(SYSTEM, state["messages"], tools, SUBMIT if out_of_budget else None)
+            return {
+                "messages": [reply.message],
+                "input_tokens": reply.input_tokens,
+                "output_tokens": reply.output_tokens,
+            }
 
-    def review(answer: dict, calls: list[ToolCall]) -> tuple[Diagnosis | None, list[str]]:
-        try:
-            diagnosis = Diagnosis.model_validate(answer)
-        except ValidationError as error:
-            fields = ", ".join(".".join(map(str, e["loc"])) for e in error.errors())
-            return None, [f"Missing or invalid: {fields}."]
-        return verify(diagnosis, {c.id: c.result for c in calls if not c.is_error})
+        def act(state: State) -> dict:
+            """Answer every tool request in the model's last message."""
+            requests = [block["toolUse"] for block in state["messages"][-1]["content"] if "toolUse" in block]
+            if not requests:
+                reminder = f"Call a tool to continue, or call {SUBMIT} to finish."
+                return {"messages": [{"role": "user", "content": [{"text": reminder}]}], "rejected": 1}
 
-    def after_act(state: State) -> str:
-        return END if state["diagnosis"] or state["rejected"] > MAX_REJECTED_ANSWERS else "think"
+            calls: list[ToolCall] = []
+            answers, problems, rejected, accepted = [], [], 0, None
+            for request in requests:
+                if request["name"] == SUBMIT:
+                    # Quotes can only come from results the model had already seen.
+                    accepted, found = review(request["input"], state["calls"])
+                    problems += found
+                    rejected += accepted is None
+                    is_error = accepted is None
+                    text = (
+                        f"Not accepted. {' '.join(found)} Call {SUBMIT} again." if is_error else "Accepted."
+                    )
+                elif chosen(state) + len(calls) >= self.max_tool_calls:
+                    text, is_error = f"The limit on tool calls is reached. Call {SUBMIT}.", True
+                else:
+                    number = len(state["calls"]) + len(calls) + 1
+                    call = call_tool(request["name"], request["input"], number, [*state["calls"], *calls])
+                    calls.append(call)
+                    text, is_error = f"{call.id}:\n{call.result}", call.is_error
+                answers.append(
+                    {
+                        "toolResult": {
+                            "toolUseId": request["toolUseId"],
+                            "content": [{"text": text}],
+                            "status": "error" if is_error else "success",
+                        }
+                    }
+                )
+            return {
+                "calls": calls,
+                "messages": [{"role": "user", "content": answers}],
+                "rejected": rejected,
+                "problems": problems,
+                "diagnosis": accepted,
+            }
 
-    graph = StateGraph(State)
-    graph.add_node("gather", gather)
-    graph.add_node("think", think)
-    graph.add_node("act", act)
-    graph.add_edge(START, "gather")
-    graph.add_edge("gather", "think")
-    graph.add_edge("think", "act")
-    graph.add_conditional_edges("act", after_act, ["think", END])
+        def review(answer: dict, calls: list[ToolCall]) -> tuple[Diagnosis | None, list[str]]:
+            try:
+                diagnosis = Diagnosis.model_validate(answer)
+            except ValidationError as error:
+                fields = ", ".join(".".join(map(str, e["loc"])) for e in error.errors())
+                return None, [f"Missing or invalid: {fields}."]
+            return verify(diagnosis, {c.id: c.result for c in calls if not c.is_error})
 
-    empty = State(
-        messages=[], calls=[], input_tokens=0, output_tokens=0, rejected=0, problems=[], diagnosis=None
-    )
-    # Each round is two steps, and every round uses up a tool call or a rejected answer.
-    limit = 2 * (max_tool_calls + MAX_REJECTED_ANSWERS) + 10
-    final = graph.compile().invoke(empty, {"recursion_limit": limit})
-    return Investigation(
-        diagnosis=final["diagnosis"]
-        or Diagnosis(
-            outcome="inconclusive",
-            root_cause="The model's answers were rejected because their evidence could not be verified.",
-            confidence="low",
-            evidence=[],
-        ),
-        calls=final["calls"],
-        problems=final["problems"],
-        input_tokens=final["input_tokens"],
-        output_tokens=final["output_tokens"],
-        seconds=time.monotonic() - started,
-    )
+        def after_act(state: State) -> str:
+            if state["diagnosis"]:
+                return "propose" if state["diagnosis"].outcome == "diagnosed" else END
+            return END if state["rejected"] > MAX_REJECTED_ANSWERS else "think"
+
+        def propose(state: State) -> dict:
+            if self.propose is None:
+                return {}
+            return {"proposal": self.propose(state["alert"], state["diagnosis"], state["calls"])}
+
+        def decide(state: State) -> dict:
+            """Pause until a person decides. When resumed, this runs again and interrupt() returns
+            their decision."""
+            return {"decision": interrupt(state["proposal"])}
+
+        graph = StateGraph(State)
+        graph.add_node("gather", gather)
+        graph.add_node("think", think)
+        graph.add_node("act", act)
+        graph.add_node("propose", propose)
+        graph.add_node("decide", decide)
+        graph.add_edge(START, "gather")
+        graph.add_edge("gather", "think")
+        graph.add_edge("think", "act")
+        graph.add_conditional_edges("act", after_act, ["think", "propose", END])
+        graph.add_conditional_edges(
+            "propose", lambda state: "decide" if state["proposal"] else END, ["decide", END]
+        )
+        graph.add_edge("decide", END)
+        return graph
+
+
+def _config(thread: str) -> dict:
+    return {"configurable": {"thread_id": thread}}

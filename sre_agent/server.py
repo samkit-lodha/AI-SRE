@@ -1,4 +1,5 @@
-"""The service that runs in the cluster: receives alerts, and investigates them one at a time."""
+"""The service that runs in the cluster: receives alerts, investigates them one at a time, and
+carries on paused investigations once a person has decided on their proposed fix."""
 
 import hmac
 import logging
@@ -13,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from sre_agent import alerts, db, store
-from sre_agent.agent import investigate
+from sre_agent.agent import Agent
 from sre_agent.model import BedrockModel
 from sre_agent.settings import Settings
 from sre_agent.tools import open_sources
@@ -31,19 +32,16 @@ class AlertmanagerMessage(BaseModel):
     alerts: list[dict]
 
 
-def work_once(connection: psycopg.Connection, model, sources, settings: Settings) -> bool:
+def work_once(connection: psycopg.Connection, agent: Agent, settings: Settings) -> bool:
     """Investigate the next queued alert. Returns False if there is nothing to do."""
-    job = store.take_job(connection, model.model_id, settings.max_investigations_per_hour)
+    job = store.take_job(connection, agent.model.model_id, settings.max_investigations_per_hour)
     if job is None:
         return False
     log.info("investigation=%d started alert=%s", job.investigation_id, job.alert.name)
     try:
-        result = investigate(
+        result = agent.investigate(
             job.alert,
-            model,
-            sources,
-            settings.max_tool_calls,
-            settings.max_seconds,
+            store.thread(job.investigation_id),
             lambda call: store.save_call(connection, job.investigation_id, call),
         )
         store.finish(connection, job.investigation_id, result)
@@ -54,11 +52,31 @@ def work_once(connection: psycopg.Connection, model, sources, settings: Settings
         store.fail(connection, job.investigation_id, f"{type(error).__name__}: {error}")
         return True
     log.info(
-        "investigation=%d outcome=%s seconds=%.0f",
+        "investigation=%d outcome=%s seconds=%.0f%s",
         job.investigation_id,
         result.diagnosis.outcome,
         result.seconds,
+        " waiting for a decision on the proposed fix" if result.waiting else "",
     )
+    return True
+
+
+def carry_on_once(connection: psycopg.Connection, agent: Agent) -> bool:
+    """Resume the next paused investigation whose proposal has been decided on, from its saved state.
+    Returns False if there is nothing to do."""
+    decided = store.next_decision(connection)
+    if decided is None:
+        return False
+    try:
+        agent.resume(store.thread(decided.investigation_id), decided.as_resume_value())
+    except psycopg.OperationalError:
+        raise
+    except Exception as error:
+        log.exception("investigation=%d could not carry on", decided.investigation_id)
+        store.carried_on(connection, decided.investigation_id, f"{type(error).__name__}: {error}")
+        return True
+    store.carried_on(connection, decided.investigation_id)
+    log.info("investigation=%d carried on decision=%s", decided.investigation_id, decided.decision)
     return True
 
 
@@ -75,21 +93,27 @@ def sync_alerts(connection: psycopg.Connection, settings: Settings) -> None:
 
 
 def work(settings: Settings, stopping: threading.Event) -> None:
-    """Keep investigating until told to stop, reconnecting if the database goes away."""
+    """Keep investigating until told to stop, reconnecting if the database goes away. A decision on
+    a proposed fix is carried out before any new investigation starts."""
     model = BedrockModel(settings.model_id)
     sources = open_sources(settings)
     while not stopping.is_set():
         try:
-            with db.connect(settings) as connection:
+            with db.connect(settings) as connection, db.checkpoints(settings) as saved:
                 connection.autocommit = True
+                agent = Agent(
+                    model, sources, settings.max_tool_calls, settings.max_seconds, checkpointer=saved
+                )
                 if unfinished := store.recover(connection):
                     log.warning("%d unfinished investigation(s) from an earlier run", unfinished)
                 synced = 0.0
                 while not stopping.is_set():
                     if time.monotonic() - synced >= SYNC_SECONDS:
                         sync_alerts(connection, settings)
+                        if closed := store.close_undecided(connection):
+                            log.info("%d proposed fix(es) closed without a decision", closed)
                         synced = time.monotonic()
-                    if not work_once(connection, model, sources, settings):
+                    if not carry_on_once(connection, agent) and not work_once(connection, agent, settings):
                         stopping.wait(POLL_SECONDS)
         except psycopg.OperationalError:
             log.exception("database connection lost")
@@ -112,8 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        with db.connect(settings) as connection:
-            db.migrate(connection)
+        db.migrate(settings)
         worker.start()
         yield
         stopping.set()
