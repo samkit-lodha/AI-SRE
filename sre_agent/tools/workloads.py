@@ -121,21 +121,33 @@ def revision_numbers(replica_set) -> list[int]:
     return [*earlier, int(annotations[REVISION])]
 
 
+def replica_sets(sources: Sources, deployment) -> list:
+    """The deployment's ReplicaSets: one for each version of its pod template."""
+    return [
+        replica_set
+        for replica_set in sources.kube.apps.list_namespaced_replica_set(sources.namespace).items
+        if any(o.uid == deployment.metadata.uid for o in replica_set.metadata.owner_references or [])
+        and REVISION in (replica_set.metadata.annotations or {})
+    ]
+
+
+def template_settings(template) -> dict[str, str]:
+    """A pod template's annotations and spec, flattened so two versions can be compared."""
+    spec = ApiClient().sanitize_for_serialization(template.spec)
+    return flatten({"annotations": template.metadata.annotations or {}, "spec": spec})
+
+
 def get_rollout_history(sources: Sources, arguments: ServiceArguments) -> dict:
     deployment = read_deployment(sources, arguments.service)
     by_revision = {
         number: replica_set
-        for replica_set in sources.kube.apps.list_namespaced_replica_set(sources.namespace).items
-        if any(o.uid == deployment.metadata.uid for o in replica_set.metadata.owner_references or [])
-        and REVISION in (replica_set.metadata.annotations or {})
+        for replica_set in replica_sets(sources, deployment)
         for number in revision_numbers(replica_set)
     }
     numbers = sorted(by_revision, reverse=True)
-    serialize = ApiClient().sanitize_for_serialization
 
     def settings(replica_set) -> dict[str, str]:
-        template = replica_set.spec.template
-        return flatten({"annotations": template.metadata.annotations or {}, "spec": serialize(template.spec)})
+        return template_settings(replica_set.spec.template)
 
     def rolled_out(number: int) -> str | None:
         """When a revision rolled out, or None if Kubernetes no longer knows."""

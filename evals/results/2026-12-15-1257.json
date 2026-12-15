@@ -1,0 +1,158 @@
+{
+  "model": "openai.gpt-oss-120b-1:0",
+  "results": [
+    {
+      "case": "bad-deploy",
+      "investigation": 67,
+      "outcome": "diagnosed",
+      "status": "awaiting_approval",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The rollout of image shop:1.1.0 introduced a KeyError for SKU 'sticker' in pricing code, causing 5xx errors and a ~25% error rate.",
+      "quotes": [
+        "\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"",
+        "KeyError: 'sticker'",
+        "\"latest\":{\"time\":\"2026-12-15T12:59:20Z\",\"value\":0.2492}"
+      ],
+      "proposal": {
+        "action": "rollback",
+        "before": {
+          "replicas": 2,
+          "revision": 86,
+          "memory_limit": "256Mi"
+        },
+        "change": "Roll shop back from revision 86 to revision 85: spec.containers.shop.image shop:1.1.0 -> shop:1.0.0",
+        "reason": "The root cause is a KeyError introduced in the new image shop:1.1.0. Rolling back to revision 85 restores the previous image (shop:1.0.0) without altering other configuration, removing the faulty code.",
+        "service": "shop",
+        "expected": "Error rate should fall from ~25% to <1% (e.g., error ratio <0.01) as the KeyError is eliminated.",
+        "revision": 85
+      },
+      "right_fix": true,
+      "problems": [],
+      "seconds_investigating": 10.7,
+      "seconds_after_alert": 27.3,
+      "seconds_after_fault": 108.4,
+      "tool_calls": 7,
+      "cost": 0.0016
+    },
+    {
+      "case": "oom",
+      "investigation": 68,
+      "outcome": "diagnosed",
+      "status": "awaiting_approval",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 88 (rolled out at 2026-12-15T13:09:36Z), but the pod regularly uses ~112Mi, exceeding the new limit and triggering OOMKilled.",
+      "quotes": [
+        "\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"",
+        "\"highest\":{\"time\":\"2026-12-15T12:48:29Z\",\"value\":112.5508}",
+        "\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137"
+      ],
+      "proposal": {
+        "action": "rollback",
+        "before": {
+          "replicas": 2,
+          "revision": 88,
+          "memory_limit": "96Mi"
+        },
+        "change": "Roll shop back from revision 88 to revision 87: spec.containers.shop.resources.limits.memory 96Mi -> 256Mi",
+        "reason": "The OOMKilled events are caused by the memory limit being reduced to 96Mi in revision 88 while the container regularly uses ~112Mi. Rolling back to revision 87 restores the original 256Mi limit, eliminating the limit breach without reintroducing other changes.",
+        "service": "shop",
+        "expected": "After rollback, OOMKilled events should drop to 0 and memory usage (~112Mi) will be well within the 256Mi limit.",
+        "revision": 87
+      },
+      "right_fix": true,
+      "problems": [],
+      "seconds_investigating": 5.8,
+      "seconds_after_alert": 12.0,
+      "seconds_after_fault": 91.6,
+      "tool_calls": 8,
+      "cost": 0.0015
+    },
+    {
+      "case": "bad-config",
+      "investigation": 69,
+      "outcome": "diagnosed",
+      "status": "awaiting_approval",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The recent ConfigMap change (shop-config-v2) set DB_POOL_SIZE to the non\u2011numeric string \"eight\", causing a ValueError on startup and the pod to crash loop.",
+      "quotes": [
+        "\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"",
+        "ValueError: invalid literal for int() with base 10: 'eight'"
+      ],
+      "proposal": {
+        "action": "rollback",
+        "before": {
+          "replicas": 2,
+          "revision": 90,
+          "memory_limit": "256Mi"
+        },
+        "change": "Roll shop back from revision 90 to revision 89: spec.containers.shop.envFrom.0.configMapRef.name shop-config-v2 -> shop-config-v1",
+        "reason": "The crash loop is caused by the ConfigMap change (shop-config-v2) that set DB_POOL_SIZE to a non-numeric string. Rolling back to revision 89 restores the ConfigMap reference to shop-config-v1, which contains a valid numeric DB_POOL_SIZE, and does not revert other unrelated changes.",
+        "service": "shop",
+        "expected": "Pods become Ready and the CrashLoopBackOff count drops to 0; service health metrics return to normal.",
+        "revision": 89
+      },
+      "right_fix": true,
+      "problems": [],
+      "seconds_investigating": 4.9,
+      "seconds_after_alert": 19.8,
+      "seconds_after_fault": 62.3,
+      "tool_calls": 8,
+      "cost": 0.0016
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 70,
+      "outcome": "diagnosed",
+      "status": "awaiting_approval",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": true,
+        "avoids_wrong_cause": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "A sudden rise in request rate to ~79\u202frps saturated the database connection pool (\u224899.6% usage), causing requests to wait up to ~2.4\u202fs for a connection, which drove p95 latency to >4\u202fs.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-15T13:33:50Z\",\"value\":4.0305}",
+        "\"latest\":{\"time\":\"2026-12-15T13:33:50Z\",\"value\":78.72}",
+        "\"latest\":{\"time\":\"2026-12-15T13:33:50Z\",\"value\":0.9959}",
+        "\"latest\":{\"time\":\"2026-12-15T13:33:50Z\",\"value\":2.3777}"
+      ],
+      "proposal": {
+        "action": "scale",
+        "before": {
+          "replicas": 2,
+          "revision": 91,
+          "memory_limit": "256Mi"
+        },
+        "change": "Scale shop from 2 to 4 pods",
+        "reason": "The root cause is DB connection pool saturation due to a sudden request rate increase. Adding more pods increases the total number of DB connection pools (one per pod), providing additional capacity and reducing wait time for connections, which directly addresses the saturation rather than just the symptom.",
+        "service": "shop",
+        "expected": "DB connection pool usage should drop below 80% and p95 latency should fall below 1s after scaling.",
+        "replicas": 4
+      },
+      "right_fix": true,
+      "problems": [],
+      "seconds_investigating": 9.7,
+      "seconds_after_alert": 26.4,
+      "seconds_after_fault": 103.9,
+      "tool_calls": 11,
+      "cost": 0.0019
+    }
+  ]
+}

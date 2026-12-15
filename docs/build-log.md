@@ -2,6 +2,34 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 2, step 4: fix proposals
+
+**What changed**
+
+- After a diagnosis passes the evidence check, a second, short model call proposes one fix: `rollback`, `set_memory_limit`, `scale` or `none` (decision 16). The model sees the diagnosis, and the service as Kubernetes shows it now, including what rolling back to each earlier revision would change.
+- Code checks every proposal: only an earlier revision, only a higher memory limit up to 512Mi, 2 to 6 pods, never the same as now, and always the alert's own service. A refused proposal gets one more try with the reason. If there's no fix, the model's reason is kept for the person who takes over.
+- The description a person approves is written by code from the facts. A `before` snapshot (revision, pods, memory limit) is stored with it, so the fixer in step 6 can refuse a proposal if the service has changed since.
+- The proposal's cost is added to the investigation's.
+- The agent in the cluster now pauses at every proposal. Nothing applies a fix yet: undecided proposals expire, or are cancelled when the alert clears.
+- The tests now grade the diagnosis itself, since its status is now "awaiting_approval", and also grade the fix. A rollback that brings back any of the known faults is wrong, even if it also undoes the right one.
+
+**Checks**
+
+| Failure | Proposed fix | Right? |
+| --- | --- | --- |
+| Bad release | Roll shop back from revision 86 to revision 85: image `shop:1.1.0 -> shop:1.0.0` | Yes |
+| Out of memory | Roll shop back from revision 88 to revision 87: memory limit `96Mi -> 256Mi` | Yes. Raising the limit would also have counted |
+| Bad config | Roll shop back from revision 90 to revision 89: config `shop-config-v2 -> shop-config-v1` | Yes |
+| Traffic surge | Scale shop from 2 to 4 pods | Yes |
+
+Run `2026-12-15-1257`: 4 of 4 right causes and 4 of 4 right fixes, all accepted at the first try. Proposals were ready 12 to 27 s after the alert (target: under 3 minutes). Each incident cost $0.0015 to $0.0019 including the proposal, so the whole run cost $0.01. Unit tests: 132 pass, 25 of them against a real database.
+
+**Surprises**
+
+- Every earlier revision of `shop` holds a past fault, because each test undoes its fault by returning to the healthy version. Only the newest healthy revision is a safe rollback, and the model chose it each time. Seeing what each rollback would change, field by field, seems to be what makes this reliable.
+- For memory, the model preferred a rollback to 256Mi over raising the limit. Both are within the rules.
+- The bad-config proposal says shop-config-v1 "contains a valid numeric DB_POOL_SIZE". That is true, but the model never saw the contents of v1: it inferred it. The reasons are the model's own words, which is why the description of the change itself comes from code.
+
 ## 2026-12-15: Phase 2, step 3: pause and resume
 
 **What changed**

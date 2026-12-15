@@ -176,13 +176,13 @@ FIX = {"action": "rollback", "service": "shop"}
 class Proposer:
     """Proposes FIX, and records what it was shown."""
 
-    def __init__(self, fix=FIX):
-        self.fix = fix
+    def __init__(self, fix=FIX, problems=()):
+        self.proposal = agent.Proposal(fix, list(problems), input_tokens=7, output_tokens=3)
         self.shown = []
 
-    def __call__(self, alert, diagnosis, calls):
-        self.shown.append((alert, diagnosis, calls))
-        return self.fix
+    def __call__(self, alert, diagnosis):
+        self.shown.append((alert, diagnosis))
+        return self.proposal
 
 
 def pausing_agent(saver, proposer=None):
@@ -227,11 +227,12 @@ def test_pausing_survives_a_restart_with_the_state_in_postgres(fake_tools, setti
         check_pause_and_resume(saver)
 
 
-def test_the_proposer_sees_the_alert_the_accepted_diagnosis_and_the_evidence(fake_tools):
+def test_the_proposer_sees_the_alert_and_the_accepted_diagnosis_and_its_cost_counts(fake_tools):
     proposer = Proposer()
-    pausing_agent(InMemorySaver(serde=agent.SERIALIZER), proposer).investigate(ALERT, "t1")
-    [(alert, diagnosis, calls)] = proposer.shown
-    assert alert == ALERT and diagnosis.outcome == "diagnosed" and calls[0].tool == "get_deployment"
+    result = pausing_agent(InMemorySaver(serde=agent.SERIALIZER), proposer).investigate(ALERT, "t1")
+    [(alert, diagnosis)] = proposer.shown
+    assert alert == ALERT and diagnosis.evidence[0].quote == "shop:1.1.0"
+    assert (result.input_tokens, result.output_tokens) == (10 + 7, 1 + 3)
 
 
 def test_no_fix_is_proposed_after_an_inconclusive_answer(fake_tools):
@@ -245,8 +246,11 @@ def test_no_fix_is_proposed_after_an_inconclusive_answer(fake_tools):
 
 def test_without_a_proposal_nothing_waits_and_nothing_is_kept(fake_tools):
     saver = InMemorySaver(serde=agent.SERIALIZER)
-    result = pausing_agent(saver, Proposer(fix=None)).investigate(ALERT, "t1")
+    result = pausing_agent(saver, Proposer(fix=None, problems=["No fix proposed: x"])).investigate(
+        ALERT, "t1"
+    )
     assert result.diagnosis.outcome == "diagnosed" and not result.waiting
+    assert result.problems == ["No fix proposed: x"]  # so the person taking over sees why
     assert saver.get_tuple({"configurable": {"thread_id": "t1"}}) is None
 
 

@@ -62,13 +62,19 @@ class BedrockModel:
 
 
 def tool_spec(name: str, description: str, schema: dict) -> dict:
-    """Describe a tool to the model. Nova only accepts plain schemas, so references are written out."""
+    """Describe a tool to the model. Nova only accepts plain schemas, so references and optional types
+    are written out."""
     definitions = schema.get("$defs", {})
 
     def simplify(node):
         if isinstance(node, dict):
             if "$ref" in node:
                 return simplify(definitions[node["$ref"].rsplit("/", 1)[-1]])
+            # An optional field is shown as its own type. Leaving it out means none.
+            options = [option for option in node.get("anyOf", []) if option.get("type") != "null"]
+            if len(options) == 1 and len(node["anyOf"]) == 2:
+                rest = {k: v for k, v in node.items() if k != "anyOf" and not (k == "default" and v is None)}
+                return simplify(options[0] | rest)
             return {k: simplify(v) for k, v in node.items() if not (k == "title" and isinstance(v, str))}
         if isinstance(node, list):
             return [simplify(item) for item in node]

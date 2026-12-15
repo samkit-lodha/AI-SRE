@@ -12,7 +12,7 @@ import httpx
 from psycopg import Connection
 from psycopg.rows import dict_row
 
-from evals.cases import CASES, Case, grade
+from evals.cases import CASES, Case, grade, grade_fix
 from faults.catalog import FAULTS
 from faults.cli import firing_alerts, inject, kubectl, reset, wait_until
 from sre_agent import db
@@ -54,9 +54,10 @@ def finished_since(connection: Connection, newest_id: int) -> list[dict] | None:
     """Investigations added after newest_id, or None while any of them is still going."""
     with connection.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            "SELECT v.*, i.alert, i.started_at AS alert_started,"
+            "SELECT v.*, i.alert, i.started_at AS alert_started, p.proposal,"
             " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls"
-            " FROM investigations v JOIN incidents i ON i.id = v.incident_id WHERE v.id > %s ORDER BY v.id",
+            " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
+            " LEFT JOIN approvals p ON p.investigation_id = v.id WHERE v.id > %s ORDER BY v.id",
             (newest_id,),
         ).fetchall()
     return rows if rows and all(row["status"] not in ("queued", "running") for row in rows) else None
@@ -95,20 +96,27 @@ def run_case(case: Case, connection: Connection, settings: Settings) -> list[dic
     for row in rows:
         if row["alert"] != case.alert:
             continue  # a knock-on alert, which isn't what this case tests
-        root_cause = (row["diagnosis"] or {}).get("root_cause", row["error"] or "")
-        quotes = [item["quote"] for item in (row["diagnosis"] or {}).get("evidence", [])]
-        checks = grade(case, row["status"], root_cause, quotes)
+        diagnosis = row["diagnosis"] or {}
+        root_cause = diagnosis.get("root_cause", row["error"] or "")
+        quotes = [item["quote"] for item in diagnosis.get("evidence", [])]
+        # A diagnosis with a proposed fix has the status awaiting_approval, so grade the diagnosis itself.
+        outcome = diagnosis.get("outcome", row["status"])
+        checks = grade(case, outcome, root_cause, quotes)
         results.append(
             {
                 "case": case.name,
                 "investigation": row["id"],
-                "outcome": row["status"],
+                "outcome": outcome,
+                "status": row["status"],
                 "checks": checks,
                 "right": all(checks.values()),
                 # The stricter grading used before 2026-12-15, which ignores the quotes.
-                "right_by_summary_alone": all(grade(case, row["status"], root_cause).values()),
+                "right_by_summary_alone": all(grade(case, outcome, root_cause).values()),
                 "root_cause": root_cause,
                 "quotes": quotes,
+                "proposal": row["proposal"],
+                "right_fix": grade_fix(case, row["proposal"]),
+                "problems": diagnosis.get("problems", []),
                 "seconds_investigating": round((row["finished_at"] - row["started_at"]).total_seconds(), 1),
                 "seconds_after_alert": round((row["finished_at"] - row["alert_started"]).total_seconds(), 1),
                 "seconds_after_fault": round((row["finished_at"] - started).total_seconds(), 1),
@@ -130,6 +138,11 @@ def show(result: dict) -> None:
     missed = [name for name, met in result["checks"].items() if not met]
     verdict = "RIGHT" if result["right"] else f"WRONG ({', '.join(missed) or result['outcome']})"
     print(f"{result['case']:<14} {verdict}\n    {result['root_cause']}", flush=True)
+    if "right_fix" in result:
+        fix = result["proposal"]["change"] if result["proposal"] else "no fix proposed"
+        print(f"    Fix {'RIGHT' if result['right_fix'] else 'WRONG'}: {fix}", flush=True)
+    for problem in result.get("problems", []):
+        print(f"    - {problem[:200]}", flush=True)
 
 
 def main() -> None:
@@ -155,8 +168,8 @@ def main() -> None:
 
     print(
         f"\n{sum(r['right'] for r in results)} of {len(results)} right"
-        f" ({sum(r.get('right_by_summary_alone', r['right']) for r in results)} by the summary alone)."
-        f" Saved to {path.name}"
+        f" ({sum(r.get('right_by_summary_alone', r['right']) for r in results)} by the summary alone),"
+        f" {sum(r.get('right_fix', False) for r in results)} with the right fix. Saved to {path.name}"
     )
     answered = [r for r in results if "cost" in r]
     if answered:

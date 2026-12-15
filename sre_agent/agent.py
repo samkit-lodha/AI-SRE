@@ -5,7 +5,7 @@ import json
 import operator
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Protocol, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -104,9 +104,16 @@ class ToolCall:
     duration_ms: int
 
 
-# Given the alert, the accepted diagnosis and the tool calls behind it: a fix for a person to decide on,
-# or None when there is nothing to propose.
-Proposer = Callable[[Alert, Diagnosis, list[ToolCall]], dict | None]
+@dataclass(frozen=True)
+class Proposal:
+    fix: dict | None  # for a person to decide on. None when no fix fits or none passed the checks
+    problems: list[str] = field(default_factory=list)  # proposals refused, or why there is none
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+# Proposes a fix for the alert, given the accepted diagnosis.
+Proposer = Callable[[Alert, Diagnosis], Proposal]
 
 
 class State(TypedDict):
@@ -132,7 +139,7 @@ SERIALIZER = JsonPlusSerializer(allowed_msgpack_modules=[Alert, ToolCall, Diagno
 class Investigation:
     diagnosis: Diagnosis
     calls: list[ToolCall]
-    problems: list[str]  # quotes that were removed and answers that were refused
+    problems: list[str]  # quotes removed, answers and fix proposals refused, or why no fix was proposed
     input_tokens: int
     output_tokens: int
     seconds: float  # since the investigation began, including any wait for a decision
@@ -338,7 +345,13 @@ class Agent:
         def propose(state: State) -> dict:
             if self.propose is None:
                 return {}
-            return {"proposal": self.propose(state["alert"], state["diagnosis"], state["calls"])}
+            proposal = self.propose(state["alert"], state["diagnosis"])
+            return {
+                "proposal": proposal.fix,
+                "problems": proposal.problems,
+                "input_tokens": proposal.input_tokens,
+                "output_tokens": proposal.output_tokens,
+            }
 
         def decide(state: State) -> dict:
             """Pause until a person decides. When resumed, this runs again and interrupt() returns

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from sre_agent import alerts, db, store
 from sre_agent.agent import Agent
+from sre_agent.fixes import FixProposer
 from sre_agent.model import BedrockModel
 from sre_agent.settings import Settings
 from sre_agent.tools import open_sources
@@ -102,7 +103,12 @@ def work(settings: Settings, stopping: threading.Event) -> None:
             with db.connect(settings) as connection, db.checkpoints(settings) as saved:
                 connection.autocommit = True
                 agent = Agent(
-                    model, sources, settings.max_tool_calls, settings.max_seconds, checkpointer=saved
+                    model,
+                    sources,
+                    settings.max_tool_calls,
+                    settings.max_seconds,
+                    propose=FixProposer(model, sources),
+                    checkpointer=saved,
                 )
                 if unfinished := store.recover(connection):
                     log.warning("%d unfinished investigation(s) from an earlier run", unfinished)

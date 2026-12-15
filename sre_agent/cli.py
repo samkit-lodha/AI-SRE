@@ -9,6 +9,7 @@ import psycopg
 
 from sre_agent import alerts, db, store
 from sre_agent.agent import Agent, ToolCall
+from sre_agent.fixes import FixProposer
 from sre_agent.model import BedrockModel, ModelError
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
@@ -68,11 +69,13 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
     for item in diagnosis["evidence"]:
         print(f"  {item['id']}  {item['quote']}\n      {item['shows']}")
     if diagnosis["problems"]:
-        print(f"\n{len(diagnosis['problems'])} problem(s) found by the evidence check:")
+        print(f"\n{len(diagnosis['problems'])} problem(s) found by the checks:")
     for problem in diagnosis["problems"]:
         print(f"  - {problem[:300]}")
-    if row["proposal"] is not None:
-        print(f"\nProposed fix: {json.dumps(row['proposal'])}")
+    if fix := row["proposal"]:
+        print(f"\nProposed fix: {fix.get('change', json.dumps(fix))}")
+        if "reason" in fix:
+            print(f"  Why: {fix['reason']}\n  Expected: {fix['expected']}")
         if row["decision"] is None:
             print(f"Waiting for a decision until {row['expires_at'].astimezone():%H:%M}")
         else:
@@ -115,8 +118,14 @@ def run_investigation(settings: Settings, name: str | None) -> None:
     with db.connect(settings) as connection, db.checkpoints(settings) as saved:
         connection.autocommit = True  # so that each step is kept even if a later one fails
         model = BedrockModel(settings.model_id)
+        sources = open_sources(settings)
         agent = Agent(
-            model, open_sources(settings), settings.max_tool_calls, settings.max_seconds, checkpointer=saved
+            model,
+            sources,
+            settings.max_tool_calls,
+            settings.max_seconds,
+            propose=FixProposer(model, sources),
+            checkpointer=saved,
         )
         incident, _ = store.open_incident(connection, alert)
         investigation = store.start_manual(connection, incident, model.model_id)

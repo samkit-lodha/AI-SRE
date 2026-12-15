@@ -4,7 +4,7 @@ Nothing here reaches the agent: this package isn't in its image.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from faults.catalog import FAULTS
@@ -22,11 +22,14 @@ class Case:
     # Blaming this is wrong, even if every rule matches.
     wrong_cause: str | None = None
     fault: str | None = None
+    # Whether a proposed fix is right. None means no fix should be proposed.
+    right_fix: Callable[[dict], bool] | None = None
 
 
 def _fault(
     name: str,
     runs: int,
+    right_fix: Callable[[dict], bool],
     wrong_cause: str | None = None,
     met_by_evidence: frozenset[str] = frozenset(),
     **rules: str,
@@ -39,7 +42,34 @@ def _fault(
         met_by_evidence=met_by_evidence,
         wrong_cause=wrong_cause,
         fault=name,
+        right_fix=right_fix,
     )
+
+
+# Settings that one of the faults introduces. A rollback that brings any of them back is wrong.
+_FAULTY = ("shop:1.1.0", "96Mi", "shop-config-v2")
+
+
+def _rollback_to(setting: str) -> Callable[[dict], bool]:
+    """A rollback whose change brings `setting` back, such as an image or a config version."""
+    return lambda fix: fix["action"] == "rollback" and f"-> {setting}" in fix["change"]
+
+
+def _memory_raised(fix: dict) -> bool:
+    # The service uses about 112Mi when healthy (measured 2026-12-15), so 160Mi leaves some headroom.
+    raised = fix["action"] == "set_memory_limit" and int(fix["memory_limit"].removesuffix("Mi")) >= 160
+    return raised or _rollback_to("256Mi")(fix)
+
+
+def _scaled_to_at_least(replicas: int) -> Callable[[dict], bool]:
+    return lambda fix: fix["action"] == "scale" and fix["replicas"] >= replicas
+
+
+def grade_fix(case: Case, fix: dict | None) -> bool:
+    if case.right_fix is None or fix is None:
+        return case.right_fix is None and fix is None
+    brings_back_a_fault = any(f"-> {setting}" in fix.get("change", "") for setting in _FAULTY)
+    return case.right_fix(fix) and not brings_back_a_fault
 
 
 CASES = {
@@ -51,20 +81,24 @@ CASES = {
         _fault(
             "bad-deploy",
             5,
+            _rollback_to("shop:1.0.0"),
             met_by_evidence=frozenset({"finds_detail"}),
             blames_release=r"1\.1\.0",
             finds_detail=r"sticker",
         ),
-        _fault("oom", 1, blames_limit=r"memory limit", finds_detail=r"96\s?Mi"),
+        _fault("oom", 1, _memory_raised, blames_limit=r"memory limit", finds_detail=r"96\s?Mi"),
         _fault(
             "bad-config",
             1,
+            _rollback_to("shop-config-v1"),
             blames_config=r"shop-config-v2|DB_POOL_SIZE|config",
             finds_detail=r"eight|DB_POOL_SIZE",
         ),
         _fault(
             "traffic-surge",
             3,
+            # Two pods serve about 80 of the 120 requests a second.
+            _scaled_to_at_least(4),
             # Only traffic changes in this test. An early answer blamed a config change and still matched.
             wrong_cause=r"config|rollout|roll(ed)? ?(out|back)|revision|release|new (image|version)",
             blames_traffic=(

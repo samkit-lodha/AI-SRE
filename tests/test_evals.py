@@ -1,6 +1,6 @@
 import pytest
 
-from evals.cases import CASES, grade
+from evals.cases import CASES, grade, grade_fix
 from faults.catalog import FAULTS
 
 
@@ -51,3 +51,30 @@ def test_quotes_never_meet_a_rule_that_needs_the_summary():
 def test_saying_traffic_overwhelmed_the_service_names_the_mechanism():
     answer = "A surge in request rate overwhelmed the service, raising p95 latency"
     assert all(grade(CASES["traffic-surge"], "diagnosed", answer).values())
+
+
+def rollback(change: str) -> dict:
+    return {"action": "rollback", "change": f"Roll shop back from revision 9 to revision 8: {change}"}
+
+
+@pytest.mark.parametrize(
+    ("case", "fix", "right"),
+    [
+        ("bad-deploy", rollback("spec.containers.shop.image shop:1.1.0 -> shop:1.0.0"), True),
+        # Brings back an earlier fault along with the right image.
+        ("bad-deploy", rollback("image shop:1.1.0 -> shop:1.0.0; limits.memory 256Mi -> 96Mi"), False),
+        ("bad-deploy", {"action": "scale", "replicas": 4, "change": "Scale shop from 2 to 4 pods"}, False),
+        ("bad-deploy", None, False),
+        ("bad-config", rollback("configMapRef.name shop-config-v2 -> shop-config-v1"), True),
+        ("bad-config", rollback("image shop:1.0.0 -> shop:1.1.0"), False),
+        ("oom", {"action": "set_memory_limit", "memory_limit": "256Mi", "change": "Raise"}, True),
+        ("oom", {"action": "set_memory_limit", "memory_limit": "128Mi", "change": "Raise"}, False),
+        ("oom", rollback("limits.memory 96Mi -> 256Mi"), True),
+        ("traffic-surge", {"action": "scale", "replicas": 4, "change": "Scale"}, True),
+        ("traffic-surge", {"action": "scale", "replicas": 3, "change": "Scale"}, False),
+        ("false-alarm", None, True),
+        ("false-alarm", {"action": "scale", "replicas": 4, "change": "Scale"}, False),
+    ],
+)
+def test_grading_fixes(case, fix, right):
+    assert grade_fix(CASES[case], fix) is right
