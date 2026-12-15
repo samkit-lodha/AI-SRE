@@ -48,6 +48,8 @@ See [local setup](docs/local-setup.md) for requirements.
 
 ## Documentation
 
+**New here? Start with the [guided tour](docs/guide.md).** It explains what has been built, in plain language, and follows real alerts from the moment something breaks to the agent's diagnosis, with diagrams.
+
 - [Scope](docs/scope.md): what the MVP includes, what it leaves out, and the build phases
 - [Architecture](docs/architecture.md): the v0 diagram
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
