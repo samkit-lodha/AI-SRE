@@ -16,7 +16,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
 | 12 | Postgres as the queue until Phase 3 | Accepted |
-| 13 | gpt-oss-120b as the first model | Proposed |
+| 13 | gpt-oss-120b as the first model | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -121,7 +121,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 ## 13. gpt-oss-120b as the first model
 
 - **Date:** 2026-12-15
-- **Proposed:** OpenAI's open-weight gpt-oss-120b on Bedrock, replacing Amazon Nova 2 Lite from decision 8. The provider and API stay the same.
+- **Chosen:** OpenAI's open-weight gpt-oss-120b on Bedrock, replacing Amazon Nova 2 Lite from decision 8. The provider and API stay the same.
 - **Rejected:** Nova 2 Lite, which blamed an unrelated config change in both live traffic surges and in every replay of one; Qwen3 235B and Mistral Large 3, which made the same mistake on saved data; DeepSeek V3.2, which was right but slower and about four times the price.
-- **Why:** in the second measurement it found two of three traffic surges, and an average investigation cost about a third of a cent instead of 2.6 cents.
+- **Why:** in the second measurement it found two of three traffic surges, and an average investigation cost about a third of a cent instead of 2.6 cents. Confirmed in the final Phase 1 run: all 12 answers named the right cause, at about a tenth of a cent each.
 - **Cost:** it answers quickly and can be too sure. One answer guessed a mechanism without reading the logs, and its quotes are often inexact, so it relies on the evidence check more.

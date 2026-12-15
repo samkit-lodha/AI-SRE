@@ -1,6 +1,6 @@
-# Architecture (v0)
+# Architecture (v1)
 
-> **Version:** v0, drawn before the build. Update it at the end of each phase.
+> **Version:** v1, after Phase 1. The first two diagrams are the target, drawn before the build. "Built so far" shows what exists. Update it at the end of each phase.
 
 Alerts go through a queue to agent workers. Workers can read cluster data freely, but can only change the cluster after a person approves.
 
@@ -49,6 +49,30 @@ flowchart LR
     verify -->|yes| resolved(["Resolved"])
     verify -->|no| person
 ```
+
+## Built so far
+
+After Phase 1, everything runs in a local kind cluster. Postgres stands in for SQS, there is one worker, and the agent diagnoses but doesn't fix.
+
+```mermaid
+flowchart LR
+    subgraph cluster["Local kind cluster"]
+        app["Sample app (shop)"]
+        mon["Prometheus and<br/>Alertmanager"]
+        agent["sre-agent<br/>webhook + one worker"]
+        pg[("Postgres<br/>incidents, queue, tool calls")]
+    end
+    llm["Amazon Bedrock<br/>gpt-oss-120b"]
+
+    app --> mon
+    mon -->|alert webhook| agent
+    agent <--> pg
+    agent -->|read only, shop namespace| app
+    agent -->|fixed queries| mon
+    agent <--> llm
+```
+
+The agent first makes seven fixed calls (deployment, rollout history, pods and events, traffic, errors, latency, error logs). The model may then ask for more with five read-only tools, and must submit a diagnosis with quotes that code checks against the tool results. See decisions 9 to 13.
 
 ## Design rules
 

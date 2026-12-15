@@ -2,6 +2,34 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-15: Phase 1 done
+
+Model: gpt-oss-120b. Results are in `evals/results/2026-12-15-0721.json`.
+
+| Case | Right by the rules | Read by hand |
+| --- | --- | --- |
+| Bad release | 5 of 5 (4 of 5 by the summary alone) | All 5 blamed 1.1.0 and quoted `KeyError: 'sticker'`. One summed it up as "missing SKU in BULK_DISCOUNT" |
+| Out of memory | 2 of 2 (one run, two alerts) | Right: limit cut from 256Mi to 96Mi |
+| Bad config | 1 of 1 | Right: `DB_POOL_SIZE` set to "eight" |
+| Traffic surge | 0 of 3 | **Cause right in all 3**, and none blamed a change. None said why the service couldn't keep up, which the rule asks for |
+| False alarm | 1 of 1 | Right: inconclusive |
+
+Median 21 s from alert to diagnosis, 7 tool calls, $0.01 in total for 12 investigations. Every answer named the right cause.
+
+The Phase 1 checks: all 5 bad releases blamed 1.1.0, at least 4 of 5 named the `sticker` error, the false alarm was inconclusive, the median was well under 3 minutes and the cost is recorded. All met.
+
+**Changes before this run**
+
+- Each failure now starts 10 quiet minutes after the previous test is undone. In the run before (`2026-12-15-0648.json`), one surge started 2½ minutes after a config change was undone, and the agent blamed that change.
+- The release detail can now be met by a checked evidence quote, not only by the summary. This was changed after seeing results, so the stricter score is saved too (`right_by_summary_alone`). Under the new rules the run before scores 10 of 12 instead of 7.
+- The surge rule accepts "overwhelm" and "exceed" as saying why.
+- The agent is told to write exact names and values into the root cause, not only into quotes.
+
+**Left for Phase 2**
+
+- On traffic surges the agent reports the symptom and the trigger, but not the limit that was reached, such as replicas or CPU. A fix needs that.
+- Almost every investigation stops after the 7 calls made for it at the start. The agent rarely asks for more.
+
 ## 2026-12-15: Phase 1, second measurement
 
 Model: gpt-oss-120b, with traffic, errors and latency always shown first. Results are in `evals/results/2026-12-14-2221.json`.

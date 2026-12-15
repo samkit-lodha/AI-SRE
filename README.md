@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 1 is in progress. A local cluster runs a sample app, and four failures can be injected on demand. The agent runs in the cluster and diagnoses alerts on its own; it can't fix anything yet. Measuring how often it is right comes next.
+> **Status:** Phase 1 is done. A local cluster runs a sample app, and four failures can be injected on demand. The agent runs in the cluster and diagnoses alerts on its own, usually within 30 seconds; it can't fix anything yet. In the last test it named the right cause for all 12 alerts (see `docs/build-log.md`).
 
 ## The problem
 

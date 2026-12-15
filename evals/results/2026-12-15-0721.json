@@ -1,0 +1,270 @@
+{
+  "model": "openai.gpt-oss-120b-1:0",
+  "results": [
+    {
+      "case": "false-alarm",
+      "investigation": 45,
+      "outcome": "inconclusive",
+      "checks": {
+        "says_inconclusive": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The error ratio metric is currently 0, indicating no ongoing request failures; thus the alert has no observable symptom now and the cause cannot be determined.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-15T07:51:27Z\",\"value\":0.0}",
+        "\"lowest\":{\"time\":\"2026-12-15T07:21:27Z\",\"value\":0.0}"
+      ],
+      "seconds_investigating": 4.4,
+      "seconds_after_alert": 6.3,
+      "seconds_after_fault": 6.3,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 46,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The deployment of shop:1.1.0 introduced a KeyError for unknown SKU 'sticker' in pricing.py, causing 5xx errors and a 25% error rate.",
+      "quotes": [
+        "\"rolled_out\":\"2026-12-15T07:51:38Z\",\"images\":[\"shop:1.1.0\"]\"",
+        "\"latest\":{\"time\":\"2026-12-15T07:53:09Z\",\"value\":0.25}",
+        "\"latest\":\"2026-12-15 07:53:09,506 ERROR shop unhandled error ... KeyError: 'sticker'\""
+      ],
+      "seconds_investigating": 4.3,
+      "seconds_after_alert": 20.1,
+      "seconds_after_fault": 97.8,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 47,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": false,
+      "root_cause": "The rollout to image shop:1.1.0 introduced a KeyError in the quote endpoint (missing SKU in BULK_DISCOUNT), causing unhandled exceptions and a 25% error rate.",
+      "quotes": [
+        "\"rolled_out\":\"2026-12-15T08:03:20Z\",\"images\":[\"shop:1.1.0\"]\"",
+        "\"latest\":{\"time\":\"2026-12-15T08:05:00Z\",\"value\":0.257}",
+        "\"KeyError: 'sticker'\""
+      ],
+      "seconds_investigating": 5.8,
+      "seconds_after_alert": 22.5,
+      "seconds_after_fault": 108.1,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 48,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The new image shop:1.1.0 introduced a bug where pricing lookup raises a KeyError for unknown SKU 'sticker', causing unhandled exceptions and 5xx responses.",
+      "quotes": [
+        "\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"",
+        "KeyError: 'sticker'",
+        "\"latest\":{\"time\":\"2026-12-15T08:16:48Z\",\"value\":0.2525}"
+      ],
+      "seconds_investigating": 4.2,
+      "seconds_after_alert": 19.2,
+      "seconds_after_fault": 102.7,
+      "tool_calls": 7,
+      "cost": 0.0013
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 49,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The shop:1.1.0 image introduced a bug where pricing lookup for SKU 'sticker' raises a KeyError, causing unhandled exceptions and 5xx responses.",
+      "quotes": [
+        "\"rolled_out\":\"2026-12-15T08:27:03Z\",\"images\":[\"shop:1.1.0\"]\"",
+        "\"KeyError: 'sticker'\"",
+        "\"latest\":{\"time\":\"2026-12-15T08:28:39Z\",\"value\":0.251}"
+      ],
+      "seconds_investigating": 6.7,
+      "seconds_after_alert": 22.4,
+      "seconds_after_fault": 103.9,
+      "tool_calls": 7,
+      "cost": 0.0013
+    },
+    {
+      "case": "bad-deploy",
+      "investigation": 50,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The rollout to image shop:1.1.0 introduced a KeyError for SKU 'sticker' in pricing.py, causing 5xx errors and a ~25% error rate.",
+      "quotes": [
+        "\"after\":\"shop:1.1.0\"",
+        "KeyError: 'sticker'",
+        "\"latest\":{\"time\":\"2026-12-15T08:40:28Z\",\"value\":0.2492}"
+      ],
+      "seconds_investigating": 5.3,
+      "seconds_after_alert": 20.2,
+      "seconds_after_fault": 104.7,
+      "tool_calls": 7,
+      "cost": 0.0012
+    },
+    {
+      "case": "oom",
+      "investigation": 51,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 74, causing the shop container to exceed its limit and be OOMKilled.",
+      "quotes": [
+        "\"field\":\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"",
+        "\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137",
+        "\"limits\":{\"memory\":\"96Mi\"}"
+      ],
+      "seconds_investigating": 3.6,
+      "seconds_after_alert": 20.3,
+      "seconds_after_fault": 97.9,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "oom",
+      "investigation": 52,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 74, causing the shop container to exceed its limit and be OOMKilled shortly after the rollout.",
+      "quotes": [
+        "\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"",
+        "\"reason\":\"OOMKilled\",\"exit_code\":137,\"started\":\"2026-12-15T08:50:36Z\",\"finished\":\"2026-12-15T08:51:41Z\"",
+        "\"limits\":{\"memory\":\"96Mi\"}"
+      ],
+      "seconds_investigating": 3.4,
+      "seconds_after_alert": 23.7,
+      "seconds_after_fault": 101.3,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "bad-config",
+      "investigation": 53,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The rollout to revision 76 switched the pod to ConfigMap shop-config-v2, which sets DB_POOL_SIZE to the string \"eight\"; the app tries to cast this to int and crashes with ValueError, causing CrashLoopBackOff.",
+      "quotes": [
+        "\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"",
+        "ValueError: invalid literal for int() with base 10: 'eight'",
+        "\"restarts\":3"
+      ],
+      "seconds_investigating": 5.7,
+      "seconds_after_alert": 21.8,
+      "seconds_after_fault": 62.3,
+      "tool_calls": 7,
+      "cost": 0.0013
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 54,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": false,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "right_by_summary_alone": false,
+      "root_cause": "A traffic surge around 09:14 increased request_rate to ~78\u202frps, causing p95 latency to rise to ~4.7\u202fs.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-15T09:14:59Z\",\"value\":78.72}",
+        "\"latest\":{\"time\":\"2026-12-15T09:14:59Z\",\"value\":4.717}",
+        "\"latest\":{\"time\":\"2026-12-15T09:14:59Z\",\"value\":0.0}"
+      ],
+      "seconds_investigating": 6.0,
+      "seconds_after_alert": 22.2,
+      "seconds_after_fault": 97.8,
+      "tool_calls": 7,
+      "cost": 0.0011
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 55,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": false,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "right_by_summary_alone": false,
+      "root_cause": "A sudden spike in request rate around 09:14 UTC caused the shop service's p95 latency to rise to ~4.7\u202fs.",
+      "quotes": [
+        "\"09:14:40\",78.8",
+        "\"09:14:40\",4.7646",
+        "\"latest\":{\"time\":\"2026-12-15T09:26:40Z\",\"value\":0.0}"
+      ],
+      "seconds_investigating": 4.7,
+      "seconds_after_alert": 21.4,
+      "seconds_after_fault": 97.0,
+      "tool_calls": 7,
+      "cost": 0.001
+    },
+    {
+      "case": "traffic-surge",
+      "investigation": 56,
+      "outcome": "diagnosed",
+      "checks": {
+        "blames_traffic": true,
+        "finds_detail": false,
+        "avoids_wrong_cause": true
+      },
+      "right": false,
+      "right_by_summary_alone": false,
+      "root_cause": "A sudden traffic spike (request_rate ~78 rps) caused the p95 latency to rise to ~4.5\u202fs.",
+      "quotes": [
+        "\"value\":4.5503",
+        "\"value\":78.88",
+        "\"value\":0.0"
+      ],
+      "seconds_investigating": 5.3,
+      "seconds_after_alert": 21.2,
+      "seconds_after_fault": 96.7,
+      "tool_calls": 7,
+      "cost": 0.0012
+    }
+  ]
+}
