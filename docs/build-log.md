@@ -2,6 +2,101 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-16: Phase 3, step 3: database and image registry
+
+**What changed**
+
+- `deploy/aws/registry`, a second Terraform stack (decision 26): ECR repositories `ai-sre/shop` and `ai-sre/sre-agent`, with tags that can't be overwritten, scanning on upload and clean-up rules. `make aws-down` leaves it alone.
+- `deploy/aws/push-images.sh`, run by `make aws-images`, builds the images for ARM and uploads any tag the registry doesn't have. It refuses to run while the image files have uncommitted changes.
+- `deploy/aws/platform/database.tf` (decision 27): RDS for PostgreSQL 17, private, encrypted, TLS required, with RDS managing the password in Secrets Manager. It is created and deleted with the cluster.
+- `network.tf` gained a free S3 gateway endpoint, so image downloads skip the NAT gateway.
+- Both Dockerfiles install Debian's security updates when building (below).
+- New commands: `make aws-registry`, `make aws-images`. `make aws-init` now sets up either stack through one shared Makefile function.
+- `docs/aws.md` has a new section on the registry, the database under "What gets built", and step 3's checks and costs.
+
+**The run**
+
+| Stage | Time |
+| --- | --- |
+| Registry: 2 repositories, 2 clean-up rules | 3 s |
+| `make aws-images`: build and upload 3 images | 1 min 42 s |
+| `make aws-up`: 35 resources | 11 min 19 s, plus a retry for 1 (below) |
+| of which the database | 5 min 34 s, alongside the cluster's 8 min 46 s |
+| `make aws-down`: 35 resources | 4 min 34 s |
+| of which the database | 1 min 54 s |
+
+**One failure: an apostrophe**
+
+34 of the 35 resources were created, then the database's firewall rule failed:
+
+```text
+InvalidParameterValue: Invalid rule description. Valid descriptions are strings less than 256
+characters from the following set:  a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*
+```
+
+Its description said "cluster's". `terraform validate` and `plan` can't catch this, because only AWS checks the characters. After removing the apostrophe, the plan was 1 to add, and it took 1 second.
+
+**Checks**
+
+All passed. The full list and the test job's output are in `docs/aws.md`, section 8.
+
+- Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
+- Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.
+- The database's security group has exactly one rule: 5432 from the cluster's security group. Its name resolves to a private address, and this Mac can't connect.
+- A job on EKS running `ai-sre/sre-agent:a5faebba0e0a` from ECR, on an ARM node:
+  - It ran all 8 migrations; a second run ran none.
+  - It connected with TLS 1.3 and `verify-full` against the RDS certificate bundle.
+  - pgvector answered (distance 1.0).
+  - A connection without TLS was refused: `no pg_hba.conf entry … no encryption`.
+- The password reached the job through a pipe from Secrets Manager into a Kubernetes Secret, and was never printed. The job's namespace was deleted afterwards.
+- After `make aws-down`, nothing was left: no database, subnet group, snapshot, secret (not even one pending deletion), VPC endpoint or non-default security group, and everything from step 2's list was gone too. The registry kept its 3 images. The local cluster was untouched.
+
+**Vulnerability scan**
+
+Each image: 17 high, 11 medium, 3 low and 6 not rated, identical because they all come from the `python:3.12-slim` base image (Debian 13). The high ones are in glibc (2), OpenSSL (9), Perl (1), shadow (1) and util-linux (4).
+
+Inside the base image, `apt list --upgradable` showed Debian security updates for glibc (`2.41-12+deb13u6`), OpenSSL (`3.5.10`) and shadow (`4.17.5`). A fresh `docker pull` returned the same image as before, built on 24 November 2026, so the official image hadn't picked them up yet. Perl and util-linux had no fix.
+
+**Patching the base image**
+
+At the project owner's request, both Dockerfiles now run `apt-get upgrade` (decision 26).
+
+- **First version: dropped.** The step came first in each Dockerfile, and `make aws-images` built with `--no-cache` so the updates were always fresh. The first test build sat in `apt-get update` for about 13 minutes, then failed in `pip install`.
+- **The cause: Colima's network.** Measured the same afternoon:
+
+  | Downloading Debian's 9.6 MB package list | Speed |
+  | --- | --- |
+  | On the Mac | 5.2 MB/s, 1.8 s |
+  | Inside Colima's VM | about 7 KB/s |
+  | Inside a container, HTTP or HTTPS | 12 to 30 KB/s |
+
+  The mirror answered small requests in about a second. Only large downloads crawled, and only inside the VM. With `--no-cache`, every upload would download all the agent's Python libraries (285 MB once installed), which at that speed takes hours.
+- **Second version: kept.** The update step comes after the Python libraries, and `make aws-images` passes the date as a build argument (`DEBIAN_UPDATES`). On a new day the step's input changes and it runs again, while the libraries come from the cache.
+- **Results:**
+  - The test builds took 8 min 19 s for the agent and 10 min 18 s for the shop, running in parallel. Nearly all of it was the slow Debian downloads; the library layers came from the cache.
+  - A same-day rebuild took 1 second.
+  - glibc, OpenSSL and shadow are at Debian's fixed versions.
+  - The shop served `/healthz`, `/metrics` and a quote. The agent imported everything and built its app.
+  - The step adds 41.7 MB to each image before compression.
+- **A false alarm:** the first quote test returned HTTP 500. The unpatched image did the same: the request used `sku=widget`, which the shop doesn't sell.
+- **Still to do:** the registry still holds the images from before the change. The agent gets a patched image with its next commit. The shop's `1.0.0` and `1.1.0` have to be deleted from the registry and uploaded again before step 6.
+- **Not done:** Colima wasn't restarted, which might fix its network, because that also restarts the local cluster.
+
+**Costs**
+
+- RDS db.t4g.micro in Sydney: $0.025 an hour. gp3 storage: $0.138 per GB-month. Secrets Manager: $0.40 per secret-month. ECR storage: $0.10 per GB-month. From the Price List API, 16 December 2026.
+- The platform now costs about $0.37 an hour while it exists. The registry costs 2 to 3 cents a month.
+- The run kept the platform for 19 minutes; with a full NAT hour, it should cost about 15 cents.
+
+**Surprises**
+
+- **The images are smaller than Docker shows.** Locally, `docker images` listed 613 MB for the agent and 243 MB for the shop. Compressed in the registry they are 124 MB and 53 MB.
+- **RDS's password secret disappears at once.** Secrets deleted by hand wait 7 to 30 days before they go. The one RDS manages was gone immediately when the database was deleted, and isn't even listed as pending deletion.
+- **RDS is behind the local versions.** RDS defaulted to PostgreSQL 17.9 with pgvector 0.8.1, while the local image has 17.12 and 0.8.7. The migrations didn't notice.
+- **A node listing two minutes after creation looked like a restart.** The nodes had joined at 16:25, while Terraform was still creating the add-ons and the last rule, and the Auto Scaling group had launched each only once.
+
+Tests: `terraform fmt` and `validate` pass for both stacks, and the 263 Python tests pass. No Python changed; both Dockerfiles did.
+
 ## 2026-12-16: Phase 3, step 2: network and cluster
 
 **What changed**

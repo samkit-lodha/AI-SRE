@@ -6,7 +6,7 @@ CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
 .PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
-	aws-bootstrap aws-init aws-plan aws-up aws-down
+	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -107,24 +107,37 @@ AWS_REGION_NAME  := ap-southeast-2
 EKS_CLUSTER      := ai-sre
 EKS_CONTEXT      := eks-ai-sre
 TF               := terraform -chdir=deploy/aws/platform
+TF_REGISTRY      := terraform -chdir=deploy/aws/registry
 # The cluster's API takes requests from the internet only from this machine's current address.
 TF_VARS           = -var 'api_allowed_cidrs=["$(shell curl -fsS --max-time 10 https://checkip.amazonaws.com)/32"]'
+
+# Connects one Terraform folder to the state bucket in the signed-in account.
+define tf_init
+@account=$$(aws sts get-caller-identity --profile $(AWS_PROFILE_NAME) --query Account --output text) \
+	|| { echo "Sign in first: aws login --profile $(AWS_PROFILE_NAME)"; exit 1; }; \
+terraform -chdir=$(1) init -input=false -reconfigure \
+	-backend-config="bucket=ai-sre-tfstate-$$account" -backend-config="profile=$(AWS_PROFILE_NAME)" >/dev/null \
+	&& echo "Terraform ($(1)) is using the state bucket in the signed-in account"
+endef
 
 aws-bootstrap: ## Create the S3 bucket for Terraform's state, once per AWS account (asks before creating)
 	terraform -chdir=deploy/aws/bootstrap init -input=false
 	terraform -chdir=deploy/aws/bootstrap apply
 
+aws-registry: ## Create the image registry, once per AWS account (asks first; storage 2 to 3 US cents a month)
+	$(call tf_init,deploy/aws/registry)
+	$(TF_REGISTRY) apply
+
+aws-images: ## Build the images for ARM and upload the ones the registry doesn't have yet
+	AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) deploy/aws/push-images.sh
+
 aws-init: ## Connect Terraform to its state bucket in the signed-in account (the targets below run it)
-	@account=$$(aws sts get-caller-identity --profile $(AWS_PROFILE_NAME) --query Account --output text) \
-		|| { echo "Sign in first: aws login --profile $(AWS_PROFILE_NAME)"; exit 1; }; \
-	$(TF) init -input=false -reconfigure \
-		-backend-config="bucket=ai-sre-tfstate-$$account" -backend-config="profile=$(AWS_PROFILE_NAME)" >/dev/null \
-		&& echo "Terraform is using the state bucket in the signed-in account"
+	$(call tf_init,deploy/aws/platform)
 
 aws-plan: aws-init ## Show what `make aws-up` would change, without changing anything
 	$(TF) plan $(TF_VARS)
 
-aws-up: aws-init ## Create or update the network and cluster on AWS (asks first; costs about 34 US cents an hour)
+aws-up: aws-init ## Create or update the network, cluster and database on AWS (asks first; about 37 US cents an hour)
 	$(TF) apply $(TF_VARS)
 	@current=$$(kubectl config current-context 2>/dev/null); \
 	aws eks update-kubeconfig --name $(EKS_CLUSTER) --region $(AWS_REGION_NAME) --profile $(AWS_PROFILE_NAME) \
@@ -132,7 +145,7 @@ aws-up: aws-init ## Create or update the network and cluster on AWS (asks first;
 	if [ -n "$$current" ]; then kubectl config use-context "$$current" >/dev/null; fi; \
 	echo "kubectl context '$(EKS_CONTEXT)' is ready. Your current context is unchanged."
 
-aws-down: aws-init ## Delete everything `make aws-up` made (asks first). The state bucket stays.
+aws-down: aws-init ## Delete everything `make aws-up` made (asks first). The state bucket and the registry stay.
 	$(TF) destroy $(TF_VARS)
 	@cluster=$$(kubectl config view -o jsonpath='{.contexts[?(@.name=="$(EKS_CONTEXT)")].context.cluster}'); \
 	user=$$(kubectl config view -o jsonpath='{.contexts[?(@.name=="$(EKS_CONTEXT)")].context.user}'); \

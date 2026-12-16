@@ -40,6 +40,18 @@ variable "node_count" {
   default     = 2
 }
 
+variable "postgres_version" {
+  description = "PostgreSQL major version, the same as the local database's."
+  type        = string
+  default     = "17"
+}
+
+variable "database_instance_class" {
+  description = "Database server size. db.t4g.micro is ARM with 2 vCPUs and 1 GiB, enough for the agent's few connections."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
 variable "api_allowed_cidrs" {
   description = "Addresses allowed to reach the cluster's API from the internet. `make aws-up` sets this machine's address."
   type        = list(string)

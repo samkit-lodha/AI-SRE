@@ -1,11 +1,11 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 and 2 of 10 (16 December 2026). The network and the Kubernetes cluster can be created with one command and deleted with another, and both have been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
+> **Status:** Phase 3, steps 1 to 3 of 10 (16 December 2026). The network, the Kubernetes cluster and the database can be created with one command and deleted with another. The app's images are in a registry on AWS. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
 - **Everything is written as code.** Nothing is set up by clicking around the AWS console, so the whole platform can be read, reviewed, rebuilt and deleted the same way every time.
-- **It only exists while it's being used.** A cluster costs money every hour it runs, even when idle. So the platform is created at the start of a working session and deleted at the end. Only a small storage bucket stays.
+- **It only exists while it's being used.** A cluster costs money every hour it runs, even when idle. So the platform is created at the start of a working session and deleted at the end. Only two cheap things stay: a small storage bucket and the image registry.
 
 This page explains what has been built so far, how to use it, what it costs, and what went wrong along the way. Each section starts in plain language and then gives the details.
 
@@ -15,31 +15,39 @@ This page explains what has been built so far, how to use it, what it costs, and
 2. [Words you'll meet](#2-words-youll-meet)
 3. [Signing in](#3-signing-in)
 4. [Terraform's record: the state bucket](#4-terraforms-record-the-state-bucket)
-5. [Creating and deleting the platform](#5-creating-and-deleting-the-platform)
-6. [What gets built](#6-what-gets-built)
-7. [The checks](#7-the-checks)
-8. [What it costs](#8-what-it-costs)
-9. [When things go wrong](#9-when-things-go-wrong)
+5. [The image registry](#5-the-image-registry)
+6. [Creating and deleting the platform](#6-creating-and-deleting-the-platform)
+7. [What gets built](#7-what-gets-built)
+8. [The checks](#8-the-checks)
+9. [What it costs](#9-what-it-costs)
+10. [When things go wrong](#10-when-things-go-wrong)
 
 ## 1. The big picture
 
 ```mermaid
 flowchart LR
-    mac["Your Mac<br/>Terraform, kubectl, AWS CLI"]
+    mac["Your Mac<br/>Terraform, Docker,<br/>kubectl, AWS CLI"]
 
     subgraph aws["AWS account, Sydney (ap-southeast-2)"]
         direction TB
-        bucket[("State bucket<br/>Terraform's record<br/>always there")]
+        subgraph kept["Always there, a few cents a month"]
+            bucket[("State bucket<br/>Terraform's record")]
+            ecr[("Image registry (ECR)<br/>shop and agent images")]
+        end
         subgraph platform["The platform: created per session"]
             net["Network<br/>2 zones, private subnets"]
             eks["Kubernetes cluster (EKS)<br/>2 ARM nodes"]
+            db[("PostgreSQL (RDS)<br/>with pgvector")]
         end
-        later["Coming in steps 3–6:<br/>database, image registry,<br/>queue, identities, the agent"]
+        later["Coming in steps 4–6:<br/>identities, queue, the agent"]
     end
 
     mac -->|"make aws-up / aws-down"| platform
     mac -->|"reads and writes the record"| bucket
+    mac -->|"make aws-images"| ecr
     mac -->|kubectl| eks
+    eks -->|pulls images| ecr
+    eks -->|"5432, encrypted"| db
     later -.-> platform
 ```
 
@@ -49,8 +57,8 @@ Phase 3 is built in ten steps:
 | --- | --- | --- |
 | 1 | Access and guardrails: an AWS account, safe sign-in, budgets, Terraform's state bucket, a Bedrock key | Done 16 Dec, except testing the Bedrock key, which waits for AWS |
 | 2 | Network and cluster, with `make aws-up` and `make aws-down` | Done 16 Dec |
-| 3 | Data and images: a managed Postgres database, a registry for the app's images | Next |
-| 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | |
+| 3 | Data and images: a managed Postgres database, a registry for the app's images | Done 16 Dec |
+| 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Next |
 | 5 | SQS as the queue between alerts and the agent | |
 | 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | |
 | 7 | Approvals with a real identity instead of a login name | |
@@ -72,6 +80,14 @@ Phase 3 is built in ten steps:
 | **IAM user and role** | AWS identities. A *user* is a person or a program with its own login; a *role* is a set of rights that something, such as a server or a pod, can take on for a while. |
 | **MFA** | Multi-factor authentication: a password plus a code from an app or a passkey. |
 | **Root user** | The account's owner, with unlimited power. Used only for emergencies. |
+| **Image and tag** | An image is a program packed with everything it needs to run in a container. A tag is its label, such as `1.0.0`. |
+| **ECR** | Elastic Container Registry: AWS's store for images. The cluster downloads, or *pulls*, its images from it. |
+| **RDS** | Relational Database Service: AWS runs a database server for you and handles the operating system, patches and disk. |
+| **pgvector** | A PostgreSQL extension that stores lists of numbers, called *vectors*, and finds similar ones. The agent's incident memory uses it. |
+| **Secrets Manager** | AWS's store for passwords and keys, encrypted and access-controlled. |
+| **TLS** | The encryption HTTPS uses. Here it protects the connection between the agent and the database. |
+| **Security group** | A firewall around a server: a list of who may connect to it, on which ports. |
+| **VPC endpoint** | A private door from the VPC to an AWS service, so traffic to it doesn't go out through the NAT gateway. |
 
 ## 3. Signing in
 
@@ -155,7 +171,153 @@ The bucket's name includes the AWS account number, because bucket names must be 
 
 The bootstrap stack's own record stays on the Mac that ran it (git ignores it). It holds a single bucket, which `terraform import` could bring back if that file were lost.
 
-## 5. Creating and deleting the platform
+The bucket holds two records, one for each stack that uses it: `platform/terraform.tfstate` for the network, cluster and database, and `registry/terraform.tfstate` for the image registry (next section). Each has its own lock, so the two can be changed independently.
+
+## 5. The image registry
+
+**In short:** the cluster on AWS can't use the images on the Mac, so they are uploaded to a registry in the same account. The registry is created once and stays, because storing the images costs only 2 to 3 cents a month. Each image's tag says exactly which code is inside, and can never be pointed at a different image.
+
+```mermaid
+flowchart LR
+    subgraph mac["Your Mac"]
+        code["Committed code<br/>apps/shop, sre_agent"]
+        build["docker build<br/>for ARM (linux/arm64)"]
+    end
+    subgraph aws["AWS, Sydney"]
+        subgraph ecr["ECR registry"]
+            shop[("ai-sre/shop<br/>1.0.0, 1.1.0")]
+            agent[("ai-sre/sre-agent<br/>a5faebba0e0a")]
+            scan["Vulnerability scan<br/>on every upload"]
+        end
+        s3[("S3, where ECR<br/>keeps the layers")]
+        subgraph vpc["VPC"]
+            nodes["EKS nodes<br/>(private subnets)"]
+            ep["S3 endpoint<br/>(free)"]
+        end
+    end
+    code --> build
+    build -->|"make aws-images"| shop
+    build -->|"make aws-images"| agent
+    shop --- scan
+    agent --- scan
+    nodes -->|"asks which layers"| ecr
+    nodes -->|"then downloads them"| ep
+    ep --> s3
+```
+
+Creating the registry, once per account, then uploading:
+
+```sh
+make aws-registry   # 2 repositories and their clean-up rules; shows the plan and asks first
+make aws-images     # build the images and upload the ones that aren't there yet
+```
+
+The registry has its own Terraform stack, `deploy/aws/registry`, so `make aws-down` never touches it.
+
+### What's in it
+
+| Repository | Tag | What it is | Size, compressed |
+| --- | --- | --- | --- |
+| `ai-sre/shop` | `1.0.0` | The shop, working release | 53 MB |
+| `ai-sre/shop` | `1.1.0` | The shop, faulty release used in the tests | 53 MB |
+| `ai-sre/sre-agent` | `a5faebba0e0a` | The agent and the fixer, which share one image | 124 MB |
+
+The load generator runs from the shop's image, as it does locally.
+
+### Tags that always mean the same thing
+
+A tag is only useful if it tells you what's inside. Two rules make sure it does:
+
+- **The registry refuses to move a tag.** Once `1.0.0` is uploaded, no other image can take that name. The check tried, and AWS answered:
+
+  ```text
+  ImageTagAlreadyExistsException: The image tag '1.0.0' already exists in the 'ai-sre/shop'
+  repository and cannot be overwritten because the tag is immutable.
+  ```
+
+- **Tags come from the code.** The shop's tags are its release numbers. The agent's tag is the git commit it was built from, so `a5faebba0e0a` leads straight to the code. `make aws-images` refuses to run while the image's files have changes that aren't committed, because the tag would then describe code that doesn't exist anywhere.
+
+So a change to the shop needs a new release number, and a change to the agent needs a new commit. `make aws-images` skips tags that are already uploaded, so running it twice uploads nothing new.
+
+### One image per tag, built for ARM
+
+The nodes are ARM servers, like the Mac, and the images are built for ARM (`linux/arm64`).
+
+By default, Docker now attaches extra records to every image it builds, describing how it was built. The tag then points to a list of several items instead of a single image. The registry's clean-up rule, below, deletes untagged items, and could delete part of such a list. So the images are built without these records: each tag is one plain image, which the check confirmed.
+
+`make aws-images` also builds on the newest base image, and passes the day's date to the step that installs Debian's security updates (next section). Docker reuses a cached step only if nothing about it changed, so the updates are fetched again on any new day, while the Python libraries still come from the cache.
+
+### Clean-up rules
+
+Each repository keeps itself tidy:
+
+1. Images without a tag are deleted a day after they were uploaded.
+2. Only the 10 newest images are kept.
+
+### Vulnerability scanning
+
+The registry checks every image for known vulnerabilities when it is uploaded. This is ECR's basic scanning, which is free and looks at the operating system's packages, not at Python libraries.
+
+The first results, from 16 December 2026, were the same for all three images:
+
+| Severity | Found |
+| --- | --- |
+| High | 17 |
+| Medium | 11 |
+| Low | 3 |
+| Not rated | 6 |
+
+They are all in the Debian packages of the base image both Dockerfiles start from, `python:3.12-slim`, and none is in our code. The 17 high ones are in glibc (2), OpenSSL (9), Perl (1), shadow (1) and util-linux (4).
+
+Debian has already released fixes for glibc, OpenSSL and shadow, but the official `python:3.12-slim` image hadn't been rebuilt since 24 November 2026 to include them. The Perl and util-linux findings had no fix yet.
+
+**The fix: install Debian's security updates when building.** Both Dockerfiles now have this step, after the Python libraries and before our code:
+
+```dockerfile
+ARG DEBIAN_UPDATES
+RUN echo "Debian security updates as of ${DEBIAN_UPDATES:-the first build}" \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+`apt-get upgrade` brings in every fix Debian has published, whether or not the official image has caught up. The last line deletes the package lists afterwards, so they don't add to the image's size.
+
+The first line is there for Docker's cache. `make aws-images` passes the date as `DEBIAN_UPDATES`, so on a new day the step's input changes and it runs again. It comes after the Python libraries, so running it again doesn't download them again.
+
+```mermaid
+flowchart LR
+    base["python:3.12-slim<br/>built 24 Nov<br/>17 high findings"]
+    deps["Python libraries<br/>(cached)"]
+    upd["apt-get upgrade<br/>Debian's fixes up to<br/>the day of the build"]
+    code["Our code"]
+    img["Image<br/>glibc, OpenSSL, shadow fixed"]
+    base --> deps --> upd --> code --> img
+```
+
+Tested on the Mac on 16 December 2026, building both images the way `make aws-images` does:
+
+| Package | In `python:3.12-slim` | After the update step |
+| --- | --- | --- |
+| glibc (`libc6`) | 2.41-12+deb13u5 | 2.41-12+deb13u6 |
+| OpenSSL | 3.5.9 | 3.5.10 |
+| shadow (`passwd`, `login.defs`) | 4.17.4 | 4.17.5 |
+| Perl | 5.40.1-6+deb13u1 | unchanged: no fix yet |
+| util-linux | 2.41.5 | unchanged: no fix yet |
+
+- **Both apps still work.** The shop answered `/healthz`, `/metrics` and a real quote (2 mugs, $24.00). The agent loaded all its modules, reported OpenSSL 3.5.10, and built its web app.
+- **The step adds 41.7 MB to each image before compression,** because Docker stores the upgraded files again in a new layer.
+- **A second build on the same day took 1 second,** all from the cache.
+
+That should clear up to 12 of the 17 high findings: glibc's 2, OpenSSL's 9 and shadow's 1. The registry's scan will show the real count when the new images are uploaded.
+
+The images already in the registry were built before this change. The agent gets a patched image with its next commit, because its tag is the commit. The shop's `1.0.0` and `1.1.0` can't be overwritten; before step 6 they need to be deleted from the registry and uploaded again.
+
+### Signing in to the registry
+
+Docker needs a password to upload. `make aws-images` asks AWS for one that lasts 12 hours, signs Docker in, and signs it out again when it finishes. Docker warns that it keeps that password unencrypted in `~/.docker/config.json` while signed in. The check confirmed that nothing is left there afterwards.
+
+## 6. Creating and deleting the platform
 
 **In short:** one command builds everything in about 11 minutes, and another deletes it in about 5.
 
@@ -163,7 +325,7 @@ The bootstrap stack's own record stays on the Mac that ran it (git ignores it). 
 make aws-plan    # show what would change, without changing anything
 make aws-up      # create or update it; shows the plan and asks "yes" first
 kubectl --context eks-ai-sre get nodes
-make aws-down    # delete everything except the state bucket; asks first
+make aws-down    # delete everything except the state bucket and the registry; asks first
 ```
 
 What `make aws-up` does:
@@ -178,18 +340,25 @@ sequenceDiagram
     Make->>AWS: who is signed in? (to find the state bucket)
     Make->>Make: look up this Mac's internet address
     Make->>TF: plan, allowing the cluster's API only from that address
-    TF-->>You: 30 to add. Apply? Type yes
+    TF-->>You: 35 to add. Apply? Type yes
     You->>TF: yes
-    TF->>AWS: network and NAT gateway (about 2 min)
-    TF->>AWS: cluster control plane (about 8½ min)
+    TF->>AWS: network, NAT gateway and S3 endpoint (about 2 min)
+    par at the same time
+        TF->>AWS: cluster control plane (about 8½ min)
+    and
+        TF->>AWS: database (about 5½ min)
+    end
     TF->>AWS: add-ons, then 2 nodes (about 2 min), then DNS
+    TF->>AWS: let the cluster reach the database
     Make->>Make: add kubectl context "eks-ai-sre"
     Note over Make: your current kubectl context stays as it was,<br/>so local commands still go to the local cluster
 ```
 
 Running `make aws-up` again changes only what differs, such as the allowed address after your internet address changes.
 
-The nodes in the real run on 16 December 2026, as the check script listed them:
+The database is created alongside the cluster, so it adds no time. Deleting takes about 4½ minutes, of which the database takes 2.
+
+The nodes in step 2's run on 16 December 2026, as the check script listed them:
 
 ```text
 NAME                                              READY   ARCH    VERSION               OS                              INTERNAL-IP    EXTERNAL-IP   ZONE
@@ -199,9 +368,9 @@ ip-10-20-65-249.ap-southeast-2.compute.internal   True    arm64   v1.37.3-eks-ea
 
 Both nodes are ready, one in each zone, with private addresses only (`EXTERNAL-IP <none>`).
 
-## 6. What gets built
+## 7. What gets built
 
-The Terraform is in `deploy/aws/platform`: `network.tf` and `cluster.tf`, about 290 lines with comments. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
+The Terraform is in `deploy/aws/platform`: `network.tf`, `cluster.tf` and `database.tf`, about 370 lines with comments. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
 
 ```mermaid
 flowchart TB
@@ -213,18 +382,25 @@ flowchart TB
         end
         subgraph zb["Zone 2b"]
             pubB["Public subnet 10.20.1.0/24<br/>(empty)"]
-            privB["Private subnet 10.20.64.0/19<br/>node 2"]
+            privB["Private subnet 10.20.64.0/19<br/>node 2, database"]
         end
+        s3ep["S3 endpoint"]
     end
     cp["EKS control plane<br/>Kubernetes 1.37, run by AWS"]
     internet((Internet))
+    s3[("S3: image layers")]
     you -->|"kubectl, signed in"| cp
     cp --- privA
     cp --- privB
     privA -->|out only| pubA
     privB -->|out only| pubA
     pubA --> internet
+    privA --> s3ep
+    privB --> s3ep
+    s3ep --> s3
 ```
+
+The database sits in one of the two private subnets; RDS picks which. In the test it was zone 2b.
 
 ### The network
 
@@ -233,6 +409,7 @@ The cluster gets its own private network across two zones. Each zone has a small
 - **Private subnets hold everything that runs.** The nodes, and from step 3 the database, have no public addresses. Every pod takes an address from these subnets, which is why they are large: 8,187 usable addresses each.
 - **Public subnets hold only the NAT gateway.** It lets the nodes reach out, to pull images or call AWS, while nothing outside can reach in.
 - **One NAT gateway, not two.** A second one, in the other zone, would keep the nodes online if zone 2a failed, for about $43 more a month. For this project that isn't worth it.
+- **Images skip the NAT gateway.** ECR keeps image layers in S3, and the NAT gateway charges $0.059 for every GB through it. A *gateway endpoint* for S3 is free and gives the private subnets their own route to S3, so image downloads take that route instead. The agent's image alone is 124 MB.
 - **The default security group is emptied.** Every VPC comes with one that lets its members reach each other. Nothing should use it, so its rules are removed.
 
 ### The cluster
@@ -307,13 +484,55 @@ EKS installs these and upgrades them with the cluster:
 | CoreDNS | Lets pods find services by name | v1.14.7 |
 | Pod Identity agent | Gives pods their own AWS identity, used from step 4 | v1.4.1 |
 
+### The database
+
+**In short:** the agent keeps incidents, approvals, paused investigations and its incident memory in PostgreSQL. On AWS, that database is run by RDS. Only the cluster can reach it, every connection is encrypted, and no one ever types or stores its password: RDS creates it, keeps it in Secrets Manager and changes it every week.
+
+```mermaid
+flowchart LR
+    mac["Your Mac"]
+    subgraph vpc["VPC"]
+        subgraph cluster["EKS cluster"]
+            pod["Agent or fixer pod"]
+        end
+        subgraph sg["Database firewall: port 5432,<br/>only from the cluster's security group"]
+            rds[("PostgreSQL 17.9<br/>pgvector 0.8.1<br/>encrypted disk")]
+        end
+    end
+    sm["Secrets Manager<br/>admin password,<br/>changed every 7 days"]
+    pod -->|"TLS 1.3, certificate checked"| rds
+    mac -.->|"no route, no public address ✗"| rds
+    rds -.->|"RDS creates and rotates"| sm
+```
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Engine | PostgreSQL 17, at 17.9; RDS applies minor updates itself | The same major version as the local database |
+| Size | db.t4g.micro: ARM, 2 vCPUs, 1 GiB | The smallest; the agent opens only a few connections |
+| Disk | 20 GB gp3, encrypted | The smallest gp3 disk RDS allows |
+| Where | A private subnet, no public address, one zone | Only the cluster needs it |
+| Firewall | Port 5432, only from the cluster's security group, which the nodes and pods use | |
+| Encryption in transit | Required: RDS refuses connections without TLS (`rds.force_ssl` is 1) | |
+| Administrator | `sre_admin`, password created by RDS in Secrets Manager, rotated every 7 days | The password never appears in Terraform, its record or this repository |
+| IAM sign-in | On | Lets the agent sign in with its AWS identity instead of a password; step 4 decides |
+| Backups | None, and no final snapshot | The database is deleted with the platform anyway |
+| Deletion protection | Off | So `make aws-down` can delete it |
+
+**Nothing is kept between sessions.** The database is created and deleted with the cluster, so each session starts with an empty one. The agent's migrations build the tables on its first start: 8 of our own, then LangGraph's. This also means incident memory and history don't carry over between sessions on AWS. The history of Phases 1 and 2 stays in the local database.
+
+**pgvector comes with RDS.** RDS includes the extension, and the agent's migration `008_memories.sql` turns it on, as it does locally. RDS has 0.8.1 where the local database has 0.8.7; the agent's queries work on both.
+
+**Checking the database's certificate.** Encryption alone doesn't prove the agent is talking to the real database. To prove that, the client checks the server's certificate against Amazon's RDS certificate authority (`sslmode=verify-full`). That authority isn't in the usual list a container trusts, so its certificate bundle has to be given to the agent. The check below downloaded it from AWS and mounted it into the test pod; step 6 will do the same for the agent and the fixer.
+
 ### Tags
 
 Everything Terraform creates is tagged `Project=ai-sre`, `ManagedBy=terraform` and `Repository=AI-SRE`, so the project's resources and costs can be found. Servers and disks started by the node group don't inherit Terraform's tags, so the node settings tag them directly.
 
 A few pieces that AWS services create for themselves aren't tagged: the cluster's security group and some network interfaces. All of them sit inside the VPC and are deleted with it.
 
-## 7. The checks
+## 8. The checks
+
+### Step 2: the network and the cluster
 
 Run on 16 December 2026, after `make aws-up`. The script reads AWS and the cluster, and starts two short-lived test pods.
 
@@ -333,7 +552,70 @@ Run on 16 December 2026, after `make aws-up`. The script reads AWS and the clust
 
 After `make aws-down`, a second check found no cluster, VPC, NAT gateway, public address, server, disk, network interface, launch template, Auto Scaling group or `ai-sre-*` role left, and Terraform's record was empty.
 
-## 8. What it costs
+### Step 3: the registry, the images and the database
+
+Run on 16 December 2026, after `make aws-registry`, `make aws-images` and `make aws-up`. The script reads AWS, then starts a test job on the cluster from the agent's image in the registry. The job gets the database's address and password through a Kubernetes Secret, made by piping the password from Secrets Manager straight into `kubectl`, so it never appears on screen or on disk. The job and its Secret are deleted afterwards.
+
+```mermaid
+sequenceDiagram
+    participant Mac
+    participant SM as Secrets Manager
+    participant K as EKS cluster
+    participant ECR
+    participant DB as RDS database
+    Mac->>SM: read the admin password
+    SM-->>Mac: piped straight into a Kubernetes Secret
+    Mac->>K: start a test job with the agent's image
+    K->>ECR: pull ai-sre/sre-agent:a5faebba0e0a
+    K->>DB: connect with TLS, check the certificate
+    K->>DB: run the agent's migrations, twice
+    K->>DB: query pgvector and the tables
+    K->>DB: try to connect without TLS
+    DB-->>K: refused
+```
+
+| Check | Result |
+| --- | --- |
+| Repositories | 2, tags can't be overwritten, scanned on upload, encrypted (AES-256) |
+| Clean-up rules | Untagged images deleted after a day; the 10 newest kept |
+| Images | 3, each one plain image (Docker manifest v2), not a list |
+| Moving tag `1.0.0` to another image | Refused: `ImageTagAlreadyExistsException` |
+| Docker's sign-in to the registry | Removed when `make aws-images` finished |
+| Database | Available: PostgreSQL 17.9, db.t4g.micro, 20 GB gp3, encrypted, not publicly accessible, single zone (2b) |
+| IAM sign-in | On |
+| Backups, deletion protection | None, off |
+| TLS required | `rds.force_ssl` = 1 |
+| Password | In Secrets Manager, managed by RDS, rotated every 7 days, encrypted with Secrets Manager's AWS-managed key |
+| Database firewall | One rule: TCP 5432 from the cluster's security group. Nothing else |
+| The database's name | Resolves to a private address, 10.20.95.2 |
+| Port 5432 from this Mac | No connection |
+| S3 endpoint | In the private route table, next to the NAT gateway's route |
+
+What the test job printed, unedited:
+
+```text
+machine: aarch64
+migrations run: ['001_incidents.sql', '002_queue.sql', '003_triage.sql', '004_approvals.sql', '005_pauses.sql', '006_fixes.sql', '007_verifications.sql', '008_memories.sql']
+migrations run the second time: []
+server: 17.9
+pgvector: 0.8.1
+this connection's encryption: (True, 'TLSv1.3', 'TLS_AES_256_GCM_SHA384')
+tables: ['alerts', 'approvals', 'checkpoint_blobs', 'checkpoint_migrations', 'checkpoint_writes', 'checkpoints', 'fixes', 'incidents', 'investigations', 'memories', 'pauses', 'schema_migrations', 'tool_calls', 'verifications']
+vector distance [1,2,3] to [1,2,4]: 1.0
+without encryption: refused: connection failed: connection to server at "10.20.95.2", port 5432 failed: FATAL:  no pg_hba.conf entry for host "10.20.85.85", user "sre_admin", database "sre", no encryption
+```
+
+What each line shows:
+
+- `aarch64`: the ARM image runs on the ARM nodes.
+- All 8 migrations ran, and running them again did nothing. That's what happens each time the agent starts.
+- The connection used TLS 1.3. It also checked the database's certificate (`verify-full`), or it wouldn't have connected.
+- pgvector works: the distance between the two test vectors is 1, as it should be.
+- A connection without encryption was turned away by the database itself.
+
+After `make aws-down`, the scan for leftovers also covered the new pieces. It found no database, subnet group, snapshot, secret (not even one waiting to be deleted), security group outside the default VPC or VPC endpoint, and the rest of step 2's list was empty again. The registry still held its 3 images, as intended.
+
+## 9. What it costs
 
 Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 
@@ -344,21 +626,27 @@ Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 | NAT gateway | $0.059 per hour, plus $0.059 per GB through it | $0.059 + data |
 | Public address for the NAT gateway | $0.005 per hour | $0.005 |
 | Node disks, 2 × 20 GB gp3 | $0.096 per GB-month | $0.005 |
-| **Total** | | **about $0.34** |
+| Database, db.t4g.micro, one zone | $0.025 per hour | $0.025 |
+| Database disk, 20 GB gp3 | $0.138 per GB-month | $0.004 |
+| Database password in Secrets Manager | $0.40 per secret-month | $0.001 |
+| S3 endpoint | free | $0 |
+| **Total** | | **about $0.37** |
 
 | If it runs for | Cost |
 | --- | --- |
-| A 2-hour session | about $0.70 |
-| A day | about $8 |
-| A month, never deleted | about $250 |
+| A 2-hour session | about $0.75 |
+| A day | about $9 |
+| A month, never deleted | about $270 |
 
-That last line is why the platform is deleted after each session. The database and queue in later steps add a little more.
+That last line is why the platform is deleted after each session. The queue in step 5 adds a little more.
 
-A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents, paid from the account's credits.
+**What stays all the time:** the state bucket, which costs well under a cent a month, and the image registry, at $0.10 per GB-month. The 3 images take at most 230 MB (the two shop images share most of their layers), so 2 to 3 cents a month. Uploading to the registry is free, and downloads to the nodes go through the free S3 endpoint.
 
-## 9. When things go wrong
+A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents, and step 3's run, in which the platform existed for 19 minutes, about 15 cents. Both are paid from the account's credits.
 
-These all happened while building steps 1 and 2.
+## 10. When things go wrong
+
+These all happened while building steps 1 to 3.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
@@ -368,5 +656,11 @@ These all happened while building steps 1 and 2.
 | `make aws-up` says "Sign in first" | The 12-hour session ended | `aws login --profile ai-sre` |
 | `kubectl --context eks-ai-sre` times out | Your internet address changed, so the API no longer accepts it | `make aws-up` again; it only updates the allowed address |
 | An account can't start more than 4 nodes of this size | New accounts may run 8 vCPUs of on-demand servers | Keep `node_count` at 3 or less, or ask AWS for more in Service Quotas |
+| `InvalidParameterValue: Invalid rule description` when creating a security group rule | AWS allows only letters, digits, spaces and `._-:/()#,@[]+=&;{}!$*` in rule descriptions. The first version said "cluster's", and the apostrophe was refused | Remove the character and apply again. Terraform creates only what's missing |
+| `make aws-images` says "The image files have changes that aren't committed" | The tag would claim code that isn't in any commit | Commit the changes, then run it again |
+| `make aws-images` says a tag "is already in the registry, skipped", but you changed the shop | Tags can't be overwritten | Give the change a new release number, or for the agent, a new commit |
+| `make aws-images` says "The registry has no repository" | The registry hasn't been created in this account | `make aws-registry` |
+| Docker warns "Your credentials are stored unencrypted" | Docker keeps the registry's 12-hour password in `~/.docker/config.json` while signed in | Nothing to do. `make aws-images` signs Docker out when it finishes |
+| Image builds crawl, or `pip install` fails inside a build | Downloads inside Colima's VM can be far slower than on the Mac. On 16 December the VM got about 7 KB/s from Debian's mirror while the Mac got 5 MB/s | Compare `colima ssh -- curl -s -o /dev/null -w '%{speed_download}\n' https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz` with the same `curl` on the Mac. If only the VM is slow, the problem is Colima's network, not the build. Restarting Colima may help, but it also restarts the local cluster |
 
 The local agent's Bedrock key, and how its rights are narrowed to two models, are covered in [local setup](local-setup.md#connect-to-amazon-bedrock).

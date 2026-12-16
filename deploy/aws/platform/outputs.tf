@@ -18,6 +18,16 @@ output "private_subnet_ids" {
   value       = aws_subnet.private[*].id
 }
 
+output "database_address" {
+  description = "The database's private DNS name. It resolves only to an address inside the VPC."
+  value       = aws_db_instance.main.address
+}
+
+output "database_admin_secret_arn" {
+  description = "The Secrets Manager secret where RDS keeps the administrator's user name and password."
+  value       = aws_db_instance.main.master_user_secret[0].secret_arn
+}
+
 output "cluster_security_group_id" {
   description = "The security group EKS made for the cluster and its nodes."
   value       = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id

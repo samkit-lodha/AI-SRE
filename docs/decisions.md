@@ -29,6 +29,8 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 23 | Signing in with `aws login`, in an account the owner fully controls, on the Paid plan | Accepted |
 | 24 | One network and one cluster, created for a session and deleted after | Accepted |
 | 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted |
+| 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted |
+| 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -393,4 +395,61 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 9).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 10).
+
+## 26. Images in ECR, kept between sessions, with tags that can't be moved
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **ECR in the same account and region**, with one repository per image: `ai-sre/shop` (which the load generator also runs) and `ai-sre/sre-agent` (the agent and the fixer).
+  - **Its own Terraform stack**, `deploy/aws/registry`, with its record in the state bucket. `make aws-down` never deletes it, so images are uploaded once rather than every session.
+  - **Tags can't be overwritten** (`IMMUTABLE`). The shop's tags are its release numbers; the agent's tag is the git commit it was built from. `make aws-images` refuses to build while the image's files have uncommitted changes, and skips tags already uploaded.
+  - **ARM images, one per tag.** Built for `linux/arm64`, without Docker's provenance and SBOM records, so each tag is a single image rather than a list of several.
+  - **Basic scanning on every upload**, which is free and covers the operating system's packages.
+  - **Debian's security updates installed at build time.** Both Dockerfiles run `apt-get upgrade` after installing the Python libraries. `make aws-images` uses the newest base image (`--pull`) and passes the date as a build argument, so that step runs again on any new day while the libraries come from Docker's cache.
+  - **Clean-up rules:** untagged images are deleted after a day, and only the 10 newest are kept.
+  - **A free S3 gateway endpoint** in the platform's network, so the nodes download image layers without going through the NAT gateway.
+- **Rejected:**
+  - **Loading images straight into the nodes,** as `kind load` does locally. EKS nodes come and go, and a registry is how a real cluster gets its images.
+  - **A public registry such as Docker Hub or GitHub's.** The images would leave AWS, and the nodes would need a second set of credentials.
+  - **Tags that can be moved, such as `latest` or `dev`.** Two nodes could run different code under the same name, and a rollback could fetch the wrong image.
+  - **Deleting the registry with the platform.** Every session would rebuild and re-upload about 230 MB to save 2 to 3 cents a month.
+  - **ECR's enhanced scanning** with Amazon Inspector, which also checks Python libraries. It is charged per image and per rescan. Basic scanning is enough until Phase 4.
+  - **Interface endpoints for ECR's API.** Each is billed by the hour in each zone. The S3 gateway endpoint takes the large downloads off the NAT gateway for free, and the remaining API calls are small.
+  - **Images that carry both ARM and x86 builds.** Everything that runs them is ARM.
+  - **Waiting for the official Python image to pick up Debian's fixes.** On 16 December it was 3 weeks old and missing fixes for glibc, OpenSSL and shadow. When that happens is out of our hands.
+  - **An Alpine or distroless base image.** Fewer packages means fewer findings. But Alpine uses a different C library (musl) that most prebuilt Python packages aren't made for, and distroless images come with Debian's own Python version rather than 3.12. Worth revisiting in Phase 4.
+- **Why:** what runs on the cluster should always be traceable to exact code. With tags that can't move, `a5faebba0e0a` means one image forever, and that image was built from that commit.
+- **Cost:**
+  - Every change to the agent needs a commit before it can run on EKS, and every change to the shop a new release number. A fix to the base image means new tags too.
+  - The first scan found 17 high-severity findings in each image, all in Debian packages of the `python:3.12-slim` base image. Fixes for 3 of the 5 affected packages were already out, but the official image hadn't been rebuilt with them. Installing Debian's updates at build time covers those.
+  - Two builds of the same code on different days can differ in their Debian packages. The tag still names the code exactly; the operating system's fixes are whatever Debian had published that day.
+  - The shop's existing release tags have to be deleted and uploaded again to get the fixes.
+  - Building without Docker's cache was tried first and dropped: it downloads all of the agent's Python libraries (285 MB once installed) on every upload, which takes hours on a slow connection.
+  - Docker holds a 12-hour registry password in `~/.docker/config.json` while `make aws-images` runs, unencrypted, and removes it at the end.
+
+## 27. PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **RDS for PostgreSQL 17,** the same major version as the local database. RDS chooses the minor version (17.9 in the test) and applies minor updates itself. pgvector comes with RDS, and the agent's migrations turn it on.
+  - **The smallest setup:** db.t4g.micro (ARM, 1 GiB), a 20 GB encrypted gp3 disk, one zone.
+  - **Private:** in the private subnets, with no public address. Its security group allows port 5432 only from the cluster's security group, which the nodes and pods use.
+  - **Encrypted connections only:** RDS's default `rds.force_ssl = 1` refuses anything without TLS. Clients check the server's certificate against Amazon's RDS certificate authority (`verify-full`).
+  - **No password in our hands:** RDS creates the administrator's password, keeps it in Secrets Manager and rotates it every 7 days (`manage_master_user_password`). Terraform's record holds only the secret's address.
+  - **IAM sign-in turned on,** so that in step 4 the agent and fixer can sign in with their AWS identities instead of a password.
+  - **Created and deleted with the platform,** with no backups and no final snapshot.
+- **Rejected:**
+  - **PostgreSQL in the cluster, as locally.** On EKS it would need a persistent disk, backups and upgrades done by hand. RDS is how a team would run it.
+  - **Aurora Serverless v2.** It can pause at zero capacity when idle, but while in use even its smallest size, half a capacity unit, costs more per hour than db.t4g.micro. Our database is only used while it exists, and is deleted between sessions anyway.
+  - **Keeping the database between sessions,** alone or by snapshot. A stopped RDS instance restarts by itself after 7 days, and a snapshot would add steps to every `make aws-up` for data the tests don't need.
+  - **A password set in Terraform,** which would sit in Terraform's record in plain text.
+  - **Multi-AZ.** It doubles the price, to survive a zone failure this project can live with.
+  - **PostgreSQL 18.** The local database is 17, and the two should match until both move together.
+- **Why:** the agent's records, approvals and memory need a real database on AWS. The least anyone can do with it, the better: no public address, no password a person ever sees, and no way in except from the cluster.
+- **Cost:**
+  - Each session starts with an empty database. Incident memory and history don't carry over between sessions on AWS; the history of Phases 1 and 2 stays in the local database.
+  - About $0.03 an hour while it exists. It is created in about 5½ minutes, alongside the cluster, and deleted in about 2.
+  - The agent and the fixer will need the RDS certificate bundle to check the server's certificate (step 6).
+  - RDS's pgvector (0.8.1) is older than the local one (0.8.7). The agent's queries work on both.
+  - One zone: if it fails, the database is unavailable until it returns.
