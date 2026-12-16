@@ -2,7 +2,9 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 2 is done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`). AWS comes next.
+> **Status:** Phase 2 is done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`).
+>
+> Phase 3, the move to AWS, is under way. The network and a Kubernetes cluster on EKS can be created with one command and deleted with another, all written in Terraform ([Running on AWS](docs/aws.md)).
 
 ## The problem
 
@@ -27,7 +29,7 @@ The agent does that first pass and shows its evidence. An engineer gets a probab
 | Area | Choice |
 | --- | --- |
 | Agent orchestration | LangGraph |
-| Platform | AWS, Kubernetes on EKS |
+| Platform | AWS, Kubernetes on EKS, built with Terraform |
 | Language models | Amazon Bedrock |
 | State and incident memory | Postgres with pgvector |
 | Queue and worker scaling | SQS and KEDA |
@@ -50,6 +52,14 @@ uv run evals                     # the full test suite: 17 cases, about 4 hours
 
 See [local setup](docs/local-setup.md) for requirements.
 
+On AWS, after signing in with `aws login --profile ai-sre`:
+
+```sh
+make aws-bootstrap  # once per account: the bucket that holds Terraform's record
+make aws-up         # create the network and the EKS cluster (about 11 minutes, about $0.34 an hour)
+make aws-down       # delete them again (about 5 minutes)
+```
+
 ## Documentation
 
 **New here? Start with the [guided tour](docs/guide.md).** It explains what has been built, in plain language, and follows a real incident from the moment something breaks to the diagnosis, the approved fix and the check that it worked, with diagrams.
@@ -58,4 +68,5 @@ See [local setup](docs/local-setup.md) for requirements.
 - [Architecture](docs/architecture.md): the target design, and what is built so far (v2)
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
 - [Local setup](docs/local-setup.md): how to run everything on one machine
+- [Running on AWS](docs/aws.md): the AWS account, the network and the cluster, what they cost, and what went wrong
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase

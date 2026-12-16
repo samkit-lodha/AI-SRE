@@ -2,6 +2,142 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-16: Phase 3, step 2: network and cluster
+
+**What changed**
+
+- `deploy/aws/platform` describes the network and the EKS cluster in Terraform (decision 24): `network.tf` (97 lines) and `cluster.tf` (194). Its record is kept in the state bucket from step 1.
+- New commands:
+  - `make aws-plan` shows what would change.
+  - `make aws-up` creates or updates the network and cluster. It asks first, allows the cluster's API only from this machine's current address, and adds a kubectl context `eks-ai-sre` without switching to it.
+  - `make aws-down` deletes everything except the state bucket.
+- `docs/aws.md` explains it all for a general reader, with the checks and costs below.
+
+**First attempt: the Free plan**
+
+28 of the 30 resources were created: the network, the NAT gateway, the cluster and its first three add-ons. Then the node group failed:
+
+```text
+AsgInstanceLaunchFailures: Could not launch On-Demand Instances. InvalidParameterCombination -
+The specified instance type is not eligible for Free Tier.
+```
+
+The new account was on AWS's Free plan, with $120 of credits until June 2027. In Sydney the plan allows only t3, t4g, t8i and t9g servers in micro and small sizes, plus c7i-flex.large and m7i-flex.large. The ARM ones have at most 2 GiB of memory, too little for the nodes.
+
+`terraform destroy` removed all 29 resources in 3 min 17 s, and a check found nothing left. At the project owner's request, the account was upgraded with `aws freetier upgrade-account-plan --account-plan-type PAID`. Its credits were still $120 afterwards. A dry run of `ec2 run-instances` for a t4g.large then answered "Request would have succeeded".
+
+**Second attempt**
+
+All 30 resources were created in 11 min 1 s, and deleted again in 4 min 54 s.
+
+| Part | Time to create |
+| --- | --- |
+| NAT gateway | 1 min 59 s |
+| Cluster control plane | 8 min 25 s |
+| Node group, 2 nodes | 1 min 52 s |
+| CoreDNS, after the nodes | 16 s |
+| The rest: roles, subnets, routes, the other add-ons | seconds each |
+
+| Check | Result |
+| --- | --- |
+| Cluster | Active, 1.37, upgrade policy standard, authentication by access entries only |
+| API from the internet | Only from this Mac's address, as a `/32`. Private access inside the VPC is on |
+| Access entries | The applying IAM user, the node role, and EKS's own service role |
+| Nodes | 2 Ready, arm64, `v1.37.3-eks-ea69a9e`, Amazon Linux 2023, one in 2a and one in 2b |
+| Public addresses on nodes | None |
+| Disks | 2 × 20 GB gp3, encrypted, tagged `Project=ai-sre` |
+| Add-ons | vpc-cni v1.23.3, kube-proxy v1.37.0, eks-pod-identity-agent v1.4.1, coredns v1.14.7, all ACTIVE. No system pod failing |
+| Metadata service from an ordinary pod | No session token; without one, HTTP 401 |
+| Metadata service from a pod on the node's network | Got a token, as the node itself should |
+| Internet through the NAT gateway | HTTP 200 |
+| Cluster DNS | Works |
+| Tags | `Project=ai-sre` on everything Terraform made, servers and disks included |
+| After `make aws-down` | No cluster, VPC, NAT gateway, public address, server, disk, network interface, launch template, Auto Scaling group or `ai-sre-*` role left. Terraform's record empty, state bucket kept |
+| The local cluster | Untouched. The current kubectl context stayed `kind-ai-sre`, and the agent, fixer and database kept running |
+
+**Costs**
+
+Sydney prices from AWS's Price List API, on 16 December 2026:
+
+| Part | Price |
+| --- | --- |
+| EKS cluster | $0.10 per hour |
+| t4g.large | $0.0848 per hour |
+| NAT gateway | $0.059 per hour, plus $0.059 per GB |
+| Public IPv4 address | $0.005 per hour |
+| gp3 disk | $0.096 per GB-month |
+| m7i-flex.large, for comparison | $0.1197 per hour |
+
+That's about $0.34 an hour while the platform exists, as planned. Both attempts together should cost about 25 to 35 cents, from the credits. The first ran for 46 minutes without nodes, the second for 17 minutes with them. A NAT gateway is billed for every hour it is started, even part of one, so each attempt paid for a full hour of it.
+
+**Surprises**
+
+- **A new account may run 8 vCPUs of on-demand servers.** The two nodes use 4. The node group may grow to 3 during an update, which still fits.
+- **Not everything gets our tags.** AWS services create some resources for themselves: EKS's cluster security group, the control plane's 2 network interfaces, the NAT gateway's interface, and the extra interfaces the VPC CNI adds to nodes. All of them sit in the VPC and went with it. The scan for leftovers in step 9 must look inside the VPC, not only for tags.
+- **Encryption looks off but isn't.** `describe-cluster` shows no `encryptionConfig`, because that field lists only a key you bring. Since March 2025, EKS encrypts all Kubernetes data with an AWS-owned key on 1.28 and later. A comment in `cluster.tf` said only secrets were encrypted, and was corrected.
+- **Deleted resources linger in the tag search.** AWS's tag search still listed the first attempt's NAT gateway after it was deleted.
+- **Version timing.** EKS's default version is 1.37, with standard support until 1 December 2027. 1.34 moved to extended support on 2 December 2026, two weeks before this step.
+
+Tests: `terraform fmt` and `validate` pass. No Python changed.
+
+## 2026-12-16: Phase 3, step 1: access and guardrails
+
+**What changed**
+
+- AWS CLI 2.44.1 and Terraform 1.17.3 installed on the Mac.
+- **A new AWS account** (decision 23):
+  - a root user with MFA;
+  - an IAM user with administrator rights and MFA;
+  - monthly budgets of $50 and $25;
+  - the CLI profile `ai-sre`, filled by `aws login`. No access keys are stored.
+- **Terraform's state bucket**, in `deploy/aws/bootstrap`, created with `make aws-bootstrap` (decision 22).
+- **A Bedrock key for local runs**, limited to the agent's two models by `deploy/aws/bedrock-key-policy.json` (decision 25).
+
+**The state bucket**
+
+Terraform's plan was 6 to add, and it applied cleanly. Then the settings were read back with the AWS CLI, separately from Terraform:
+
+| Check | Result |
+| --- | --- |
+| Region | ap-southeast-2 |
+| Versioning | Enabled |
+| Encryption | AES256 |
+| Public access block | All four settings on |
+| Plain-HTTP request | Refused, AccessDenied |
+| Lifecycle | Old versions deleted after 90 days; unfinished uploads after 7 |
+| Tags | `Project=ai-sre`, `ManagedBy=terraform`, `Repository=AI-SRE` |
+| Terraform plan afterwards | No changes |
+
+**The Bedrock key**
+
+The key was made in the Bedrock console, with a 90-day expiry that ends on 16 March 2027, and put in `.env` by the project owner. It never appeared in any output. It was tested on its own, with no other credentials available to the test:
+
+| Call | Before narrowing | After narrowing |
+| --- | --- | --- |
+| gpt-oss-120b | "ValidationException: Operation not allowed" | The same |
+| Titan Text Embeddings V2 | The same | The same |
+| gpt-oss-20b, which isn't allowed | The same | **AccessDenied**: the key's user "is not authorized to perform: bedrock:InvokeModel" on that model |
+
+The third call shows the key signs in and the narrower policy works. The first two fail for every identity, the administrator included. Bedrock reports both models `NOT_AUTHORIZED` for the account, although they are available in the region. This is a hold AWS places on some new accounts. A support case is open, and the key's own test is left until it's lifted. Until then, the local cluster keeps the old account's key. `make agent-key` must not be run, because it would copy the new, blocked key into the cluster.
+
+**Problems found**
+
+- **The first account wasn't what it seemed.** The account used for Bedrock in Phases 0–2 was made with AWS's new sign-up:
+  - It has no root user, and is owned by an AWS Builder ID.
+  - It sits in an organization run by AWS, whose policies allow only Sydney. A read in `us-east-1` was refused with "explicit deny in a service control policy".
+  - Its IAM users can't sign in to the console, which is why their MFA column was empty and couldn't be filled.
+  - IAM Identity Center, the first plan, is available there only after "advanced features" are turned on, which can't be undone.
+
+  The CLI showed the account's nature: after `aws login`, the profile was a role called `AccountFullAccessRole`, which AWS's account-access service takes on. A standard account was made instead.
+- **`aws login` reused the browser's session.** The first sign-in after making the new account went to the old one, because the browser was still signed in there.
+- **The key's IAM user is named `MantleApiKey-…`,** so searching IAM for "Bedrock" doesn't find it. It was found by asking each IAM user for Bedrock credentials.
+- **`AmazonBedrockLimitedAccess` is broad.** The policy AWS attaches to a new key's user allows, among much else, `CreateProvisionedModelThroughput`, `CreateModelCustomizationJob`, `CreateModelImportJob` and `CreateGuardrail`.
+
+**Left for later**
+
+- Test the key once AWS enables Bedrock, then move the local cluster to it with `make agent-key`.
+- The old account's key, and that account's key user, which also has administrator rights attached. Neither is used once the new key works.
+
 ## 2026-12-16: Phase 2 done
 
 **What Phase 2 built**

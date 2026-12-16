@@ -25,6 +25,10 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted |
 | 20 | Incident memory: only judged outcomes, matched by symptom, shown as hints | Accepted |
 | 21 | A test suite that decides like a careful person, and checks every change against Kubernetes' own record | Accepted |
+| 22 | Terraform for everything on AWS, with its state in S3 | Accepted |
+| 23 | Signing in with `aws login`, in an account the owner fully controls, on the Paid plan | Accepted |
+| 24 | One network and one cluster, created for a session and deleted after | Accepted |
+| 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -93,6 +97,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** Bedrock offers models from several providers in the same AWS account as the rest of the platform. In the cluster, the agent can use an AWS role instead of a stored API key.
 - **Cost:** Phase 1 needs an AWS account, although everything except model calls still runs locally. Model calls are billed per token. A smaller model may miss more root causes, so others will be compared on the same failures.
 - **Region:** the account's policies only allow Bedrock API keys in its main region, which is Sydney.
+- **Status, 2026-12-16:** that region rule came from the policies AWS applies to accounts made with its new sign-up. The project moved to a standard account in Phase 3 (decision 23), which has no such rule. Sydney stays the region.
 
 ## 9. A small set of fixed, read-only tools
 
@@ -272,3 +277,120 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A change with no record of who made it, made in the second or two while the suite is changing `shop` itself, would be taken for the suite's.
   - The stand-in incident and investigation for the misleading memory stay in the history, labelled as planted.
   - The grading of causes is by patterns. An answer that names the red herring only to rule it out can be marked wrong, so wrong answers are read by hand before they are reported.
+
+## 22. Terraform for everything on AWS, with its state in S3
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **Terraform** describes everything on AWS, in two stacks:
+    - `deploy/aws/bootstrap` holds only the S3 bucket where Terraform keeps its records. It is applied once per account with `make aws-bootstrap`. Its own record stays on the machine that applied it, ignored by git.
+    - `deploy/aws/platform` holds everything else. It is created and deleted each session, and its record lives in the bucket.
+  - **The bucket:**
+    - Versioned and encrypted, with all public access blocked and plain-HTTP requests refused.
+    - Old versions are deleted after 90 days.
+    - Terraform refuses to delete it.
+  - **Locking** uses the lock file S3 supports since Terraform 1.10 (`use_lockfile`), so two applies can't run at once.
+  - **The account number stays out of the repository.** The bucket's name contains it, so `make aws-init` looks it up from the signed-in session.
+  - **Resources are written out one by one**, about 290 lines for the network and cluster, rather than taken from community modules.
+  - **The AWS provider is pinned to 6.75.x**, with checksums for Mac and Linux.
+- **Rejected:**
+  - CloudFormation or the CDK. The project owner chose Terraform, which also works beyond AWS.
+  - Setting things up in the console, which can't be repeated, reviewed or deleted by script.
+  - A DynamoDB table for locking, which S3's own lock file has made unnecessary.
+  - Keeping the platform's record on the laptop. Losing the file would leave resources running, and billing, with nothing to delete them.
+  - The community modules `terraform-aws-modules/vpc` and `/eks`. They are shorter to use, but their hundreds of inputs hide what gets created. Written out, every resource can be read and explained, as `docs/aws.md` does.
+- **Why:** Phase 3 is done when the stack can be created and destroyed by script. A reviewer should be able to read exactly what exists and why.
+- **Cost:**
+  - Terraform must be installed wherever AWS changes are made: on this Mac now, in a CI pipeline in a real team. The app itself needs neither Terraform nor the AWS CLI.
+  - Keeping the provider and EKS versions current is our job.
+  - Without modules, details they handle for you, such as tagging the servers a node group starts, have to be done by hand.
+
+## 23. Signing in with `aws login`, in an account the owner fully controls, on the Paid plan
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **A standard AWS account.** Its root user has MFA and is used only for emergencies. An IAM user with `AdministratorAccess` and MFA does everything else.
+  - **Short-lived credentials.** The AWS CLI, Terraform and `kubectl` sign in through one profile, `ai-sre`. `aws login` fills it from a browser sign-in. The credentials renew themselves for up to 12 hours, and no access keys are stored.
+  - **Budgets.** Two monthly budgets, $50 and $25, send email alerts.
+  - **The Paid plan.** The account's $120 of sign-up credits carried over when it was upgraded.
+- **Rejected:**
+  - **IAM Identity Center, the first plan.** The account used for Bedrock in Phases 0–2 turned out to be made with AWS's new sign-up:
+    - it has no root user;
+    - it sits in an organization run by AWS, whose policies allow only Sydney;
+    - its IAM users can't sign in to the console;
+    - it offers Identity Center only after "advanced features" are turned on, which can't be undone.
+
+    In a standard account, Identity Center would need AWS Organizations set up as well. For one person, `aws login` gives the same protection, with no stored keys and nothing extra to run.
+  - **IAM access keys in `~/.aws/credentials`.** They never expire unless rotated, and leak easily.
+  - **Staying on the Free plan.** It allows only small servers: ARM up to 2 GiB of memory, x86 up to 8 GiB. It refused the t4g.large nodes. Its largest x86 server, m7i-flex.large, costs $0.1197 an hour against $0.0848, and every image would also have to be built for x86.
+- **Why:** Terraform creates IAM roles, a network and a cluster, which needs administrator rights. The account the project runs in should belong to its owner, with nothing between them and its settings.
+- **Cost:**
+  - A session lasts at most 12 hours. Long jobs should start after a fresh `aws login`.
+  - Administrator rights are broad. They can be narrowed at the end of Phase 3, and a CI pipeline would get its own, narrower role.
+  - On the Paid plan, spending beyond the credits is charged to the card. Budgets warn but don't stop anything, so deleting the platform after each session matters.
+  - A new account must wait for AWS to enable Bedrock. Until then the local agent keeps using the old account's key.
+
+## 24. One network and one cluster, created for a session and deleted after
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **The network.**
+    - One VPC, 10.20.0.0/16, across two availability zones.
+    - Small public subnets hold only a NAT gateway.
+    - Large private subnets, with 8,187 usable addresses each, hold the nodes. Every pod takes an address from them.
+    - One NAT gateway, not one per zone.
+    - The VPC's default security group has its rules removed.
+  - **The cluster.**
+    - EKS 1.37, in standard support until December 2027.
+    - The upgrade policy is "standard": when support ends, EKS upgrades the cluster instead of moving it to extended support at $0.60 an hour.
+    - EKS installs and upgrades the add-ons: VPC CNI, kube-proxy, CoreDNS and the Pod Identity agent.
+    - Kubernetes data is encrypted with an AWS-owned key, EKS's default.
+  - **Access.**
+    - The API is reachable inside the VPC, and from the internet only from the address of the machine that ran `make aws-up`.
+    - Sign-in uses access entries only. The one administrator is whoever applied the stack.
+  - **The nodes.**
+    - Two t4g.large (ARM, 2 vCPUs, 8 GiB) in an EKS managed node group, running Amazon Linux 2023.
+    - They sit in the private subnets, with encrypted 20 GB gp3 disks.
+    - Their role can join the cluster, give pods addresses and pull images.
+    - The metadata service requires a session token and answers only one network hop away, so pods can't get the node's credentials.
+  - **Lifetime.** Created with `make aws-up`, deleted with `make aws-down`, every session.
+- **Rejected:**
+  - **A NAT gateway in each zone.** About $43 a month more, to survive a zone failure this project can live with.
+  - **VPC endpoints instead of a NAT gateway.** The nodes need ECR, STS, and later Bedrock, SQS and Secrets Manager, each one an endpoint billed by the hour in each zone. Monitoring images come from registries outside AWS, which need a way out anyway.
+  - **A public API endpoint open to everyone,** relying on AWS sign-in alone. The address check is a second lock that costs nothing.
+  - **A private-only endpoint,** which would need a VPN or a jump server.
+  - **Fargate.** It runs no DaemonSets, which monitoring needs. EKS Pod Identity, which step 4 uses, needs EC2 nodes, according to AWS's documentation.
+  - **EKS Auto Mode.** AWS would manage the nodes, but for a fee on top of each server's price.
+  - **Karpenter or the Cluster Autoscaler.** Two fixed nodes are enough until Phase 4 measures load.
+  - **Spot servers.** Cheaper, but AWS can take them back with two minutes' notice, which would interrupt test runs.
+  - **The add-ons EKS installs itself by default.** Ours are managed add-ons, which EKS upgrades with the cluster.
+  - **A metadata hop limit of 2,** the usual setting for EKS nodes, which lets every pod use the node's role.
+  - **x86 servers.** See decision 23.
+- **Why:** the platform should cost nothing when unused, expose nothing except a locked API, and match the local setup where it matters, such as ARM images and the same Kubernetes features. The agent reads text anyone can write, so no pod should be able to use the node's AWS rights by accident.
+- **Cost:**
+  - About $0.34 an hour while it exists, from AWS's own price list. It takes about 11 minutes to create and 5 to delete.
+  - If zone 2a fails, the nodes lose internet access until it returns.
+  - When this Mac's internet address changes, `kubectl` is locked out until `make aws-up` runs again.
+  - Any pod that needs AWS must be given its own identity (step 4). Anything that expects the metadata service won't work.
+  - t4g servers run on CPU credits. Long stretches of high CPU cost extra; none happened in testing.
+  - A new account may run only 8 vCPUs of on-demand servers, so at most 3 nodes of this size without a quota increase.
+
+## 25. A Bedrock key for local runs that can call only the agent's two models, for 90 days
+
+- **Date:** 2026-12-16
+- **Chosen:**
+  - **The key.** A long-term Bedrock API key, made in the Bedrock console and set to expire after 90 days. AWS creates an IAM user for it.
+  - **Its rights.** That user's `AmazonBedrockLimitedAccess` policy is replaced with `deploy/aws/bedrock-key-policy.json`, which allows only two things:
+    - `bedrock:InvokeModel` on the two models the agent uses, gpt-oss-120b and Titan Text Embeddings V2, in Sydney;
+    - `bedrock:CallWithBearerToken`, which any API key needs.
+  - **On EKS there is no key.** The agent there gets its own AWS identity through Pod Identity (step 4).
+- **Rejected:**
+  - **`AmazonBedrockLimitedAccess` as AWS gives it.** Despite its name, it allows buying provisioned throughput, starting model training and import jobs, creating guardrails, and more.
+  - **A script that makes the key.** The project owner preferred the console, and a script would have had to handle the secret.
+  - **The `aws login` session in the local cluster.** It ends within 12 hours, and the agent runs for days.
+  - **A key that never expires.**
+- **Why:** the key sits in a file on a laptop and in a secret in the local cluster. If it leaks, it should be able to do as little as possible: call two cheap models in one region, for at most 90 days.
+- **Cost:**
+  - The key has to be renewed every 90 days; this one expires on 16 March 2027.
+  - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 9).

@@ -1,6 +1,6 @@
 # Local setup
 
-Everything in Phases 0–2 runs on one machine, except the agent's model calls. Those use Amazon Bedrock and need an AWS account.
+Everything in Phases 0–2 runs on one machine, except the agent's model calls. Those use Amazon Bedrock and need an AWS account. The AWS side of Phase 3 is in [Running on AWS](aws.md).
 
 ## Requirements
 
@@ -21,9 +21,34 @@ Homebrew's Docker needs to be told where its build plugin is. Add this to `~/.do
 
 ## Connect to Amazon Bedrock
 
-Copy `.env.example` to `.env`, then add a Bedrock API key and the AWS region it belongs to. Git ignores `.env`. `make up` copies the key to a secret in the local cluster; run `make agent-key agent` after changing it.
+Copy `.env.example` to `.env`, then add a Bedrock API key. Git ignores `.env`. `make up` copies the key to a secret in the local cluster; run `make agent-key agent` after changing it.
 
-Investigations send the sample app's logs, metrics and deployment details to Bedrock, and each one costs a few cents.
+Investigations send the sample app's logs, metrics and deployment details to Bedrock. Each one costs about a fifth of a cent.
+
+**Making the key** (about 5 minutes, signed in to the AWS account described in [Running on AWS](aws.md#3-signing-in)):
+
+1. In the AWS console, in Sydney, open **Amazon Bedrock → API keys → Long-term API keys → Generate long-term API keys**. Choose **90 days**, generate it, and copy it into `.env` after `AWS_BEARER_TOKEN_BEDROCK=`. AWS shows it only once.
+2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's two models, in Sydney:
+
+   ```sh
+   user=MantleApiKey-xxxxxxxx   # the key's IAM user: see IAM → Users, or `aws iam list-users --profile ai-sre`
+   aws iam put-user-policy --profile ai-sre --user-name "$user" \
+     --policy-name invoke-agent-models --policy-document file://deploy/aws/bedrock-key-policy.json
+   aws iam detach-user-policy --profile ai-sre --user-name "$user" \
+     --policy-arn arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess
+   ```
+
+   If you change `SRE_MODEL_ID` or `SRE_EMBEDDING_MODEL_ID`, change the policy file to match. Calls to any other model are refused.
+3. Make a new key the same way before this one expires.
+
+A brand-new AWS account may refuse every model with "ValidationException: Operation not allowed", even for an administrator. Check with:
+
+```sh
+aws bedrock get-foundation-model-availability --profile ai-sre --region ap-southeast-2 \
+  --model-id openai.gpt-oss-120b-1:0 --query authorizationStatus
+```
+
+If it says `NOT_AUTHORIZED`, AWS hasn't enabled Bedrock for the account yet. Open an **Account and billing** support case asking for it.
 
 ## Start
 
