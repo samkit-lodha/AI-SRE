@@ -42,3 +42,13 @@ output "cluster_security_group_id" {
   description = "The security group EKS made for the cluster and its nodes."
   value       = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
 }
+
+output "queue_url" {
+  description = "The investigations queue, for SRE_QUEUE_URL."
+  value       = aws_sqs_queue.investigations.url
+}
+
+output "dead_letter_queue_url" {
+  description = "Where messages go that the worker failed to handle 5 times."
+  value       = aws_sqs_queue.dead_letters.url
+}

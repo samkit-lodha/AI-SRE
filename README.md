@@ -4,7 +4,7 @@ An AI agent that responds to Kubernetes alerts: it triages the alert, investigat
 
 > **Status:** Phase 2 is done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`).
 >
-> Phase 3, the move to AWS, is under way. The network, a Kubernetes cluster on EKS and a private PostgreSQL database on RDS can be created with one command and deleted with another, all written in Terraform. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, with no stored keys or database passwords ([Running on AWS](docs/aws.md)).
+> Phase 3, the move to AWS, is under way. The network, a Kubernetes cluster on EKS and a private PostgreSQL database on RDS can be created with one command and deleted with another, all written in Terraform. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, with no stored keys or database passwords. On AWS, new work reaches the agent through an SQS queue, while the database stays the record of it ([Running on AWS](docs/aws.md)).
 
 ## The problem
 
@@ -70,5 +70,5 @@ make aws-down       # delete them again (about 5 minutes); the bucket and the re
 - [Architecture](docs/architecture.md): the target design, and what is built so far (v2)
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
 - [Local setup](docs/local-setup.md): how to run everything on one machine
-- [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database and the image registry, what they cost, and what went wrong
+- [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database, the identities, the queue and the image registry, what they cost, and what went wrong
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase

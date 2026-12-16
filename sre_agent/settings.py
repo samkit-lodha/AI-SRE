@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # instead of a password. The URL then names the user but no password, and must check the server's
     # certificate (sslmode=verify-full). See docs/aws.md.
     database_iam_auth: bool = False
+    # On AWS: the SQS queue that tells the worker there is work (sre_agent/outbox.py). Without it, the
+    # worker checks the database for queued investigations every 2 seconds.
+    queue_url: str | None = None
 
     # Outside the cluster, the tools act as the agent's service account. This applies the same
     # read-only permissions as inside the cluster, instead of the developer's admin rights.

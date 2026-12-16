@@ -32,6 +32,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted |
 | 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
 | 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted |
+| 29 | SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -396,7 +397,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 11).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 12).
 
 ## 26. Images in ECR, kept between sessions, with tags that can't be moved
 
@@ -481,3 +482,30 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The very first IAM sign-in after the database was created timed out at 5 seconds; later ones took 220 to 320 ms. Step 6 has to allow for it.
   - Which tables each user may use is still open, for step 6.
   - Bedrock is blocked on the account, so the agent's model rights could only be checked by the kind of refusal: AWS's block for the allowed models, our policy's "access denied" for the rest.
+
+## 29. SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue
+
+- **Date:** 2026-12-17
+- **Chosen:**
+  - **Postgres stays the record of what needs doing.** An alert's incident and its queued investigation are still saved in one transaction (decision 12).
+  - **A relay sends one SQS message for each queued investigation,** and marks it as sent in the same transaction. If SQS can't be reached, nothing is marked and it tries again. A message can be sent twice, never lost. This is the *transactional outbox* pattern.
+  - **A message only means "there is work".** The worker takes the most urgent queued investigation from the database, critical first, as before, which may not be the one the message names. It deletes the message as soon as the work is taken, so a long investigation can't make it come back.
+  - **The worker also checks the database itself once a minute,** for work whose message was lost, or deleted while the hourly limit held the work back.
+  - **A standard queue, not FIFO,** with a dead-letter queue after 5 receives. Messages are kept a day; dead letters 14 days.
+  - **Encrypted by SQS's own key (SSE-SQS), TLS required** by the queue's policy.
+  - **Only the agent's role may use it,** and only to send, receive and delete messages.
+  - **Locally nothing changes:** without `SRE_QUEUE_URL`, the worker checks the database every 2 seconds.
+- **Rejected:**
+  - **SQS as the only record,** with alert intake sending straight to it. Saving the incident and sending the message can't be one transaction, so a crash between them loses one or the other.
+  - **A message per investigation, handled in arrival order.** Standard queues don't keep order, so critical alerts would lose their place. A FIFO queue keeps order, but by arrival, not by severity.
+  - **Two queues, critical and the rest.** More to run, for an order the database already gives.
+  - **Holding the message while investigating,** extending its timeout. Investigations take minutes; if the worker stopped, the database already knows the work was unfinished (decision 12), and a second record would have to agree with it.
+  - **A customer-managed KMS key.** It costs $1 a month per key, and every role using the queue would need rights to it. SSE-SQS encrypts at rest for free.
+  - **A VPC endpoint for SQS.** $0.013 an hour in each of the two zones, $0.026 together, for a handful of requests that the NAT gateway already carries.
+- **Why:** the queue's job is to wake workers and, in Phase 4, to tell KEDA how much work is waiting. It doesn't have to be the source of truth, and making it one would lose the single transaction that keeps alerts and their work together.
+- **Cost:**
+  - The relay still asks the database for unsent work every 2 seconds. One small, indexed query.
+  - A message held back by the hourly limit is deleted; its work then waits for the worker's next once-a-minute check.
+  - A decision on a proposed fix can now wait up to 5 seconds longer to be carried out, while the worker waits on the queue.
+  - Starting unfinished work again after a restart is still only safe with one worker (decision 12). Phase 4, which adds workers, has to change that.
+

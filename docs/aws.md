@@ -1,8 +1,8 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 to 4 of 10 (17 December 2026). The network, the Kubernetes cluster and the database can be created with one command and deleted with another. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, and sign in to the database without a password. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
+> **Status:** Phase 3, steps 1 to 5 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, and sign in to the database without a password. New work reaches the agent through an SQS queue. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
 >
-> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 11). The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
+> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 12). The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -21,9 +21,10 @@ This page explains what has been built so far, how to use it, what it costs, and
 6. [Creating and deleting the platform](#6-creating-and-deleting-the-platform)
 7. [What gets built](#7-what-gets-built)
 8. [Who can do what: identities](#8-who-can-do-what-identities)
-9. [The checks](#9-the-checks)
-10. [What it costs](#10-what-it-costs)
-11. [When things go wrong](#11-when-things-go-wrong)
+9. [The queue between alerts and the agent](#9-the-queue-between-alerts-and-the-agent)
+10. [The checks](#10-the-checks)
+11. [What it costs](#11-what-it-costs)
+12. [When things go wrong](#12-when-things-go-wrong)
 
 ## 1. The big picture
 
@@ -42,8 +43,9 @@ flowchart LR
             eks["Kubernetes cluster (EKS)<br/>2 ARM nodes"]
             db[("PostgreSQL (RDS)<br/>with pgvector")]
             ids["AWS roles for<br/>the agent and the fixer"]
+            sqs["Queue (SQS)<br/>new work for the agent"]
         end
-        later["Coming in steps 5–6:<br/>queue, the agent on EKS"]
+        later["Coming in step 6:<br/>the agent on EKS"]
     end
 
     mac -->|"make aws-up / aws-down"| platform
@@ -52,6 +54,7 @@ flowchart LR
     mac -->|kubectl| eks
     eks -->|pulls images| ecr
     eks -->|"5432, encrypted"| db
+    eks -->|"HTTPS"| sqs
     later -.-> platform
 ```
 
@@ -63,8 +66,8 @@ Phase 3 is built in ten steps:
 | 2 | Network and cluster, with `make aws-up` and `make aws-down` | Done 16 Dec |
 | 3 | Data and images: a managed Postgres database, a registry for the app's images | Done 16 Dec |
 | 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Done 17 Dec |
-| 5 | SQS as the queue between alerts and the agent | Next |
-| 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | |
+| 5 | SQS as the queue between alerts and the agent | Done 17 Dec |
+| 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | Next |
 | 7 | Approvals with a real identity instead of a login name | |
 | 8 | Faults and tests on EKS | |
 | 9 | A full 17-case test run, then delete everything and scan for leftovers | |
@@ -95,6 +98,10 @@ Phase 3 is built in ten steps:
 | **Service account** | A Kubernetes identity for a program. Each pod runs as one, such as `sre/investigator` for the agent. |
 | **EKS Pod Identity** | Gives the pods of one service account the rights of one AWS role, with credentials that expire on their own. Nothing is stored in the pod. |
 | **IAM token for the database** | A short-lived password, valid for 15 minutes, that a program makes from its own AWS identity. The database asks AWS whether that identity may sign in as that user. |
+| **SQS** | Simple Queue Service: AWS's message queue. One program puts messages in, another takes them out, and neither has to be running at the same moment. |
+| **Visibility timeout** | When a program receives a message, SQS hides it from everyone else for a while, 30 seconds here. If the program doesn't delete it by then, it shows up again for someone else. |
+| **Dead-letter queue** | A second queue where SQS moves a message that was received too many times without being deleted, so a message that keeps failing stops going round and can be looked at. |
+| **Outbox** | A way to save work and announce it without losing either: the work is saved in the database first, and a separate *relay* sends the announcement afterwards, then marks it as sent. |
 
 ## 3. Signing in
 
@@ -136,7 +143,7 @@ After 12 hours, or whenever a command says to sign in, run `aws login --profile 
 **Guardrails on the account:**
 
 - **Budgets.** Two monthly AWS budgets, $50 and $25, email when spending passes their thresholds. They warn; they don't stop anything. Deleting the platform after each session is what keeps costs low.
-- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 9). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
+- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 10). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
 - **A server limit.** A new account may run 8 virtual CPUs of ordinary on-demand servers at once. The two nodes use 4.
 
 Why `aws login` rather than IAM Identity Center or saved access keys is explained in [decision 23](decisions.md#23-signing-in-with-aws-login-in-an-account-the-owner-fully-controls-on-the-paid-plan).
@@ -347,7 +354,7 @@ sequenceDiagram
     Make->>AWS: who is signed in? (to find the state bucket)
     Make->>Make: look up this Mac's internet address
     Make->>TF: plan, allowing the cluster's API only from that address
-    TF-->>You: 42 to add. Apply? Type yes
+    TF-->>You: 48 to add. Apply? Type yes
     You->>TF: yes
     TF->>AWS: network, NAT gateway and S3 endpoint (about 2 min)
     par at the same time
@@ -358,13 +365,14 @@ sequenceDiagram
     TF->>AWS: add-ons, then 2 nodes (about 2 min), then DNS
     TF->>AWS: let the cluster reach the database
     TF->>AWS: roles for the agent and the fixer, linked to their service accounts
+    TF->>AWS: the queue and its dead-letter queue (seconds)
     Make->>Make: add kubectl context "eks-ai-sre"
     Note over Make: your current kubectl context stays as it was,<br/>so local commands still go to the local cluster
 ```
 
 Running `make aws-up` again changes only what differs, such as the allowed address after your internet address changes.
 
-The database is created alongside the cluster, so it adds no time. Deleting takes about 4½ minutes, of which the database takes 2.
+The database and the queues are created alongside the cluster, so they add no time. Deleting takes about 5 minutes, of which the database takes 2.
 
 The nodes in step 2's run on 16 December 2026, as the check script listed them:
 
@@ -378,7 +386,7 @@ Both nodes are ready, one in each zone, with private addresses only (`EXTERNAL-I
 
 ## 7. What gets built
 
-The Terraform is in `deploy/aws/platform`: `network.tf`, `cluster.tf`, `database.tf` and `identities.tf`, about 460 lines with comments. The identities are explained in section 8. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
+The Terraform is in `deploy/aws/platform`: `network.tf`, `cluster.tf`, `database.tf`, `identities.tf` and `queue.tf`, about 550 lines with comments. The identities are explained in section 8 and the queue in section 9. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
 
 ```mermaid
 flowchart TB
@@ -552,7 +560,7 @@ A few pieces that AWS services create for themselves aren't tagged: the cluster'
 | Database, as `sre_fixer` | refused | allowed | no credentials |
 | Anything else on AWS (S3, Secrets Manager, ...) | denied | denied | no credentials |
 
-Every cell was checked from a real pod (section 9).
+Every cell was checked from a real pod (section 10).
 
 The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
 
@@ -634,7 +642,80 @@ The agent's role allows its two models, but AWS hasn't enabled Bedrock on this a
 
 When AWS enables Bedrock, the agent's two models should answer without any change here.
 
-## 9. The checks
+## 9. The queue between alerts and the agent
+
+**In short:** on AWS, new work reaches the agent through an SQS queue. The database is still the record of what needs doing: a message on the queue only rings a doorbell, and the worker then takes the most urgent waiting investigation from the database. So a message that is lost, repeated or left over can't lose work or do it twice.
+
+The code is in `sre_agent/outbox.py`, the Terraform in `deploy/aws/platform/queue.tf`, and the reasons in decision 29.
+
+### Why a queue, and why not only a queue
+
+Until now the worker asked the database for queued work every 2 seconds (decision 12). That works for one worker on one laptop. With several workers, every one of them would ask every 2 seconds, and nothing outside the database could tell how much work is waiting. SQS fixes both: workers wait on the queue and wake as soon as there is work, and in Phase 4 KEDA will add workers when the queue grows.
+
+But SQS can't be the only record. When an alert comes in, the incident and its investigation are saved in one database transaction, so neither can exist without the other. Sending a message to SQS can't join that transaction. If the agent saved the incident and then crashed before sending, the work would be lost; if it sent first and then failed to save, the message would point at nothing.
+
+So the agent uses a pattern called a *transactional outbox*: save the work in the database first, then send a message about it, and mark it as sent.
+
+### How a new alert travels
+
+```mermaid
+sequenceDiagram
+    participant AM as Alertmanager
+    participant Intake as Alert intake<br/>(the agent's web service)
+    participant DB as PostgreSQL
+    participant Relay as Relay<br/>(a thread in the agent)
+    participant SQS as SQS queue
+    participant Worker as Worker<br/>(a thread in the agent)
+    AM->>Intake: alert
+    Intake->>DB: incident + queued investigation,<br/>one transaction
+    loop every 2 seconds
+        Relay->>DB: queued and not yet sent? (locked while sending)
+        Relay->>SQS: one message per investigation
+        Relay->>DB: mark them as sent
+    end
+    Worker->>SQS: anything for me? (waits up to 5 s)
+    SQS-->>Worker: message: "investigation 12"
+    Worker->>DB: take the most urgent queued investigation
+    Worker->>SQS: delete the message
+    Worker->>Worker: investigate (minutes)
+```
+
+A few things to notice:
+
+- **The message is a doorbell, not the work.** It names an investigation, but the worker takes the most urgent one that is waiting, critical alerts first, as it always has. SQS doesn't keep messages in order, so taking "the one the message names" would let a minor alert go ahead of a critical one.
+- **The message is deleted as soon as the work is taken,** not when the investigation ends. From that moment the database records the work as running. An investigation takes minutes, far longer than the 30 seconds SQS hides a received message for.
+- **The relay runs on its own,** so new work reaches the queue while the worker is busy. In Phase 4 that is what lets KEDA see the queue grow and add workers.
+
+### What can go wrong, and why it's harmless
+
+| What happens | What the design does |
+| --- | --- |
+| SQS delivers a message twice (standard queues can) | The second copy finds nothing left to take and is deleted |
+| The agent stops after saving an alert, before sending its message | The investigation is queued and not marked as sent, so the relay sends it when the agent starts again |
+| SQS is unreachable when the relay sends | Nothing is marked as sent, and the relay tries again 2 seconds later |
+| The worker stops after receiving a message, before deleting it | After 30 seconds the message is visible again, and the next worker takes it |
+| The hourly limit on investigations is reached | The message is deleted, the work stays queued, and the worker's own check finds it later |
+| A message is lost for any other reason | The worker checks the database itself once a minute |
+| Something keeps failing just after a message is received | After 5 receives the message moves to the dead-letter queue, where it can be looked at |
+| An investigation fails | It is queued once more, as before, and the retry gets its own message |
+
+### Settings
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Queue type | Standard | FIFO keeps arrival order, but the worker wants severity order, which the database gives |
+| Visibility timeout | 30 s | The worker deletes a message within a second of receiving it |
+| Kept for | 1 day | Older than that, the worker has long since found the work |
+| Dead-letter queue | after 5 receives; kept 14 days | Longer than a day, because a message keeps its first arrival time when it moves |
+| Encryption at rest | SQS's own key (SSE-SQS) | Free, and needs no extra permissions |
+| Encryption in transit | required | The queue's policy refuses any request without TLS |
+| Who may use it | the agent's role only: send, receive, delete | It can't read settings, purge, delete the queue or touch the dead letters |
+
+**In the code:** `SRE_QUEUE_URL` turns it on; step 6 will set it from Terraform's `queue_url` output. Without it, as locally, nothing changes: the worker checks the database every 2 seconds.
+
+**A decision on a proposed fix** may now take up to 5 seconds longer to be carried out, because the worker spends that long waiting on the queue between checks for decisions.
+
+## 10. The checks
 
 ### Step 2: the network and the cluster
 
@@ -798,7 +879,144 @@ Who am I: NoCredentialsError: Unable to locate credentials
 
 After `make aws-down`, nothing was left: no `ai-sre-*` role (the two new ones included) and none of the pieces from steps 2 and 3. The registry kept its images, and the local cluster was untouched.
 
-## 10. What it costs
+### Step 5: the queue
+
+Run on 17 December 2026, after `make aws-up`. The script:
+
+1. reads both queues and the two roles from AWS;
+2. asks AWS's IAM policy simulator whether the agent may use the queue with and without TLS;
+3. runs the agent's new outbox code in a test job on the cluster, against the real queue and database;
+4. runs a test job as the fixer and as any other pod;
+5. sends, from the Mac, a message that is never deleted, to see it reach the dead-letter queue.
+
+The test job runs as the agent's service account, so every call to SQS uses the agent's own role. It uses the agent's image from the registry with this step's changed files mounted over it, as in step 4. Two things are stood in for:
+
+- **The model.** Bedrock is still blocked on the account, so a stand-in plays back "inconclusive" results, or errors when a failure is wanted.
+- **The database user.** The job signs in as the administrator, because the agent's own user gets its table rights in step 6.
+
+```mermaid
+sequenceDiagram
+    participant Job as Test job<br/>(as sre/investigator)
+    participant DB as RDS PostgreSQL
+    participant SQS as SQS queue
+    Job->>DB: 3 alerts: warning, critical, the warning again
+    Job->>SQS: relay: 2 messages
+    Job->>SQS: a copy of one, as SQS sometimes delivers
+    loop until the queue is empty
+        Job->>SQS: receive
+        Job->>DB: take the most urgent queued work
+        Job->>SQS: delete the message
+    end
+    Job->>SQS: receive, then "crash" without deleting
+    Note over SQS: 30 seconds later the message is back
+    Job->>DB: an investigation that fails twice
+    Job->>DB: the hourly limit reached
+    Job->>SQS: try what the role shouldn't do
+```
+
+**The queues, as AWS reports them:**
+
+```text
+-- ai-sre-investigations
+   encrypted at rest by SQS: true
+   visibility timeout: 30 s;  kept for: 24 h
+   after 5 receives, messages move to: ai-sre-investigations-dead
+   queue policy: Deny sqs:* to anyone when {'Bool': {'aws:SecureTransport': 'false'}}
+-- ai-sre-investigations-dead
+   encrypted at rest by SQS: true
+   visibility timeout: 30 s;  kept for: 336 h
+   takes dead letters byQueue from: ['ai-sre-investigations']
+   queue policy: Deny sqs:* to anyone when {'Bool': {'aws:SecureTransport': 'false'}}
+```
+
+**The agent's role** gained one policy, `investigations-queue`: `sqs:SendMessage`, `sqs:ReceiveMessage` and `sqs:DeleteMessage` on `ai-sre-investigations`. The fixer's role is unchanged.
+
+**Only over TLS.** Sending a real request without TLS would put the request's signature on the open internet, so the check asked AWS's policy simulator instead, with the queue's own policy:
+
+```text
+TLS true:  sqs:SendMessage allowed       sqs:ReceiveMessage allowed       sqs:DeleteMessage allowed
+TLS false: sqs:SendMessage explicitDeny  sqs:ReceiveMessage explicitDeny  sqs:DeleteMessage explicitDeny
+```
+
+**The test job's output,** unedited:
+
+```text
+migrations that ran: ['001_incidents.sql', '002_queue.sql', '003_triage.sql', '004_approvals.sql', '005_pauses.sql', '006_fixes.sql', '007_verifications.sql', '008_memories.sql', '009_outbox.sql']
+
+-- 1. Three alerts: a warning, a critical one, then the warning again
+PASS  incidents opened: [True, True, False] (the repeat joined the first)
+
+-- 2. The relay
+PASS  sent 2, then 0: one message for each queued investigation
+PASS  both are marked as sent in the database
+
+-- 3. SQS can deliver a message twice; send a copy of the warning's message
+PASS  copy sent
+
+-- 4. The worker takes whatever arrives
+      message for investigation 1: took the most urgent queued work
+      message for investigation 1: took the most urgent queued work
+      message for investigation 2: nothing left to take, deleted
+PASS  3 messages, 2 of them took work: [True, True, False]
+PASS  critical first: investigated ['HighErrorRate', 'HighLatency']
+
+-- 5. A worker that stops after receiving a message, before deleting it
+PASS  received and not deleted
+PASS  the same message came back 30 s later
+PASS  and the next worker handled it
+
+-- 6. A failed investigation is tried once more, with a new message
+      attempt 1: relay sent 1, message for investigation 4
+      attempt 2: relay sent 1, message for investigation 5
+PASS  then given up: nothing more to send or receive
+
+-- 7. The hourly limit is reached
+PASS  the message is deleted and the work stays queued, for the worker's next check
+
+-- 8. What the database holds
+       id  alert          severity  status        sent  by
+        1  HighLatency    warning   inconclusive  True  alert
+        2  HighErrorRate  critical  inconclusive  True  alert
+        3  HighErrorRate  critical  inconclusive  True  alert
+        4  HighLatency    unknown   failed        True  alert
+        5  HighLatency    unknown   failed        True  alert
+        6  HighErrorRate  unknown   queued        True  alert
+
+-- 9. What else the agent's role may do with SQS: nothing
+PASS  may not read the queue's settings (AccessDenied)
+PASS  may not change the queue (AccessDenied)
+PASS  may not purge the queue (AccessDenied)
+PASS  may not delete the queue (AccessDenied)
+PASS  may not list queues (AccessDenied)
+PASS  may not receive dead letters (AccessDenied)
+PASS  may not send to the dead-letter queue (AccessDenied)
+
+ALL PASSED
+```
+
+What it shows:
+
+- **Section 4 is the doorbell design at work.** SQS delivered both messages naming investigation 1, the warning, before the one naming investigation 2, the critical alert. The first message still brought the critical alert, because the worker takes the most urgent work, not the work the message names. The second brought the warning. The third found nothing left, did nothing, and was deleted.
+- **Section 5:** a message that was received but not deleted came back after exactly the 30-second visibility timeout.
+- **Section 6:** each attempt at a failing investigation got its own message, and after the second failure there was nothing more to send.
+- **Section 8:** every queued investigation was marked as sent. Investigation 6 is still queued, held back by the hourly limit, and its message is gone. On a running agent, the worker's once-a-minute check would pick it up when the limit allows.
+
+**The fixer's pod** was refused both sending and receiving (`AccessDenied`). **A pod with any other service account** had no AWS credentials at all.
+
+**Afterwards both queues were empty:** 0 messages waiting, 0 in flight, 0 delayed.
+
+**The dead-letter queue.** A message sent from the Mac was received 5 times without being deleted. On the next try the queue had nothing, and the message was in the dead-letter queue, with a receive count of 6: the 5 receives on the main queue, plus the one that read it from the dead-letter queue.
+
+```text
+received 5 times without deleting it; then the queue had nothing
+in the dead-letter queue: {"check": "poison"}	6
+```
+
+**Before going to AWS,** the same test script ran on the Mac against the local database, with a stand-in for SQS that hides received messages for 3 seconds. It found no problems there, so the AWS run, which costs money by the hour, only had to run once.
+
+After `make aws-down`, the scan for leftovers also looked for queues named `ai-sre-*`, and found none. Nothing else was left either, and the registry kept its 3 images.
+
+## 11. What it costs
 
 Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 
@@ -813,6 +1031,7 @@ Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 | Database disk, 20 GB gp3 | $0.138 per GB-month | $0.004 |
 | Database password in Secrets Manager | $0.40 per secret-month | $0.001 |
 | S3 endpoint | free | $0 |
+| Queue and dead-letter queue (SQS) | $0.40 per million requests; nothing when idle | under $0.001 |
 | **Total** | | **about $0.37** |
 
 | If it runs for | Cost |
@@ -821,17 +1040,19 @@ Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 | A day | about $9 |
 | A month, never deleted | about $270 |
 
-That last line is why the platform is deleted after each session. The queue in step 5 adds a little more.
+That last line is why the platform is deleted after each session.
+
+**The queue** is charged only for requests. A waiting worker asks once every 5 seconds, about 720 times an hour, which comes to about 0.03 cents an hour. AWS also lists the first million requests a month as free.
 
 **What stays all the time:** the state bucket, which costs well under a cent a month, and the image registry, at $0.10 per GB-month. The 3 images take at most 230 MB (the two shop images share most of their layers), so 2 to 3 cents a month. Uploading to the registry is free, and downloads to the nodes go through the free S3 endpoint.
 
-IAM roles, Pod Identity and IAM database sign-in cost nothing.
+IAM roles, Pod Identity, IAM database sign-in and SQS's encryption cost nothing.
 
-A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, and step 4's, at 33 minutes, about 20 cents. All are paid from the account's credits.
+A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, step 4's, at 33 minutes, about 20 cents, and step 5's, at 19 minutes, about 15 cents. All are paid from the account's credits.
 
-## 11. When things go wrong
+## 12. When things go wrong
 
-These all happened while building steps 1 to 4.
+These all happened while building steps 1 to 4. Nothing went wrong in step 5's run.
 
 | What you see | Why | What to do |
 | --- | --- | --- |

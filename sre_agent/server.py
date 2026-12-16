@@ -14,7 +14,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from sre_agent import alerts, db, store, verify
+from sre_agent import alerts, db, outbox, store, verify
 from sre_agent.agent import Agent
 from sre_agent.fixes import FixProposer
 from sre_agent.memory import Memory
@@ -35,9 +35,19 @@ class AlertmanagerMessage(BaseModel):
     alerts: list[dict]
 
 
-def work_once(connection: psycopg.Connection, agent: Agent, settings: Settings) -> bool:
-    """Investigate the next queued alert. Returns False if there is nothing to do."""
+def work_once(
+    connection: psycopg.Connection,
+    agent: Agent,
+    settings: Settings,
+    queue: outbox.NoQueue | outbox.SqsQueue | None = None,
+    message: outbox.Message | None = None,
+) -> bool:
+    """Investigate the next queued alert, critical ones first. Returns False if there is nothing to do.
+    A message from the queue is deleted as soon as the work is taken: from then on, the database
+    records it, and an investigation that outlasts the message's 30 seconds can't bring it back."""
     job = store.take_job(connection, agent.model.model_id, settings.max_investigations_per_hour)
+    if message is not None:
+        queue.done(message)
     if job is None:
         return False
     log.info("investigation=%d started alert=%s", job.investigation_id, job.alert.name)
@@ -95,9 +105,13 @@ def sync_alerts(connection: psycopg.Connection, settings: Settings) -> None:
         log.info("%d alert(s) had cleared without a resolved message", cleared)
 
 
-def work(settings: Settings, stopping: threading.Event) -> None:
+def work(settings: Settings, stopping: threading.Event, queue: outbox.NoQueue | outbox.SqsQueue) -> None:
     """Keep investigating until told to stop, reconnecting if the database goes away. A decision on
-    a proposed fix is carried out before any new investigation starts."""
+    a proposed fix is carried out before any new investigation starts.
+
+    With SQS, the worker waits on the queue for word of new work, and checks the database itself only
+    once a minute, for work whose message was lost or held back. Without it, the worker checks the
+    database every time it is free."""
     model = BedrockModel(settings.model_id)
     embedder = TitanEmbedder(settings.embedding_model_id)
     sources = open_sources(settings)
@@ -116,14 +130,20 @@ def work(settings: Settings, stopping: threading.Event) -> None:
                 )
                 if unfinished := store.recover(connection):
                     log.warning("%d unfinished investigation(s) from an earlier run", unfinished)
-                synced = 0.0
+                synced = checked = 0.0
                 while not stopping.is_set():
                     if time.monotonic() - synced >= SYNC_SECONDS:
                         sync_alerts(connection, settings)
                         if closed := store.close_undecided(connection):
                             log.info("%d proposed fix(es) closed without a decision", closed)
                         synced = time.monotonic()
-                    if not carry_on_once(connection, agent) and not work_once(connection, agent, settings):
+                    if carry_on_once(connection, agent):
+                        continue
+                    message = queue.receive()
+                    if message is None and time.monotonic() - checked < queue.check_every:
+                        continue  # The queue was waited on, and had nothing.
+                    checked = time.monotonic()
+                    if not work_once(connection, agent, settings, queue, message) and message is None:
                         stopping.wait(POLL_SECONDS)
         except psycopg.OperationalError:
             log.exception("database connection lost")
@@ -142,11 +162,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(401, "missing or wrong token")
 
     stopping = threading.Event()
-    # Verifying runs on its own, so a long investigation can't delay the checks on a fix.
+    queue = outbox.open_queue(settings)
+    # Verifying runs on its own, so a long investigation can't delay the checks on a fix. So does the
+    # relay, so new work reaches the queue while the worker is busy.
     threads = {
-        "worker": threading.Thread(target=work, args=(settings, stopping), daemon=True),
+        "worker": threading.Thread(target=work, args=(settings, stopping, queue), daemon=True),
         "verifier": threading.Thread(target=verify.watch, args=(settings, stopping), daemon=True),
     }
+    if isinstance(queue, outbox.SqsQueue):
+        threads["relay"] = threading.Thread(
+            target=outbox.relay, args=(settings, queue, stopping), daemon=True
+        )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

@@ -2,7 +2,8 @@
 # Pod Identity. A pod running as one of these Kubernetes service accounts gets temporary credentials
 # for its role from the node's Pod Identity agent. No keys are stored anywhere.
 #
-#   agent (service account sre/investigator)   call the 2 Bedrock models; sign in to the database as sre_agent
+#   agent (service account sre/investigator)   call the 2 Bedrock models; sign in to the database as sre_agent;
+#                                              send to and receive from the investigations queue
 #   fixer (service account sre/fixer)          sign in to the database as sre_fixer; nothing else
 #
 # Every other pod gets no AWS credentials at all: the nodes' metadata service doesn't answer pods
@@ -85,6 +86,21 @@ resource "aws_iam_role_policy" "agent_models" {
   name   = "invoke-agent-models"
   role   = aws_iam_role.workload["agent"].id
   policy = data.aws_iam_policy_document.agent_models.json
+}
+
+# The agent's service both sends to the queue (its relay announces queued investigations) and receives
+# from it (its worker). Nothing else: it can't purge the queue, change it or read the dead letters.
+data "aws_iam_policy_document" "agent_queue" {
+  statement {
+    actions   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage"]
+    resources = [aws_sqs_queue.investigations.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "agent_queue" {
+  name   = "investigations-queue"
+  role   = aws_iam_role.workload["agent"].id
+  policy = data.aws_iam_policy_document.agent_queue.json
 }
 
 resource "aws_eks_pod_identity_association" "workload" {

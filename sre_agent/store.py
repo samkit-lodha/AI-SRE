@@ -146,6 +146,21 @@ def take_job(connection: Connection, model: str, max_per_hour: int) -> Job | Non
     return Job(row[0], Alert(*alert))
 
 
+def unsent(connection: Connection, limit: int) -> list[int]:
+    """Queued investigations that have no message on the queue yet, oldest first. They stay locked until
+    the caller's transaction ends, so two relays running at once never pick the same one."""
+    rows = connection.execute(
+        "SELECT id FROM investigations WHERE status = 'queued' AND sent_at IS NULL"
+        " ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED",
+        (limit,),
+    ).fetchall()
+    return [investigation_id for (investigation_id,) in rows]
+
+
+def mark_sent(connection: Connection, investigation_ids: list[int]) -> None:
+    connection.execute("UPDATE investigations SET sent_at = now() WHERE id = ANY(%s)", (investigation_ids,))
+
+
 def start_manual(connection: Connection, incident_id: int, model: str) -> int:
     return connection.execute(
         "INSERT INTO investigations (incident_id, model, status, started_at)"

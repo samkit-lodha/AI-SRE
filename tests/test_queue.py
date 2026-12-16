@@ -289,7 +289,7 @@ def signed(settings) -> dict:
 
 
 def test_webhook(connection, settings, monkeypatch):
-    monkeypatch.setattr(server, "work", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     messages = [
         payload("f1"),
@@ -307,7 +307,7 @@ def test_webhook(connection, settings, monkeypatch):
 
 @pytest.mark.parametrize("wrong", ["missing", "wrong", "without Bearer"])
 def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monkeypatch, wrong):
-    monkeypatch.setattr(server, "work", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     headers = {
         "missing": {},

@@ -2,6 +2,59 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 5: the queue
+
+**What changed**
+
+- `sre_agent/outbox.py` (decision 29): on AWS, a relay thread sends one SQS message for each queued investigation and marks it as sent in the same transaction. The worker waits on the queue instead of asking the database every 2 seconds.
+  - A message only means "there is work". The worker still takes the most urgent queued investigation, critical first, and deletes the message as soon as it has.
+  - The worker also checks the database itself once a minute, for work whose message was lost or held back by the hourly limit.
+  - If SQS can't be reached, the relay tries again in 2 seconds and the worker carries on with its own checks.
+- `sre_agent/migrations/009_outbox.sql` adds `sent_at` to investigations, with an index for the relay.
+- `SRE_QUEUE_URL` turns it on. Locally it's unset, and nothing changes.
+- `deploy/aws/platform/queue.tf`: the queue and a dead-letter queue, encrypted by SQS, TLS required, plus a policy letting the agent's role send, receive and delete messages on the main queue only. 6 resources; `make aws-up` now creates 48.
+- `tests/test_outbox.py` adds 25 tests: the SQS client against a fake, the relay and the worker against the real local database, and the worker's loop with a fake queue. 295 tests in all.
+
+**One choice made along the way:** a message names an investigation, but the worker doesn't take that one. SQS standard queues don't keep order, so taking "the named one" would let a minor alert go ahead of a critical one. Taking "the most urgent waiting" keeps the old order, and makes a repeated message harmless for free.
+
+**The run**
+
+| Stage | Time |
+| --- | --- |
+| `make aws-up`: 48 resources | 11 min 1 s (database 5 min 3 s, cluster 8 min 20 s, nodes 1 min 53 s; each queue 28 s) |
+| Checks | about 3 minutes |
+| `make aws-down`: 48 resources | 5 min 9 s (database 1 min 54 s, each queue 47 s, alongside) |
+
+**Checks**
+
+All in `docs/aws.md`, section 10.
+
+| Check | Result |
+| --- | --- |
+| Queues | Encrypted by SQS; visibility timeout 30 s; kept 1 day, dead letters 14 days; to the dead-letter queue after 5 receives; the dead-letter queue takes messages from this queue only |
+| TLS | Queue policy denies every request without it. The policy simulator: allowed with TLS, `explicitDeny` without |
+| Agent's role | One new policy: send, receive and delete on the main queue. Reading settings, changing, purging or deleting the queue, listing queues and both directions on the dead-letter queue: `AccessDenied` |
+| Relay | Two queued investigations, two messages; a second run sent nothing. Both marked as sent |
+| Worker | Three messages, two naming the warning. The first brought the critical alert anyway; the third found nothing and was deleted |
+| A worker stopping before deleting | The message came back after 30 s and was handled |
+| A failing investigation | Two attempts, a message each, then nothing more |
+| Hourly limit | Message deleted, work left queued |
+| Fixer pod | `AccessDenied` sending and receiving |
+| Any other pod | No credentials |
+| Queues afterwards | Both empty |
+| Dead-letter queue | A message received 5 times without being deleted moved there; receive count 6 |
+| After `make aws-down` | Nothing left, both queues included. Registry kept. Local cluster untouched |
+
+**Surprises** (nothing failed)
+
+- **SQS delivered out of order straight away,** with only three messages in the queue. That's what made the "most urgent waiting" choice above matter in the very first run.
+- **The leftover scan first counted 1 queue.** With no queues, SQS leaves the list out of its answer altogether, and the AWS CLI printed `None`, which the script counted as one. Both queues answered `NonExistentQueue`. The script now treats a missing list as empty.
+- **Each queue took 28 seconds to create.** SQS waits for a new queue's settings to reach all its servers. It ran alongside the database and the cluster, so `make aws-up` was no slower.
+
+**Costs**
+
+SQS requests cost 40 US cents a million in Sydney, and the run made a few hundred. The queues themselves cost nothing. The platform existed for 19 minutes, so about 15 cents with a full NAT hour.
+
 ## 2026-12-17: Phase 3, step 4: identities
 
 **What changed**
@@ -33,7 +86,7 @@ Steps 4 to 7 don't need a working model. The local agent keeps using the old acc
 
 **Checks**
 
-All in `docs/aws.md`, section 9.
+All in `docs/aws.md`, section 10.
 
 | Check | Result |
 | --- | --- |
@@ -96,7 +149,7 @@ Its description said "cluster's". `terraform validate` and `plan` can't catch th
 
 **Checks**
 
-All passed. The full list and the test job's output are in `docs/aws.md`, section 9.
+All passed. The full list and the test job's output are in `docs/aws.md`, section 10.
 
 - Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
 - Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.
