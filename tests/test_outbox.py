@@ -163,6 +163,7 @@ def test_if_sqs_cant_be_reached_nothing_is_marked_as_sent(connection):
     queue = outbox.SqsQueue(URL, fake)
     with pytest.raises(ClientError):
         outbox.relay_once(connection, queue)
+    assert connection.execute("SELECT count(sent_at) FROM investigations").fetchone()[0] == 0
     fake.error = None
     assert outbox.relay_once(connection, queue) == 1
 
@@ -172,9 +173,37 @@ def test_two_relays_never_send_the_same_investigation(connection, settings):
     fake = FakeSqs()
     queue = outbox.SqsQueue(URL, fake)
     with db.connect(settings) as other, other.transaction():
-        assert store.unsent(other, outbox.BATCH) == ids  # the other relay is sending it
+        assert store.claim_unsent(other, outbox.BATCH) == ids  # the other relay is marking it
         assert outbox.relay_once(connection, queue) == 0
+    assert outbox.relay_once(connection, queue) == 0  # and has marked it
     assert sent(fake) == []
+
+
+def test_if_the_relay_stops_before_sending_the_workers_own_check_finds_the_work(connection, run_worker):
+    queued(connection, 1)
+    store.claim_unsent(connection, outbox.BATCH)  # marked as sent, then the relay stopped
+    assert outbox.relay_once(connection, outbox.SqsQueue(URL, FakeSqs())) == 0
+    run_worker(FakeAgent(DONE), None)
+    assert statuses(connection) == ["inconclusive"]
+
+
+def test_a_worker_woken_before_the_send_returns_finds_the_work(connection, settings):
+    """SQS can hand a message to a waiting worker before the call that sent it has returned. On EKS
+    this cost an investigation a minute: the worker found nothing, and waited for its own check."""
+    ids = queued(connection, 1)
+    taken = []
+
+    class Quick(FakeSqs):
+        def send_message_batch(self, QueueUrl, Entries):
+            response = super().send_message_batch(QueueUrl, Entries)
+            with db.connect(settings) as worker:  # the worker's own connection
+                worker.autocommit = True
+                taken.append(store.take_job(worker, "m", 20))
+            return response
+
+    assert outbox.relay_once(connection, outbox.SqsQueue(URL, Quick())) == 1
+    assert [job.investigation_id for job in taken if job] == ids
+    assert statuses(connection) == ["running"]
 
 
 def test_a_retry_gets_its_own_message(connection):

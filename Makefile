@@ -59,10 +59,10 @@ agent-key: ## Copy the Bedrock key from .env to a secret in the local cluster
 # Alertmanager must show this token to the agent, so nothing else in the cluster can open incidents.
 # It's made once, kept only in the cluster, and never printed.
 webhook-token: ## Create the token Alertmanager sends to the agent, if it doesn't exist yet
-	@for ns in sre monitoring; do \
+	@set -e; for ns in sre monitoring; do \
 		$(KUBECTL) create namespace $$ns --dry-run=client -o yaml | $(KUBECTL) apply -f - >/dev/null; \
 	done
-	@token=$$($(KUBECTL) get secret sre-webhook -n sre -o jsonpath='{.data.token}' 2>/dev/null | base64 -d); \
+	@set -e; token=$$($(KUBECTL) get secret sre-webhook -n sre -o jsonpath='{.data.token}' 2>/dev/null | base64 -d); \
 	[ -n "$$token" ] || token=$$(openssl rand -hex 32); \
 	for ns in sre monitoring; do \
 		printf 'token=%s\n' "$$token" \

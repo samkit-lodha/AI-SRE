@@ -1,8 +1,8 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 to 5 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, and sign in to the database without a password. New work reaches the agent through an SQS queue. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
+> **Status:** Phase 3, steps 1 to 6 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. On EKS, an alert travels from Prometheus to the agent through Alertmanager, the database and an SQS queue, and the agent starts investigating. All of it has been tested.
 >
-> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 12). The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
+> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 13). So on EKS every investigation stops at its first call to the model. The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -22,9 +22,10 @@ This page explains what has been built so far, how to use it, what it costs, and
 7. [What gets built](#7-what-gets-built)
 8. [Who can do what: identities](#8-who-can-do-what-identities)
 9. [The queue between alerts and the agent](#9-the-queue-between-alerts-and-the-agent)
-10. [The checks](#10-the-checks)
-11. [What it costs](#11-what-it-costs)
-12. [When things go wrong](#12-when-things-go-wrong)
+10. [Putting the programs on the cluster](#10-putting-the-programs-on-the-cluster)
+11. [The checks](#11-the-checks)
+12. [What it costs](#12-what-it-costs)
+13. [When things go wrong](#13-when-things-go-wrong)
 
 ## 1. The big picture
 
@@ -40,22 +41,20 @@ flowchart LR
         end
         subgraph platform["The platform: created per session"]
             net["Network<br/>2 zones, private subnets"]
-            eks["Kubernetes cluster (EKS)<br/>2 ARM nodes"]
+            eks["Kubernetes cluster (EKS), 2 ARM nodes<br/>shop and its traffic, monitoring,<br/>the agent and the fixer"]
             db[("PostgreSQL (RDS)<br/>with pgvector")]
             ids["AWS roles for<br/>the agent and the fixer"]
             sqs["Queue (SQS)<br/>new work for the agent"]
         end
-        later["Coming in step 6:<br/>the agent on EKS"]
     end
 
     mac -->|"make aws-up / aws-down"| platform
     mac -->|"reads and writes the record"| bucket
     mac -->|"make aws-images"| ecr
-    mac -->|kubectl| eks
+    mac -->|"make aws-deploy, kubectl"| eks
     eks -->|pulls images| ecr
     eks -->|"5432, encrypted"| db
     eks -->|"HTTPS"| sqs
-    later -.-> platform
 ```
 
 Phase 3 is built in ten steps:
@@ -67,8 +66,8 @@ Phase 3 is built in ten steps:
 | 3 | Data and images: a managed Postgres database, a registry for the app's images | Done 16 Dec |
 | 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Done 17 Dec |
 | 5 | SQS as the queue between alerts and the agent | Done 17 Dec |
-| 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | Next |
-| 7 | Approvals with a real identity instead of a login name | |
+| 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | Done 17 Dec |
+| 7 | Approvals with a real identity instead of a login name | Next |
 | 8 | Faults and tests on EKS | |
 | 9 | A full 17-case test run, then delete everything and scan for leftovers | |
 | 10 | Close-out | |
@@ -101,7 +100,12 @@ Phase 3 is built in ten steps:
 | **SQS** | Simple Queue Service: AWS's message queue. One program puts messages in, another takes them out, and neither has to be running at the same moment. |
 | **Visibility timeout** | When a program receives a message, SQS hides it from everyone else for a while, 30 seconds here. If the program doesn't delete it by then, it shows up again for someone else. |
 | **Dead-letter queue** | A second queue where SQS moves a message that was received too many times without being deleted, so a message that keeps failing stops going round and can be looked at. |
-| **Outbox** | A way to save work and announce it without losing either: the work is saved in the database first, and a separate *relay* sends the announcement afterwards, then marks it as sent. |
+| **Outbox** | A way to save work and announce it without losing either: the work is saved in the database first, and a separate *relay* announces it afterwards. |
+| **Migration** | A numbered SQL file that creates or changes the database's tables. They run in order, each one once. |
+| **Grant** | A database permission given to a user, such as "may read and add rows in `incidents`". A user can do nothing a grant doesn't allow. |
+| **ConfigMap and Secret** | Kubernetes objects holding settings for pods. A Secret is for passwords and tokens: Kubernetes keeps it apart and shows it only to those allowed to read it. |
+| **Job** | A Kubernetes pod that runs a task once to the end, instead of running all the time. |
+| **Kustomize overlay** | A set of changes laid over existing Kubernetes files, such as "on AWS, use this database address", without copying the files. |
 
 ## 3. Signing in
 
@@ -143,7 +147,7 @@ After 12 hours, or whenever a command says to sign in, run `aws login --profile 
 **Guardrails on the account:**
 
 - **Budgets.** Two monthly AWS budgets, $50 and $25, email when spending passes their thresholds. They warn; they don't stop anything. Deleting the platform after each session is what keeps costs low.
-- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 10). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
+- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 13). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
 - **A server limit.** A new account may run 8 virtual CPUs of ordinary on-demand servers at once. The two nodes use 4.
 
 Why `aws login` rather than IAM Identity Center or saved access keys is explained in [decision 23](decisions.md#23-signing-in-with-aws-login-in-an-account-the-owner-fully-controls-on-the-paid-plan).
@@ -189,7 +193,7 @@ The bucket holds two records, one for each stack that uses it: `platform/terrafo
 
 ## 5. The image registry
 
-**In short:** the cluster on AWS can't use the images on the Mac, so they are uploaded to a registry in the same account. The registry is created once and stays, because storing the images costs only 2 to 3 cents a month. Each image's tag says exactly which code is inside, and can never be pointed at a different image.
+**In short:** the cluster on AWS can't use the images on the Mac, so they are uploaded to a registry in the same account. The registry is created once and stays, because storing the images costs only a few cents a month. Each image's tag says exactly which code is inside, and can never be pointed at a different image.
 
 ```mermaid
 flowchart LR
@@ -200,7 +204,7 @@ flowchart LR
     subgraph aws["AWS, Sydney"]
         subgraph ecr["ECR registry"]
             shop[("ai-sre/shop<br/>1.0.0, 1.1.0")]
-            agent[("ai-sre/sre-agent<br/>a5faebba0e0a")]
+            agent[("ai-sre/sre-agent<br/>one tag per code commit")]
             scan["Vulnerability scan<br/>on every upload"]
         end
         s3[("S3, where ECR<br/>keeps the layers")]
@@ -232,9 +236,12 @@ The registry has its own Terraform stack, `deploy/aws/registry`, so `make aws-do
 
 | Repository | Tag | What it is | Size, compressed |
 | --- | --- | --- | --- |
-| `ai-sre/shop` | `1.0.0` | The shop, working release | 53 MB |
-| `ai-sre/shop` | `1.1.0` | The shop, faulty release used in the tests | 53 MB |
-| `ai-sre/sre-agent` | `a5faebba0e0a` | The agent and the fixer, which share one image | 124 MB |
+| `ai-sre/shop` | `1.0.0` | The shop, working release | 64 MB |
+| `ai-sre/shop` | `1.1.0` | The shop, faulty release used in the tests | 64 MB |
+| `ai-sre/sre-agent` | `e2f023b61918` | The agent and the fixer, which share one image, as deployed in step 6 | 135 MB |
+| `ai-sre/sre-agent` | `a5faebba0e0a` | The same, from before Debian's security updates were added | 124 MB |
+
+The shop's images were uploaded again on 17 December with Debian's security updates (section below), which added 11 MB to each.
 
 The load generator runs from the shop's image, as it does locally.
 
@@ -249,9 +256,9 @@ A tag is only useful if it tells you what's inside. Two rules make sure it does:
   repository and cannot be overwritten because the tag is immutable.
   ```
 
-- **Tags come from the code.** The shop's tags are its release numbers. The agent's tag is the git commit it was built from, so `a5faebba0e0a` leads straight to the code. `make aws-images` refuses to run while the image's files have changes that aren't committed, because the tag would then describe code that doesn't exist anywhere.
+- **Tags come from the code.** The shop's tags are its release numbers. The agent's tag is the last git commit that changed what goes into its image (`sre_agent/`, `deploy/agent/`, `pyproject.toml`, `uv.lock`), so `e2f023b61918` leads straight to the code, and a commit of only docs needs no new image. `make aws-images` refuses to run while the image's files have changes that aren't committed, because the tag would then describe code that doesn't exist anywhere.
 
-So a change to the shop needs a new release number, and a change to the agent needs a new commit. `make aws-images` skips tags that are already uploaded, so running it twice uploads nothing new.
+So a change to the shop needs a new release number, and a change to the agent's code needs a new commit. `make aws-images` skips tags that are already uploaded, so running it twice uploads nothing new.
 
 ### One image per tag, built for ARM
 
@@ -323,9 +330,16 @@ Tested on the Mac on 16 December 2026, building both images the way `make aws-im
 - **The step adds 41.7 MB to each image before compression,** because Docker stores the upgraded files again in a new layer.
 - **A second build on the same day took 1 second,** all from the cache.
 
-That should clear up to 12 of the 17 high findings: glibc's 2, OpenSSL's 9 and shadow's 1. The registry's scan will show the real count when the new images are uploaded.
+That should clear up to 12 of the 17 high findings: glibc's 2, OpenSSL's 9 and shadow's 1.
 
-The images already in the registry were built before this change. The agent gets a patched image with its next commit, because its tag is the commit. The shop's `1.0.0` and `1.1.0` can't be overwritten; before step 6 they need to be deleted from the registry and uploaded again.
+**And it did.** Before step 6, the shop's `1.0.0` and `1.1.0`, which can't be overwritten, were deleted from the registry and uploaded again with the update step, and the agent got a new image with its next commit. The registry's scans on 17 December 2026:
+
+| Image | High | Medium | Low | Not rated |
+| --- | --- | --- | --- | --- |
+| `shop:1.0.0`, `shop:1.1.0`, `sre-agent:e2f023b61918`, each | 5 | 3 | 0 | 6 |
+| `sre-agent:a5faebba0e0a`, built before the update step | 17 | 11 | 3 | 6 |
+
+The 5 high findings left are the ones with no fix from Debian yet: 4 in util-linux and 1 in Perl. The next build on a later day picks up their fixes as soon as Debian releases them.
 
 ### Signing in to the registry
 
@@ -339,6 +353,7 @@ Docker needs a password to upload. `make aws-images` asks AWS for one that lasts
 make aws-plan    # show what would change, without changing anything
 make aws-up      # create or update it; shows the plan and asks "yes" first
 kubectl --context eks-ai-sre get nodes
+make aws-deploy  # put the programs on it (section 10)
 make aws-down    # delete everything except the state bucket and the registry; asks first
 ```
 
@@ -372,7 +387,7 @@ sequenceDiagram
 
 Running `make aws-up` again changes only what differs, such as the allowed address after your internet address changes.
 
-The database and the queues are created alongside the cluster, so they add no time. Deleting takes about 5 minutes, of which the database takes 2.
+The database and the queues are created alongside the cluster, so they add no time. Deleting takes about 5 minutes, of which the database takes 2. With the programs deployed it took 7, because the nodes took 4 minutes instead of 2 to delete while pods were running on them.
 
 The nodes in step 2's run on 16 December 2026, as the check script listed them:
 
@@ -560,7 +575,7 @@ A few pieces that AWS services create for themselves aren't tagged: the cluster'
 | Database, as `sre_fixer` | refused | allowed | no credentials |
 | Anything else on AWS (S3, Secrets Manager, ...) | denied | denied | no credentials |
 
-Every cell was checked from a real pod (section 10).
+Every cell was checked from a real pod (section 11).
 
 The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
 
@@ -626,9 +641,9 @@ sequenceDiagram
 - **The token only goes to the real database.** It works for 15 minutes, so the code refuses to send it unless the connection checks the server's certificate (`sslmode=verify-full` with the RDS certificate bundle). It also refuses a URL that still contains a password.
 - **It's quick.** Five sign-ins in a row took 220 to 320 ms each.
 
-**One thing for step 6:** the very first IAM sign-in after the database was created timed out at the code's 5-second limit. Every one after that took under a third of a second. When the agent starts on EKS in step 6, its first connection will be exactly such a first sign-in, so step 6 must allow for it.
+**The first sign-in can be slow.** In step 4's check, the very first IAM sign-in after the database was created timed out at the code's 5-second limit. Every one after that took under a third of a second. The programs allow for it: the agent's worker and relay, the verifier and the fixer each log a lost or failed connection and try again 2 seconds later. In step 6's run, the agent's log showed no such failure.
 
-**Not decided yet:** which tables each user may read and write. Today only the administrator owns anything. Step 6, which deploys the agent and runs its migrations, sets that out.
+**Which tables each user may read and write** is set when the programs are deployed (section 10).
 
 ### What about Bedrock?
 
@@ -654,7 +669,7 @@ Until now the worker asked the database for queued work every 2 seconds (decisio
 
 But SQS can't be the only record. When an alert comes in, the incident and its investigation are saved in one database transaction, so neither can exist without the other. Sending a message to SQS can't join that transaction. If the agent saved the incident and then crashed before sending, the work would be lost; if it sent first and then failed to save, the message would point at nothing.
 
-So the agent uses a pattern called a *transactional outbox*: save the work in the database first, then send a message about it, and mark it as sent.
+So the agent uses a pattern called a *transactional outbox*: save the work in the database first, and only then send a message about it.
 
 ### How a new alert travels
 
@@ -669,9 +684,9 @@ sequenceDiagram
     AM->>Intake: alert
     Intake->>DB: incident + queued investigation,<br/>one transaction
     loop every 2 seconds
-        Relay->>DB: queued and not yet sent? (locked while sending)
+        Relay->>DB: mark queued work that had no message as sent<br/>(one statement, saved at once)
         Relay->>SQS: one message per investigation
-        Relay->>DB: mark them as sent
+        Note over Relay,DB: a message that didn't go out<br/>has its mark taken off again
     end
     Worker->>SQS: anything for me? (waits up to 5 s)
     SQS-->>Worker: message: "investigation 12"
@@ -685,6 +700,7 @@ A few things to notice:
 - **The message is a doorbell, not the work.** It names an investigation, but the worker takes the most urgent one that is waiting, critical alerts first, as it always has. SQS doesn't keep messages in order, so taking "the one the message names" would let a minor alert go ahead of a critical one.
 - **The message is deleted as soon as the work is taken,** not when the investigation ends. From that moment the database records the work as running. An investigation takes minutes, far longer than the 30 seconds SQS hides a received message for.
 - **The relay runs on its own,** so new work reaches the queue while the worker is busy. In Phase 4 that is what lets KEDA see the queue grow and add workers.
+- **The relay marks the work as sent before it sends, not after.** SQS can hand a message to a waiting worker before the call that sent it has even returned. The first version kept the investigation locked until it had sent and marked it, and a worker passes over locked work, so that two workers never take the same one. Step 6's run on EKS caught this: the worker found nothing, deleted the message, and the investigation waited 61 seconds for the worker's own check. Marking first, in a statement of its own, unlocks the work before its message exists (decision 31).
 
 ### What can go wrong, and why it's harmless
 
@@ -692,7 +708,9 @@ A few things to notice:
 | --- | --- |
 | SQS delivers a message twice (standard queues can) | The second copy finds nothing left to take and is deleted |
 | The agent stops after saving an alert, before sending its message | The investigation is queued and not marked as sent, so the relay sends it when the agent starts again |
-| SQS is unreachable when the relay sends | Nothing is marked as sent, and the relay tries again 2 seconds later |
+| The agent stops after marking work as sent, before sending | No message goes out. The worker's once-a-minute check of the database finds the work |
+| SQS is unreachable when the relay sends | The marks are taken off again, and the relay tries again 2 seconds later |
+| A message reaches a waiting worker before the relay's call to SQS returns | The work was saved as sent, and unlocked, before the message went out, so the worker takes it |
 | The worker stops after receiving a message, before deleting it | After 30 seconds the message is visible again, and the next worker takes it |
 | The hourly limit on investigations is reached | The message is deleted, the work stays queued, and the worker's own check finds it later |
 | A message is lost for any other reason | The worker checks the database itself once a minute |
@@ -711,11 +729,162 @@ A few things to notice:
 | Encryption in transit | required | The queue's policy refuses any request without TLS |
 | Who may use it | the agent's role only: send, receive, delete | It can't read settings, purge, delete the queue or touch the dead letters |
 
-**In the code:** `SRE_QUEUE_URL` turns it on; step 6 will set it from Terraform's `queue_url` output. Without it, as locally, nothing changes: the worker checks the database every 2 seconds.
+**In the code:** `SRE_QUEUE_URL` turns it on; `make aws-deploy` sets it from Terraform's `queue_url` output (section 10). Without it, as locally, nothing changes: the worker checks the database every 2 seconds.
 
 **A decision on a proposed fix** may now take up to 5 seconds longer to be carried out, because the worker spends that long waiting on the queue between checks for decisions.
 
-## 10. The checks
+## 10. Putting the programs on the cluster
+
+**In short:** `make aws-deploy` puts the whole system on the cluster in about 3 minutes: monitoring, the shop and its traffic, the agent and the fixer. It uses the same Kubernetes files as the Mac, with a few changes for AWS. Before the programs start, a one-off job sets up the database's tables and decides what each program may do in them.
+
+A working session on AWS now looks like this:
+
+```sh
+aws login --profile ai-sre
+make aws-up       # the platform (about 11 minutes)
+make aws-images   # upload any new images (under a minute if nothing changed)
+make aws-deploy   # the programs (about 3 minutes)
+kubectl --context eks-ai-sre get pods -A
+make aws-down     # delete it all at the end (about 7 minutes)
+```
+
+The code is in `deploy/aws/deploy.sh`, `deploy/aws/database-setup.py`, `deploy/aws/database-users.sql` and `deploy/aws/kubernetes/`, and the reasons in decision 30.
+
+### What `make aws-deploy` does
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Make as make aws-deploy
+    participant TF as Terraform's outputs
+    participant SM as Secrets Manager
+    participant K as EKS cluster
+    participant DB as RDS PostgreSQL
+    You->>Make: make aws-deploy
+    Make->>K: the webhook token, made once and kept only in the cluster
+    Make->>K: monitoring: Prometheus, Alertmanager, Grafana<br/>(the same chart and settings as on the Mac)
+    Make->>TF: the database's address, the queue's address
+    Make->>K: settings (ConfigMap aws-platform) and the<br/>database's certificate bundle (ConfigMap rds-ca)
+    Make->>SM: the administrator's password
+    SM-->>K: through a pipe, straight into a temporary Secret
+    K->>DB: setup job, as the administrator:<br/>migrations, then each user's rights
+    Make->>K: delete the temporary Secret
+    Make->>K: the shop, its traffic and alert rules, the agent, the fixer
+    Make->>K: restart the agent and the fixer, wait until all are ready
+    K-->>You: Deployed. The agent runs sre-agent at its commit
+```
+
+1. **The webhook token** is the password Alertmanager shows the agent when it sends an alert, so nothing else in the cluster can open incidents. It is made once with `openssl rand`, kept only in the cluster, and never printed, as on the Mac.
+2. **Monitoring comes first,** because the shop's alert rules and its scrape settings are kinds of Kubernetes objects (`PrometheusRule`, `ServiceMonitor`) that the monitoring chart adds. Without it, they can't be created.
+3. **The settings** come from Terraform's outputs and go into a ConfigMap. The queue's address contains the AWS account's number, which stays out of the repository, so it is filled in at deploy time. The certificate bundle comes from AWS (`truststore.pki.rds.amazonaws.com`), so the programs can check they are talking to the real database.
+4. **The database setup job** runs the migrations and sets each user's rights (below). If it fails, nothing else is deployed.
+5. **The programs** are the Kubernetes files from `deploy/local`, with the changes in the next section. Settings in ConfigMaps don't restart pods on their own, so the agent and the fixer are restarted to pick up any change.
+
+Running it again is safe. Each step changes only what differs, each migration runs only once, and the rights are set again to the same values.
+
+### The same files as on the Mac, with a few changes
+
+```mermaid
+flowchart LR
+    base["deploy/local<br/>shop, traffic, alert rules,<br/>agent, fixer, their permissions"]
+    overlay["deploy/aws/kubernetes<br/>the changes for AWS"]
+    images["added by deploy.sh:<br/>the registry's address,<br/>the agent image's tag"]
+    eks["EKS"]
+    base --> overlay --> images --> eks
+```
+
+Everything not in this table is the same on the Mac and on EKS: the shop, its traffic, the alert rules, monitoring, the webhook token and the programs' Kubernetes permissions.
+
+| | On the Mac (kind) | On EKS |
+| --- | --- | --- |
+| Images | built on the Mac and loaded into the cluster | from the registry: the shop by release number, the agent by commit |
+| Database | PostgreSQL in the cluster, one password | RDS. Each program signs in as its own user with a 15-minute IAM token, and checks the server's certificate |
+| Who creates the tables | the agent and the fixer, as they start | the setup job, as the administrator, before they start (`SRE_MIGRATE_ON_START=false`) |
+| How the worker hears of new work | it checks the database every 2 seconds | an SQS queue (section 9) |
+| How the agent reaches the model | a Bedrock key from `.env`, for the old account | its own AWS role (section 8). There is no key in the cluster |
+
+### Who may do what in the database
+
+The administrator owns every table. The agent's and the fixer's users get only these rights:
+
+| Table | The agent (`sre_agent`) | The fixer (`sre_fixer`) |
+| --- | --- | --- |
+| `incidents`, `investigations` | read, add, change | read. For investigations, change only the status |
+| `approvals`, `pauses` | read, add, change | read |
+| `fixes`: the fixer's record of what it did to the cluster | read | read, add, change |
+| `alerts`, `tool_calls`, `verifications`, `memories` | read, add, change | nothing |
+| LangGraph's saved state: `checkpoints`, `checkpoint_blobs`, `checkpoint_writes` | read, add, change, delete | nothing |
+| LangGraph's `checkpoint_migrations` | read, add, change | nothing |
+| `schema_migrations`: which migrations have run | read | nothing |
+| Create, change or drop any table | no | no |
+
+Why these and no more:
+
+- **Neither program can change the database's design,** even if it were tricked into trying. Only the administrator can, and only the setup job signs in as the administrator.
+- **The agent reads text that anyone can write into logs.** So it may not write or change the fixer's record of what was done to the cluster, and may delete nothing except LangGraph's saved state, which the library itself tidies up.
+- **The fixer changes the cluster.** So it reads only what it needs to carry out an approved fix, writes only its own record, and changes only an investigation's status. It can't approve a fix, lift a pause, change a diagnosis, or read the agent's tool calls or memories.
+- **Not yet right:** the agent's user may still add and change approvals and pauses, because on the Mac `sre approve` signs in as the agent. Step 7 gives each person their own database identity for that.
+
+Every row was tried on RDS, from the agent's and the fixer's own pods (section 11).
+
+### Migrations run before the programs start
+
+On the Mac, the agent and the fixer run any new migrations as they start, because they own the tables. On EKS they can't: their users may not create anything. So `SRE_MIGRATE_ON_START=false`, and the setup job does it instead:
+
+- It runs in the agent's image, signed in as the administrator, with that password from Secrets Manager.
+- The password goes from Secrets Manager through a pipe into a temporary Secret, never to the screen or the disk. The Secret is deleted as soon as the job ends, even if the deploy fails.
+- The job's pod gets no Kubernetes or AWS rights at all, only the password.
+- It runs the migrations, then `deploy/aws/database-users.sql`, and prints how many tables each user has rights on:
+
+```text
+== The database: migrations, then each user's rights
+Migrations applied: 001_incidents.sql, 002_queue.sql, 003_triage.sql, 004_approvals.sql, 005_pauses.sql, 006_fixes.sql, 007_verifications.sql, 008_memories.sql, 009_outbox.sql
+Database users and their rights are set
+  sre_agent: rights on 14 tables
+  sre_fixer: rights on 5 tables
+```
+
+### Which agent image runs
+
+The agent's image is tagged with the last commit that changed what goes into it: `sre_agent/`, `deploy/agent/`, `pyproject.toml` or `uv.lock`. A commit that changes only the docs, the Terraform or the Makefile needs no new image. `make aws-deploy` works out the same tag, and stops before changing anything if the registry doesn't have it:
+
+```text
+The registry has no agent image for commit 1a2b3c4d5e6f. Commit any changes, then run make aws-images.
+```
+
+### An alert's journey on EKS
+
+The check released the bad shop version, 1.1.0, and followed what happened. Times are from the moment the release started:
+
+```mermaid
+sequenceDiagram
+    participant Shop as shop 1.1.0
+    participant Prom as Prometheus
+    participant AM as Alertmanager
+    participant Agent as Agent
+    participant DB as RDS
+    participant SQS
+    participant Bedrock
+    Note over Shop: 10 s: rolled out, failing requests
+    Prom->>Shop: counts requests by status, every 10 s
+    Note over Prom: more than 5% errors for 1 minute
+    Prom->>AM: HighErrorRate, critical
+    AM->>Agent: the alert, with the webhook token
+    Agent->>DB: 98 s: incident and queued investigation
+    Agent->>SQS: relay: a message
+    SQS-->>Agent: worker: the message
+    Agent->>DB: take the work
+    Agent->>Bedrock: the first call to the model
+    Bedrock-->>Agent: ValidationException: Operation not allowed
+    Agent->>DB: failed, and queued once more
+    Note over Agent: the retry fails the same way
+```
+
+Everything up to the model worked on AWS's own services: Prometheus and Alertmanager in the cluster, the agent's intake checking the token, RDS through IAM sign-in, and SQS through the agent's role. Bedrock then refused, as it does for every call on this account (section 8). After shop 1.0.0 was put back, the alert cleared and the incident closed within 79 seconds.
+
+The run also found a race in step 5's relay, which held the investigation for a minute instead of a second. Section 9 explains it, and it has been fixed (decision 31).
+
+## 11. The checks
 
 ### Step 2: the network and the cluster
 
@@ -1016,7 +1185,123 @@ in the dead-letter queue: {"check": "poison"}	6
 
 After `make aws-down`, the scan for leftovers also looked for queues named `ai-sre-*`, and found none. Nothing else was left either, and the registry kept its 3 images.
 
-## 11. What it costs
+### Step 6: the programs on EKS
+
+Run on 17 December 2026, after `make aws-up`, `make aws-images` and `make aws-deploy`. Unlike the earlier steps, nothing was mounted over the images and nothing was stood in for: the check looked at the real programs as deployed. The script:
+
+1. lists the nodes, the pods and their images;
+2. reads how the agent and the fixer started;
+3. runs `sre check` inside the agent's pod;
+4. asks Prometheus what it scrapes, which alert rules it has, and how the shop is doing;
+5. tries every database right from section 10, on a scratch copy of the database;
+6. sends the agent alerts without the webhook token;
+7. releases the bad shop version and follows the alert, then puts the good one back;
+8. reads both queues.
+
+**1. What runs where.** Both nodes were ARM, one in each zone. All 20 running pods were ready, with no restarts, and the setup job's pod had finished. Every program ran from the registry:
+
+```text
+shop/shop:        <account>.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/shop:1.0.0
+traffic/loadgen:  <account>.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/shop:1.0.0
+sre/sre-agent:    <account>.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/sre-agent:e2f023b61918
+sre/sre-fixer:    <account>.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/sre-agent:e2f023b61918
+pods not running: 0
+```
+
+**2. How they started.** The agent knew to wait on the queue, and the fixer ran as its own service account:
+
+```text
+INFO sre_agent new work arrives through SQS: https://sqs.ap-southeast-2.amazonaws.com/<account>/ai-sre-investigations
+INFO sre_agent.fixer fixer started as system:serviceaccount:sre:fixer, for deployments in shop
+```
+
+**3. `sre check`, inside the agent's pod,** with its own database user, service account and network:
+
+```text
+ok    database: tables are in place
+ok    prometheus: ready
+ok    cluster: 2 pod(s) visible in shop
+```
+
+**4. Monitoring.** Every scrape target was up, the four alert rules were loaded, and the shop was answering its traffic:
+
+```text
+target apiserver: 2 up                 target monitoring-kube-prometheus-alertmanager: 2 up
+target coredns: 2 up                   target monitoring-kube-prometheus-operator: 1 up
+target kube-state-metrics: 1 up        target monitoring-kube-prometheus-prometheus: 2 up
+target kubelet: 6 up                   target node-exporter: 2 up
+target monitoring-grafana: 1 up        target shop: 2 up
+alert rules: ['ContainerOOMKilled', 'HighErrorRate', 'HighLatency', 'PodCrashLooping']
+shop requests a second, status 200 : 20.0
+```
+
+**5. Database rights.** The check made a scratch database with the same migrations and the same users and rights, so the running programs weren't disturbed. It then ran a script in the agent's pod and in the fixer's pod, each signed in with its own IAM token. Each did its normal work, then tried what it shouldn't:
+
+```text
+-- in the sre-agent pod, signed in with its own IAM token, as sre_agent
+PASS  agent: an alert opens an incident and queues an investigation
+PASS  agent: relay marks investigation [1] as sent
+PASS  agent: worker takes it
+PASS  agent: saves the diagnosis and its proposed fix
+PASS  approval recorded (step 7 moves this to the person's own identity)
+PASS  agent: LangGraph saves state
+PASS  agent: LangGraph deletes it
+PASS  refused: agent creates a table (permission denied for schema public)
+PASS  refused: agent runs a migration (permission denied for schema public)
+PASS  refused: agent drops a table (must be owner of table incidents)
+PASS  refused: agent writes a fix record (permission denied for table fixes)
+PASS  refused: agent changes a fix record (permission denied for table fixes)
+PASS  refused: agent deletes an incident (permission denied for table incidents)
+PASS  refused: agent deletes a memory (permission denied for table memories)
+ALL PASSED
+-- in the sre-fixer pod, signed in with its own IAM token, as sre_fixer
+PASS  fixer: claims approved fix 1
+PASS  fixer: reads the proposal (scale) and its alert
+PASS  fixer: reads any pause
+PASS  fixer: records the result (applied) and the investigation's status
+PASS  fixer: recovers half-done fixes
+PASS  refused: fixer reads the investigation's tool calls (permission denied for table tool_calls)
+PASS  refused: fixer reads memories (permission denied for table memories)
+PASS  refused: fixer reads LangGraph's state (permission denied for table checkpoints)
+PASS  refused: fixer changes a diagnosis (permission denied for table investigations)
+PASS  refused: fixer approves a fix (permission denied for table approvals)
+PASS  refused: fixer adds an approval (permission denied for table approvals)
+PASS  refused: fixer lifts a pause (permission denied for table pauses)
+PASS  refused: fixer deletes its record (permission denied for table fixes)
+PASS  refused: fixer creates a table (permission denied for schema public)
+ALL PASSED
+```
+
+The same script had already passed against the local database before the AWS run. Afterwards the scratch database was dropped and the administrator's temporary Secret deleted, leaving only the webhook token in the `sre` namespace.
+
+**6. Only Alertmanager can open incidents.** A pod in another namespace sent the agent an alert with no token, then with a wrong one. Both got `HTTP 401`.
+
+**7. An alert's journey.** The check released shop 1.1.0, the bad version, and read the agent's log:
+
+```text
+  10 s: shop 1.1.0 rolled out
+  98 s: INFO sre_agent incident opened problem=HighErrorRate/shop/shop severity=critical
+20:23:46,013 INFO sre_agent investigation=1 started alert=HighErrorRate
+20:23:46,657 ERROR sre_agent investigation=1 failed
+sre_agent.model.ModelError: An error occurred (ValidationException) when calling the Converse operation: Operation not allowed
+20:23:47,956 INFO sre_agent investigation=2 started alert=HighErrorRate
+20:23:48,230 ERROR sre_agent investigation=2 failed
+```
+
+`sre show`, inside the agent's pod, listed both attempts as failed with that error. With shop 1.0.0 back, the open incidents were down to 0 within 79 seconds.
+
+What it shows:
+
+- **Every link up to the model works on AWS.** Prometheus noticed the errors, Alertmanager sent the alert with the token, the agent saved it in RDS, the relay sent a message on SQS, and the worker took the work. The failure came from Bedrock's block on the account, as in step 4, and the agent handled it as designed: one more try, then marked as failed.
+- **But the first investigation started 61 seconds after its incident,** where a second or two was expected. The retry, 1.3 seconds after the failure, showed the queue working as intended. The gap matched the worker's once-a-minute check of the database. The relay had kept the investigation locked while it sent the message, and SQS handed the message to the waiting worker before that send had returned. The worker passed over the locked work, found nothing, and deleted the message. A test on the Mac reproduced it, and the fix, now in the code, marks the work as sent before sending (section 9, decision 31). The fixed relay is checked on EKS at the next AWS run.
+
+**8. The queues afterwards:** both empty, 0 waiting and 0 in flight.
+
+**A port-forward that wasn't ready.** The first run of section 4 failed because the check gave the port-forward to Prometheus only 4 seconds to start. The script now waits until Prometheus answers, and the re-run passed. The earlier port-forward had also outlived the script, because the script stopped the shell around it instead of `kubectl` itself. The script now starts `kubectl` directly.
+
+After the destroy, the leftover scan found nothing, and nor did a look for load balancers and log groups. The registry kept its 4 images, and the local cluster was untouched, with all 21 pods running.
+
+## 12. What it costs
 
 Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 
@@ -1044,15 +1329,15 @@ That last line is why the platform is deleted after each session.
 
 **The queue** is charged only for requests. A waiting worker asks once every 5 seconds, about 720 times an hour, which comes to about 0.03 cents an hour. AWS also lists the first million requests a month as free.
 
-**What stays all the time:** the state bucket, which costs well under a cent a month, and the image registry, at $0.10 per GB-month. The 3 images take at most 230 MB (the two shop images share most of their layers), so 2 to 3 cents a month. Uploading to the registry is free, and downloads to the nodes go through the free S3 endpoint.
+**What stays all the time:** the state bucket, which costs well under a cent a month, and the image registry, at $0.10 per GB-month. The 4 images take at most 390 MB, and less in practice, because images in the same repository share layers: so at most 4 cents a month. Uploading to the registry is free, and downloads to the nodes go through the free S3 endpoint.
 
-IAM roles, Pod Identity, IAM database sign-in and SQS's encryption cost nothing.
+IAM roles, Pod Identity, IAM database sign-in and SQS's encryption cost nothing. Monitoring and the programs run on the two nodes already paid for, so deploying them adds nothing.
 
-A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, step 4's, at 33 minutes, about 20 cents, and step 5's, at 19 minutes, about 15 cents. All are paid from the account's credits.
+A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, step 4's, at 33 minutes, about 20 cents, step 5's, at 19 minutes, about 15 cents, and step 6's, at 37 minutes, about 25 cents. All are paid from the account's credits.
 
-## 12. When things go wrong
+## 13. When things go wrong
 
-These all happened while building steps 1 to 4. Nothing went wrong in step 5's run.
+These happened while building steps 1 to 6.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
@@ -1070,7 +1355,13 @@ These all happened while building steps 1 to 4. Nothing went wrong in step 5's r
 | A pod's AWS calls fail with `NoCredentialsError`, and it has no `AWS_CONTAINER_*` variables | Its service account has no Pod Identity link, or the link was made after the pod started | Check `aws eks list-pod-identity-associations --cluster-name ai-sre`, then restart the pod. A new link takes about 20 seconds to work |
 | `EKS does not have permissions to assume the associated role` | The link gives a role to a service account its trust policy doesn't name | Link the role only to its own service account, as Terraform does |
 | `PAM authentication failed for user "…"` | The token was made by an identity that may not sign in as that user, or the user isn't a member of `rds_iam` | Use the program's own database user; run `deploy/aws/database-users.sql` on a new database |
-| The first IAM sign-in to a new database times out | Seen once, right after the database was created. Later sign-ins took 220 to 320 ms | Try again; step 6 will make the agent's start-up allow for it |
+| The first IAM sign-in to a new database times out | Seen once, right after the database was created. Later sign-ins took 220 to 320 ms | Nothing to do: the programs log it and try again 2 seconds later. By hand, try again |
+| `make aws-deploy` stops with `failed to download openapi ... context deadline exceeded`, then `namespaces "sre" not found` | Seen once, minutes after `make aws-up`. Before applying a file, kubectl downloads the cluster's description of every kind of object, about 5 MB, and the new cluster's API was too slow to send it in time. A few minutes later it took 6 seconds | Run `make aws-deploy` again; it's safe to repeat. The first version of the webhook-token step went on after this error and said the token was in place. It now stops |
+| `The registry has no agent image for commit …` | The agent's files changed after the last `make aws-images`, or have changes that aren't committed | Commit, run `make aws-images`, then `make aws-deploy` again |
+| `The database setup failed. Nothing else was deployed.` | The setup job's log, printed just above, says why | Fix the cause and run `make aws-deploy` again. The administrator's temporary Secret is deleted either way |
+| On EKS, every investigation fails with `ModelError: ... ValidationException ... Converse operation: Operation not allowed` | Bedrock is blocked on the account; see the Bedrock row above | Nothing to fix in the cluster |
+| On EKS, an investigation starts about a minute after its incident instead of within seconds | The agent's image is from before the relay fix of 17 December (decision 31) | Run `make aws-images` and `make aws-deploy` with the current code |
+| `curl: (7) Failed to connect to localhost` just after starting `kubectl port-forward` | The port-forward takes a few seconds to start | Wait until `curl http://localhost:<port>/-/ready` answers. Stop the port-forward by its own process ID when done |
 | `ModuleNotFoundError: No module named 'sre_agent'` when running a script in the agent's image | The image doesn't install the agent as a package, and Python looks next to the script, not in `/app` | Set `PYTHONPATH=/app` |
 | Image builds crawl, or `pip install` fails inside a build | Downloads inside Colima's VM can be far slower than on the Mac. On 16 December the VM got about 7 KB/s from Debian's mirror while the Mac got 5 MB/s | Compare `colima ssh -- curl -s -o /dev/null -w '%{speed_download}\n' https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz` with the same `curl` on the Mac. If only the VM is slow, the problem is Colima's network, not the build. Restarting Colima may help, but it also restarts the local cluster |
 

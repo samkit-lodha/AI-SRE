@@ -4,7 +4,7 @@ An AI agent that responds to Kubernetes alerts: it triages the alert, investigat
 
 > **Status:** Phase 2 is done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`).
 >
-> Phase 3, the move to AWS, is under way. The network, a Kubernetes cluster on EKS and a private PostgreSQL database on RDS can be created with one command and deleted with another, all written in Terraform. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, with no stored keys or database passwords. On AWS, new work reaches the agent through an SQS queue, while the database stays the record of it ([Running on AWS](docs/aws.md)).
+> Phase 3, the move to AWS, is under way. The network, a Kubernetes cluster on EKS and a private PostgreSQL database on RDS can be created with one command and deleted with another, all written in Terraform. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, with no stored keys or database passwords, and may touch only the database tables they need. A second command puts the whole system on the cluster, and on EKS an alert travels from monitoring through an SQS queue to the agent. The agent can't yet reach a model there, because AWS hasn't enabled Bedrock on the new account ([Running on AWS](docs/aws.md)).
 
 ## The problem
 
@@ -59,7 +59,8 @@ make aws-bootstrap  # once per account: the bucket that holds Terraform's record
 make aws-registry   # once per account: the image registry
 make aws-images     # build the images and upload the new ones
 make aws-up         # create the network, the EKS cluster and the database (about 11 minutes, about $0.37 an hour)
-make aws-down       # delete them again (about 5 minutes); the bucket and the registry stay
+make aws-deploy     # put monitoring, the app, the agent and the fixer on the cluster (about 3 minutes)
+make aws-down       # delete them again (5 to 7 minutes); the bucket and the registry stay
 ```
 
 ## Documentation
@@ -70,5 +71,5 @@ make aws-down       # delete them again (about 5 minutes); the bucket and the re
 - [Architecture](docs/architecture.md): the target design, and what is built so far (v2)
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
 - [Local setup](docs/local-setup.md): how to run everything on one machine
-- [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database, the identities, the queue and the image registry, what they cost, and what went wrong
+- [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database, the identities, the queue, the image registry and deploying the programs, what they cost, and what went wrong
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase

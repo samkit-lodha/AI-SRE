@@ -56,7 +56,10 @@ push() {
 
 push ai-sre/shop 1.0.0 --build-arg RELEASE=1.0.0 apps/shop
 push ai-sre/shop 1.1.0 --build-arg RELEASE=1.1.0 apps/shop
-push ai-sre/sre-agent "$(git rev-parse --short=12 HEAD)" -f deploy/agent/Dockerfile .
+# Tagged with the last commit that changed what goes into the image, so a commit of docs alone
+# doesn't call for a new one.
+push ai-sre/sre-agent "$(git log -1 --format=%h --abbrev=12 -- sre_agent deploy/agent pyproject.toml uv.lock)" \
+  -f deploy/agent/Dockerfile .
 
 # Every pushed image is checked for known vulnerabilities. Show what the checks found.
 echo

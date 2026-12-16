@@ -2,6 +2,61 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 6: the platform on EKS
+
+**What changed**
+
+- `make aws-deploy` (decision 30) installs monitoring with the same chart and settings as on the Mac, then runs `deploy/aws/deploy.sh`:
+  - settings from Terraform's outputs, and RDS's certificate bundle, in two ConfigMaps;
+  - a one-off Job, signed in as the administrator, runs the migrations, then `deploy/aws/database-users.sql`;
+  - the programs from `deploy/local`, through the overlay in `deploy/aws/kubernetes`, with images from the registry.
+- `deploy/local/kustomization.yaml` lists the local files, so the overlay can build on them.
+- `database-users.sql` now also sets each user's table rights. The administrator owns every table.
+- `SRE_MIGRATE_ON_START` (default on) lets the agent and the fixer leave migrations to the Job on EKS. 2 new tests.
+- The agent's image is tagged with the last commit that changed what goes into it, not the newest commit, so a commit of only docs needs no new image.
+- The shop's images `1.0.0` and `1.1.0` were deleted from the registry and uploaded again, with Debian's security updates.
+- **A fix found by the run:** the relay now marks work as sent before sending (decision 31). 2 new tests, one of which reproduces the problem. 299 tests in all.
+
+**The run**
+
+| Stage | Time |
+| --- | --- |
+| `make aws-images`: 2 shop images again, a new agent image | 50 s, every build step from the cache. Ran alongside `make aws-up` |
+| `make aws-up`: 48 resources | 11 min 12 s (database 5 min 3 s, cluster 8 min 26 s, nodes 1 min 42 s) |
+| `make aws-deploy`, first try | stopped after 5 min 23 s; see below |
+| `make aws-deploy`, second try | 3 min 12 s |
+| Checks | about 6 minutes |
+| `make aws-down`: 48 resources | 7 min 4 s (nodes 4 min 15 s, then the cluster 2 min 31 s) |
+
+**Checks**
+
+All in `docs/aws.md`, section 11.
+
+| Check | Result |
+| --- | --- |
+| Nodes and pods | 2 ARM nodes in 2 zones; 20 pods ready with no restarts; the setup Job finished; every program from the registry |
+| Start-up | The agent waits on SQS; the fixer runs as `sre/fixer` |
+| `sre check` in the agent's pod | Database, Prometheus and cluster all ok |
+| Monitoring | Every scrape target up; the 4 alert rules loaded; the shop at 20 requests a second, all 200 |
+| Database rights, on a scratch copy | The agent: 7 normal actions worked, 7 forbidden ones refused. The fixer: 5 worked, 9 refused |
+| Webhook | No token, and a wrong token: both `401` |
+| The bad release | Incident opened 98 s after the release. Investigation and its retry both stopped at Bedrock: `ValidationException: Operation not allowed` |
+| Rollback | Open incidents down to 0 within 79 s |
+| Queues afterwards | Both empty |
+| After `make aws-down` | Nothing left, load balancers and log groups included. The registry kept 4 images. Local cluster untouched |
+
+**Failures and surprises**
+
+- **The first investigation started 61 seconds after its incident.** The retry started 1.3 seconds after the first attempt failed, so the queue worked, but not every time. Cause: the relay kept the investigation locked while it sent the message, and SQS handed the message to the waiting worker before that send had returned. The worker passes over locked work, found nothing, deleted the message, and waited for its once-a-minute check. The step 5 check on AWS couldn't see this, because its test ran the relay and the worker one after the other. A test that takes the work from a second connection while the relay is sending failed with the old code and passes with the fix.
+- **The first `make aws-deploy` stopped.** Minutes after the cluster was made, its API was too slow to send kubectl the 5 MB description of object types that kubectl checks files against (`failed to download openapi ... context deadline exceeded`). The webhook-token step went on regardless and printed that the token was in place. Monitoring installed, then `deploy.sh` stopped at `namespaces "sre" not found`. Now the webhook-token step stops on errors, and `deploy.sh` makes the `sre` namespace itself. The second try worked, and the API then sent the same description in 6 seconds.
+- **`kubectl kustomize` wouldn't take the overlay** by its full path, nor by a relative path worked out from the temporary folder's name. On macOS that folder is under `/var`, which is a link to `/private/var`, so the relative path was wrong. `deploy.sh` now resolves the real path first.
+- **The check's port-forward to Prometheus wasn't ready after 4 seconds,** so the monitoring section failed on the first run and was run again. The script also stopped the shell around the port-forward instead of `kubectl` itself, which left `kubectl` running until it was stopped by hand.
+- **The vulnerability fix worked:** the new images have 5 high findings instead of 17, all in util-linux and Perl, which Debian hasn't fixed yet.
+
+**Costs**
+
+The platform existed for 37 minutes, so about 25 cents with a full NAT hour. Monitoring and the programs run on the nodes already paid for.
+
 ## 2026-12-17: Phase 3, step 5: the queue
 
 **What changed**
@@ -27,7 +82,7 @@ Rough notes on failures, surprises and numbers, newest first.
 
 **Checks**
 
-All in `docs/aws.md`, section 10.
+All in `docs/aws.md`, section 11.
 
 | Check | Result |
 | --- | --- |
@@ -86,7 +141,7 @@ Steps 4 to 7 don't need a working model. The local agent keeps using the old acc
 
 **Checks**
 
-All in `docs/aws.md`, section 10.
+All in `docs/aws.md`, section 11.
 
 | Check | Result |
 | --- | --- |
@@ -149,7 +204,7 @@ Its description said "cluster's". `terraform validate` and `plan` can't catch th
 
 **Checks**
 
-All passed. The full list and the test job's output are in `docs/aws.md`, section 10.
+All passed. The full list and the test job's output are in `docs/aws.md`, section 11.
 
 - Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
 - Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.

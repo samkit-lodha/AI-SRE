@@ -22,11 +22,11 @@ trap cleanup EXIT
 
 account=$(aws sts get-caller-identity --profile "$profile" --query Account --output text)
 registry="$account.dkr.ecr.$region.amazonaws.com"
-# The agent's image is tagged with the commit it was built from.
-tag=$(git rev-parse --short=12 HEAD)
+# The agent's image is tagged with the last commit that changed what goes into it (push-images.sh).
+tag=$(git log -1 --format=%h --abbrev=12 -- sre_agent deploy/agent pyproject.toml uv.lock)
 if ! aws ecr describe-images --profile "$profile" --region "$region" --repository-name ai-sre/sre-agent \
   --image-ids imageTag="$tag" >/dev/null 2>&1; then
-  echo "The registry has no agent image for this commit ($tag). Commit any changes, then run make aws-images."
+  echo "The registry has no agent image for commit $tag. Commit any changes, then run make aws-images."
   exit 1
 fi
 address=$(tf output -raw database_address)
@@ -35,6 +35,7 @@ secret_arn=$(tf output -raw database_admin_secret_arn)
 image="$registry/ai-sre/sre-agent:$tag"
 
 echo "== Settings: the database's address and certificate, and the queue"
+k create namespace sre --dry-run=client -o yaml | k apply -f - >/dev/null
 # The programs check the database's certificate against AWS's own list of RDS authorities.
 curl -fsS --max-time 30 "https://truststore.pki.rds.amazonaws.com/$region/$region-bundle.pem" |
   k -n sre create configmap rds-ca --from-file=rds-ca.pem=/dev/stdin --dry-run=client -o yaml | k apply -f -

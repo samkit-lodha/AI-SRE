@@ -397,7 +397,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 12).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 13).
 
 ## 26. Images in ECR, kept between sessions, with tags that can't be moved
 
@@ -485,6 +485,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 
 ## 29. SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue
 
+- **Superseded in part by decision 31:** the relay now marks work as sent before sending, not in the same transaction.
 - **Date:** 2026-12-17
 - **Chosen:**
   - **Postgres stays the record of what needs doing.** An alert's incident and its queued investigation are still saved in one transaction (decision 12).
@@ -508,4 +509,44 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A message held back by the hourly limit is deleted; its work then waits for the worker's next once-a-minute check.
   - A decision on a proposed fix can now wait up to 5 seconds longer to be carried out, while the worker waits on the queue.
   - Starting unfinished work again after a restart is still only safe with one worker (decision 12). Phase 4, which adds workers, has to change that.
+
+## 30. Deploying to EKS: the local Kubernetes files with an overlay, migrations by a setup job, and the least database rights for each program
+
+- **Date:** 2026-12-17
+- **Chosen:**
+  - **One command after `make aws-up`:** `make aws-deploy` installs monitoring with the same chart and settings as on the Mac, then runs `deploy/aws/deploy.sh`. It is safe to run again.
+  - **The local Kubernetes files, with a Kustomize overlay** (`deploy/aws/kubernetes`) that changes only what differs on AWS: the agent's and the fixer's settings, the RDS certificate bundle, and no Bedrock key. `deploy.sh` adds the registry's address and the agent image's tag when it deploys, because the address contains the account's number.
+  - **Settings from Terraform's outputs,** put into a ConfigMap at deploy time: the database's address and the queue's URL.
+  - **The administrator owns every table.** A one-off Job, signed in as the administrator, runs the migrations and then `deploy/aws/database-users.sql`, before the programs start. The password goes from Secrets Manager through a pipe into a Secret that is deleted as soon as the Job ends. The Job's pod has no Kubernetes or AWS rights.
+  - **The programs don't migrate on EKS** (`SRE_MIGRATE_ON_START=false`). Locally they still do.
+  - **Each user gets only the rights its program needs:**
+    - `sre_agent`: read, add and change rows in every table except `fixes` and `schema_migrations`, which it may only read; delete only in LangGraph's checkpoint tables.
+    - `sre_fixer`: read `approvals`, `investigations`, `incidents`, `pauses` and `fixes`; add and change `fixes`; change only the `status` of investigations.
+    - Neither may create, change or drop tables. Only the two users and the administrator may connect.
+  - **The agent's image is tagged with the last commit that changed what goes into it** (`sre_agent/`, `deploy/agent/`, `pyproject.toml`, `uv.lock`), and `make aws-deploy` refuses to run without that image in the registry.
+- **Rejected:**
+  - **Each program owning its tables and migrating as it starts,** as locally. Then a program that was tricked, or had a bug, could change or drop any table, and the agent could rewrite the fixer's record of what it did to the cluster.
+  - **Running migrations from the Mac.** The database is private, so it would need a tunnel through the cluster, and the administrator's password on the Mac.
+  - **An init container in the agent's pod** for migrations. It would need the administrator's password for as long as the pod exists, and the fixer's pod would race it.
+  - **A Helm chart for the programs.** Kustomize is built into kubectl and works on the existing files, so there is one set of files to keep up for both places.
+  - **Copies of the local files for AWS.** Two sets would drift apart.
+  - **Tagging the agent's image with the newest commit.** A commit of only docs would then need a new, identical image before every deploy.
+- **Why:** the agent reads text that anyone can write into logs, and the fixer changes the cluster. On AWS, the database is the one place their work meets, so each should be able to change as little of it as possible. The setup Job keeps the only all-powerful sign-in out of the running programs.
+- **Cost:**
+  - Every new migration has to be followed by the right grants in `database-users.sql`. A table the file doesn't mention gets the agent's broad rights from "all tables", and none for the fixer.
+  - The agent's user can still add and change approvals and pauses, because `sre approve` signs in as the agent. Step 7 moves that to each person's own identity.
+  - A deploy downloads RDS's certificate bundle from AWS each time.
+
+## 31. The relay marks work as sent before sending
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 29, where the relay kept each investigation locked while it sent its message, and marked it as sent in the same transaction.
+- **Chosen:**
+  - **The relay marks up to 10 queued, unsent investigations as sent in one statement, which is saved at once, and only then sends their messages.** Any that SQS turns down, or that can't be sent at all, have the mark taken off again, so the next try sends them.
+- **Why:** SQS can hand a message to a waiting worker before the call that sent it has returned. The worker passes over locked rows, so that two workers never take the same work. With the lock still held, it found nothing, deleted the message, and the work waited for its next check of the database. Step 6's run on EKS showed it: an investigation started 61 seconds after its incident instead of within 2. A test on the Mac reproduced it by having a worker take work while the relay was still sending. Marking first unlocks the work before its message exists.
+- **Rejected:**
+  - **Workers that wait for locked rows** instead of passing over them. A worker could then wait as long as a slow call to SQS, up to a minute, and in Phase 4 workers would queue up behind each other.
+  - **A second look at the database shortly after a message finds nothing.** It would shorten the wait without removing its cause.
+  - **A separate table for sent messages,** so the relay never touches the investigation's row. This keeps "sent at least once" with no lock at all, but needs a new migration and more code, for a case the once-a-minute check already covers.
+- **Cost:** if the agent stops after marking and before sending, no message goes out. The worker's once-a-minute check of the database finds the work, so it starts up to a minute late. Before, a message could be sent twice but never not at all.
 

@@ -4,8 +4,9 @@ The database is the record of what needs doing. When an alert opens an incident,
 saved as "queued" in the same transaction, so neither can exist without the other (decision 12).
 
 Locally, the worker asks the database for queued work every 2 seconds. On AWS there is also an SQS queue
-(decision 29). A relay sends one message for each queued investigation, and the worker waits on the queue
-instead. This is the "outbox" pattern: the message is sent after the work is safely saved, never instead.
+(decisions 29 and 31). A relay sends one message for each queued investigation, and the worker waits on
+the queue instead. This is the "outbox" pattern: the message is sent after the work is safely saved, never
+instead.
 
 A message only says that there is work. The worker then takes the most urgent queued investigation from
 the database, which may not be the one the message names, and deletes the message. So a repeated message
@@ -119,14 +120,25 @@ def open_queue(settings: Settings) -> NoQueue | SqsQueue:
 
 def relay_once(connection: psycopg.Connection, queue: SqsQueue) -> int:
     """Send a message for each queued investigation that hasn't had one. Returns how many were sent.
-    The investigations stay locked while their messages go out, and are marked as sent in the same
-    transaction. If anything fails, nothing is marked, and they are sent on the next try."""
-    with connection.transaction():
-        unsent = store.unsent(connection, BATCH)
-        if not unsent:
-            return 0
-        sent = queue.send(unsent)
-        store.mark_sent(connection, sent)
+
+    Each is marked as sent before its message goes out, in a statement of its own, and the mark is taken
+    off again if the message doesn't go out, so it's sent on the next try. The order matters: SQS can hand
+    a message to a waiting worker before the call that sent it returns, and a worker passes over rows that
+    are locked. Had the relay still held the investigation then, the worker would have found nothing to
+    take, and the work would have waited for its next check of the database (seen on EKS, step 6). If the
+    relay stops between marking and sending, no message is sent, and that check finds the work instead.
+
+    The connection must be in autocommit mode, so that the marks are saved, and unlocked, at once."""
+    claimed = store.claim_unsent(connection, BATCH)
+    if not claimed:
+        return 0
+    try:
+        sent = queue.send(claimed)
+    except Exception:
+        store.unclaim(connection, claimed)
+        raise
+    if turned_down := sorted(set(claimed) - set(sent)):
+        store.unclaim(connection, turned_down)
     return len(sent)
 
 
