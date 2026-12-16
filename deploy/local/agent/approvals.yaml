@@ -1,0 +1,246 @@
+# How people decide on fixes, with Kubernetes vouching for who they are (decision 32).
+#
+# - A Decision is made by a person, with their own kubectl sign-in: approve or reject a proposed fix,
+#   pause or unpause all fixes, or forget a remembered incident. `sre approve 12` and the like make one.
+#   Kubernetes checks who the person is, as for every request, and whether they may (the sre-approver
+#   role). The admission policy below refuses any Decision whose spec.by isn't that person's own name,
+#   and nobody can change a Decision once it's made.
+# - A Proposal is posted by the agent for each fix waiting for a decision, so a person needs only
+#   kubectl access to see and approve it.
+#
+# The agent records each Decision in the database and answers in its status. The fixer applies a fix
+# only if a Decision approving exactly that proposal, by the person the database names, is here.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: decisions.ai-sre.dev
+spec:
+  group: ai-sre.dev
+  scope: Namespaced
+  names:
+    kind: Decision
+    plural: decisions
+    singular: decision
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Action, type: string, jsonPath: .spec.action}
+        - {name: Investigation, type: integer, jsonPath: .spec.investigation}
+        - {name: By, type: string, jsonPath: .spec.by}
+        - {name: Outcome, type: string, jsonPath: .status.outcome}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [action, by]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: a decision can't be changed once it's made
+                - rule: self.action != 'approve' || (has(self.investigation) && has(self.proposal))
+                  message: an approval names the investigation and the proposal's fingerprint
+                - rule: self.action != 'reject' || (has(self.investigation) && has(self.reason) && size(self.reason) > 0)
+                  message: a rejection names the investigation and gives a reason
+                - rule: self.action != 'pause' || (has(self.reason) && size(self.reason) > 0)
+                  message: a pause gives a reason
+              properties:
+                action:
+                  type: string
+                  enum: [approve, reject, pause, unpause, forget]
+                investigation:
+                  type: integer
+                  minimum: 1
+                # The SHA-256 of the proposal as it was shown, so an approval covers exactly that fix.
+                proposal:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                # For forget: the memory's number. Without one, every memory is forgotten.
+                memory:
+                  type: integer
+                  minimum: 1
+                reason:
+                  type: string
+                  maxLength: 1000
+                # Who made it, as Kubernetes knows them. The admission policy checks it.
+                by:
+                  type: string
+                  minLength: 1
+                  maxLength: 512
+            status:
+              type: object
+              properties:
+                outcome:
+                  type: string
+                  enum: [recorded, refused]
+                message:
+                  type: string
+                recordedAt:
+                  type: string
+                  format: date-time
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: proposals.ai-sre.dev
+spec:
+  group: ai-sre.dev
+  scope: Namespaced
+  names:
+    kind: Proposal
+    plural: proposals
+    singular: proposal
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Investigation, type: integer, jsonPath: .spec.investigation}
+        - {name: Alert, type: string, jsonPath: .spec.alert}
+        - {name: Change, type: string, jsonPath: .spec.change}
+        # A date column would show a time still to come as <invalid>, so this one is shown as written.
+        - {name: Decide by, type: string, jsonPath: .spec.expiresAt}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [investigation, alert, service, change, proposal, expiresAt]
+              properties:
+                investigation: {type: integer}
+                alert: {type: string}
+                service: {type: string}
+                change: {type: string}
+                cause: {type: string}
+                why: {type: string}
+                expected: {type: string}
+                # The proposal exactly as the database holds it, as JSON. Its SHA-256 goes in the approval.
+                proposal: {type: string}
+                expiresAt: {type: string, format: date-time}
+                # Set while fixes are paused: by whom, since when and why.
+                paused: {type: string}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: decisions-carry-their-makers-name
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [ai-sre.dev]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [decisions]
+  validations:
+    - expression: request.operation != 'CREATE' || object.spec.by == request.userInfo.username
+      messageExpression: >-
+        'spec.by must be your own name as Kubernetes knows you, ' + request.userInfo.username
+    # The fixer finds an approval by this label, so it must name the same investigation.
+    - expression: >-
+        !has(object.spec.investigation) ||
+        (has(object.metadata.labels) && 'ai-sre.dev/investigation' in object.metadata.labels &&
+         object.metadata.labels['ai-sre.dev/investigation'] == string(object.spec.investigation))
+      message: the label ai-sre.dev/investigation must name the decision's investigation
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: decisions-carry-their-makers-name
+spec:
+  policyName: decisions-carry-their-makers-name
+  validationActions: [Deny]
+---
+# People who may decide on fixes. Bind a person or a group to it; on EKS, an access entry puts people in
+# the group ai-sre-approvers. Cluster administrators may decide anyway.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sre-approver
+  namespace: sre
+rules:
+  - apiGroups: [ai-sre.dev]
+    resources: [decisions]
+    verbs: [create, get, list, watch]
+  - apiGroups: [ai-sre.dev]
+    resources: [proposals]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sre-approvers
+  namespace: sre
+subjects:
+  - kind: Group
+    name: ai-sre-approvers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sre-approver
+---
+# The agent posts proposals, records decisions and answers in their status, and tidies up old ones.
+# It can't make a decision.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: investigator
+  namespace: sre
+rules:
+  - apiGroups: [ai-sre.dev]
+    resources: [proposals]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [ai-sre.dev]
+    resources: [decisions]
+    verbs: [get, list, delete]
+  - apiGroups: [ai-sre.dev]
+    resources: [decisions/status]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: investigator
+  namespace: sre
+subjects:
+  - kind: ServiceAccount
+    name: investigator
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: investigator
+---
+# The fixer only reads decisions, to find the person's approval of each fix it applies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fixer
+  namespace: sre
+rules:
+  - apiGroups: [ai-sre.dev]
+    resources: [decisions]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fixer
+  namespace: sre
+subjects:
+  - kind: ServiceAccount
+    name: fixer
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fixer

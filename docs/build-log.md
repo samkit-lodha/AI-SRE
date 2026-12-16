@@ -2,6 +2,44 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 7: approvals in the cluster
+
+**What changed**
+
+- **The planned design changed before any code was written.** The plan was for `sre approve` to send the person's Kubernetes token to the agent, which would check it with TokenReview and SubjectAccessReview. Two problems: kind signs people in with client certificates, so there is no token to send; and an EKS token can be reused by whoever holds it for about 15 minutes, so the agent would have held an administrator's access. Chosen instead: decisions made as objects in the cluster (decision 32).
+- `deploy/local/agent/approvals.yaml`: two custom resources, Decision and Proposal; an admission policy that refuses a Decision in anyone else's name, or with a label naming another investigation; rules that make a Decision unchangeable and require what each action needs; and roles for approvers, the agent and the fixer. Both `make agent` and `make aws-deploy` apply it.
+- `sre_agent/decisions.py`: the agent's new thread carries out each decision once, records it in a new table `decisions` (migration 010), answers in its status, posts proposals and deletes answered decisions after a day. The fixer's check for a matching approval in the cluster is there too.
+- `sre approve`, `reject`, `pause`, `unpause` and `forget` make Decisions, signed in to the cluster as the person, and wait for the agent's answer. `sre pending` reads proposals from the cluster. An approval carries the SHA-256 fingerprint of the fix shown.
+- The fixer refuses a fix approved only in the database.
+- The test suite decides as `evals`, by impersonation, in the approvers' group.
+- On AWS: the agent's database user may add decisions but not change them, and the Terraform variable `approvers` gives other IAM users an access entry in the approvers' group, and nothing else. Validated, not applied.
+
+**Checks**
+
+All in `docs/aws.md`, section 12. Run on the local cluster only; on EKS at step 8, when the platform next runs.
+
+| Check | Result |
+| --- | --- |
+| Test suite | 356 pass, 57 new: 14 for decisions, 6 more for the commands, 5 new refusals by the fixer, 32 more cluster questions |
+| Roles, asked of the cluster | Approvers, people without the role, the agent and the fixer may do exactly what the table in section 11 says |
+| Admission policy, as dry runs | A decision in alice's own name accepted; 8 malformed ones refused, each with its own message |
+| Changing a decision, for real | Refused, even for the administrator |
+| Live check, scratch database | 15 of 15: proposals posted; approval recorded under the signed-in name; the fixer, as itself, finds it; alice rejects; mallory can neither see nor decide; a decision in someone else's name refused; an approval only in the database refused by the fixer; a pause marked on proposals and removed after. Nothing left over |
+
+**Failures and surprises**
+
+- **kubectl couldn't write a decision's answer as the agent,** because it reads an object before changing its status, which the agent's role doesn't allow. The Python client sends the change directly, and the live check showed that one right is enough.
+- **A merge patch keeps fields it doesn't mention.** The "fixes are paused" note would have stayed on every proposal after an unpause. The agent now sends `null` for fields to remove. Caught while writing the code, confirmed by the live check.
+- **kubectl shows a date column as an age, and a time still to come as `<invalid>`,** so the proposals' deadline column is plain text, cut to whole seconds.
+- **Without the role, `sre pending` and `sre approve` failed with a raw error.** The live check found it; they now say reading was refused and which role is needed.
+- **Four fixer tests changed a proposal after approving it** to test later rules. With the new check they were refused earlier, for the wrong reason. They now record an approval of the changed proposal in the cluster too, as if the agent had proposed it so, and a new test covers a change made in the database alone.
+- **One test failed once in three full runs:** it expected "29 min left", and got 30. The command now works out the minutes left on the person's computer, from a deadline the database set, and the Mac's clock was 14 milliseconds behind the database's. The test accepts 29 or 30, and the command never shows more than 30.
+- **The deployed agent and fixer on the Mac still run the code from before this step** until the next `make agent`, which wasn't run, because it also reloads the Bedrock key. The live check ran the new code from the Mac, as each program's service account.
+
+**Costs**
+
+Nothing on AWS. Everything ran on the Mac.
+
 ## 2026-12-17: Phase 3, step 6: the platform on EKS
 
 **What changed**
@@ -30,7 +68,7 @@ Rough notes on failures, surprises and numbers, newest first.
 
 **Checks**
 
-All in `docs/aws.md`, section 11.
+All in `docs/aws.md`, section 12.
 
 | Check | Result |
 | --- | --- |
@@ -82,7 +120,7 @@ The platform existed for 37 minutes, so about 25 cents with a full NAT hour. Mon
 
 **Checks**
 
-All in `docs/aws.md`, section 11.
+All in `docs/aws.md`, section 12.
 
 | Check | Result |
 | --- | --- |
@@ -141,7 +179,7 @@ Steps 4 to 7 don't need a working model. The local agent keeps using the old acc
 
 **Checks**
 
-All in `docs/aws.md`, section 11.
+All in `docs/aws.md`, section 12.
 
 | Check | Result |
 | --- | --- |
@@ -204,7 +242,7 @@ Its description said "cluster's". `terraform validate` and `plan` can't catch th
 
 **Checks**
 
-All passed. The full list and the test job's output are in `docs/aws.md`, section 11.
+All passed. The full list and the test job's output are in `docs/aws.md`, section 12.
 
 - Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
 - Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.

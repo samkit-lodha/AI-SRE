@@ -2,19 +2,20 @@
 Skipped if the database isn't reachable."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import kubernetes.client as k8s
 import pytest
 from kubernetes.client import ApiException
 
-from sre_agent import cli, fixer, fixes, store
+from sre_agent import cli, decisions, fixer, fixes, store
 from sre_agent.agent import Investigation
 from sre_agent.alerts import Alert
 from sre_agent.diagnosis import Diagnosis
 from sre_agent.tools import Sources
 from sre_agent.tools.workloads import REVISION
+from tests.fake_cluster import FakeCluster
 
 FIXER = "system:serviceaccount:sre:fixer"
 DIAGNOSIS = Diagnosis(
@@ -110,7 +111,9 @@ def kube() -> FakeApps:
 
 @pytest.fixture
 def sources(kube) -> Sources:
-    return Sources("shop", SimpleNamespace(apps=kube, core=None), prometheus=None)
+    """The Decision objects are kept by a stand-in that takes any name in spec.by, so a test can make a
+    decision in anyone's name."""
+    return Sources("shop", SimpleNamespace(apps=kube, core=None, custom=FakeCluster(user=None)), None)
 
 
 def alert(name="HighErrorRate") -> Alert:
@@ -130,11 +133,24 @@ def proposed(connection, sources, alert_name="HighErrorRate", **fields) -> int:
     return job.investigation_id
 
 
+def vouch(connection, sources, investigation: int, by: str = "sam") -> str:
+    """A Decision in the cluster that approves the fix as it is now in the database, as `sam` would make
+    with `sre approve`."""
+    [proposal] = connection.execute(
+        "SELECT proposal FROM approvals WHERE investigation_id = %s", (investigation,)
+    ).fetchone()
+    return decisions.make(
+        sources.kube.custom, "approve", by, investigation, proposal=decisions.fingerprint(proposal)
+    )
+
+
 def approved(connection, sources, alert_name="HighErrorRate", **fields) -> int:
-    """An approved fix, by default scaling shop from 2 to 4 pods."""
+    """A fix approved by sam, in the database and in the cluster. By default it scales shop from 2 to 4
+    pods."""
     fields = fields or {"action": "scale", "replicas": 4}
     investigation = proposed(connection, sources, alert_name, **fields)
     store.decide(connection, investigation, approved=True, by="sam")
+    vouch(connection, sources, investigation)
     return investigation
 
 
@@ -231,10 +247,42 @@ def test_fixes_nobody_approved_are_never_taken_and_refused_if_handed_over(connec
 
 
 def _set_proposal(connection, investigation, **values):
+    """Change the fix in the database only, after sam approved it."""
     connection.execute(
         "UPDATE approvals SET proposal = proposal || %s::jsonb WHERE investigation_id = %s",
         (json.dumps(values), investigation),
     )
+
+
+def _proposed_instead(connection, sources, investigation, **values):
+    """As if the agent had proposed this fix, and sam had approved it as shown. The fixer's own rules
+    still have to catch what's wrong with it."""
+    _set_proposal(connection, investigation, **values)
+    vouch(connection, sources, investigation)
+
+
+def _only_in_the_database(connection, sources):
+    sources.kube.custom.objects["decisions"].clear()
+
+
+def _approved_in_the_cluster_by(person, minutes_late=0):
+    def setup(connection, sources, kube, investigation):
+        _only_in_the_database(connection, sources)
+        [deadline] = connection.execute(
+            "SELECT expires_at FROM approvals WHERE investigation_id = %s", (investigation,)
+        ).fetchone()
+        if minutes_late:
+            sources.kube.custom.clock = deadline + timedelta(minutes=minutes_late)
+        vouch(connection, sources, investigation, by=person)
+
+    return setup
+
+
+def _decisions_unreadable(connection, sources, kube, investigation):
+    def forbidden(*args, **kwargs):
+        raise ApiException(403, "Forbidden")
+
+    sources.kube.custom.list_namespaced_custom_object = forbidden
 
 
 def _changed_shop_minutes_ago(minutes):
@@ -273,8 +321,28 @@ REFUSALS = {
         lambda c, s, k, i: store.resolve_alert(c, "fp-HighErrorRate"),
         "The alert cleared before the fix could be applied",
     ),
+    "approved only in the database": (
+        lambda c, s, k, i: _only_in_the_database(c, s),
+        "No approval of this exact fix by sam was found in the cluster",
+    ),
+    "approved in the cluster by someone else": (
+        _approved_in_the_cluster_by("eve"),
+        "No approval of this exact fix by sam was found in the cluster",
+    ),
+    "approved in the cluster too late": (
+        _approved_in_the_cluster_by("sam", minutes_late=1),
+        "No approval of this exact fix by sam was found in the cluster",
+    ),
+    "changed in the database after it was approved": (
+        lambda c, s, k, i: _set_proposal(c, i, replicas=5, change="Scale shop from 2 to 5 pods"),
+        "No approval of this exact fix by sam was found in the cluster",
+    ),
+    "the decisions can't be read": (
+        _decisions_unreadable,
+        "The decisions in the cluster could not be read: 403 Forbidden",
+    ),
     "another service": (
-        lambda c, s, k, i: _set_proposal(c, i, service="payments"),
+        lambda c, s, k, i: _proposed_instead(c, s, i, service="payments"),
         "is for the service 'payments', but the alert is about 'shop'",
     ),
     "changed 5 minutes ago": (
@@ -282,7 +350,7 @@ REFUSALS = {
         "The fixer changed shop 5 min ago",
     ),
     "an action not allowed": (
-        lambda c, s, k, i: _set_proposal(c, i, action="delete"),
+        lambda c, s, k, i: _proposed_instead(c, s, i, action="delete"),
         "'delete' is not an action the fixer applies",
     ),
     "scaled by someone since": (
@@ -294,11 +362,11 @@ REFUSALS = {
         "revision 12 -> 13",
     ),
     "outside the limits": (
-        lambda c, s, k, i: _set_proposal(c, i, replicas=10, change="Scale shop from 2 to 10 pods"),
+        lambda c, s, k, i: _proposed_instead(c, s, i, replicas=10, change="Scale shop from 2 to 10 pods"),
         "Scale to between 2 and 6 pods",
     ),
     "not the change approved": (
-        lambda c, s, k, i: _set_proposal(c, i, change="Scale shop from 2 to 3 pods"),
+        lambda c, s, k, i: _proposed_instead(c, s, i, change="Scale shop from 2 to 3 pods"),
         "the change would be: Scale shop from 2 to 4 pods. That isn't what was approved",
     ),
     "refused in the dry run": (

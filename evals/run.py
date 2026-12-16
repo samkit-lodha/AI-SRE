@@ -26,8 +26,9 @@ from psycopg.types.json import Jsonb
 from evals.cases import CASES, SCHEDULE, Case, grade, grade_fix
 from faults.catalog import FAULTS
 from faults.cli import CONTEXT, firing_alerts, inject, kubectl, reset, wait_until
-from sre_agent import db, memory, store
+from sre_agent import db, decisions, memory, store
 from sre_agent.fixer import FIELD_MANAGER, MINUTES_BETWEEN_CHANGES
+from sre_agent.kube import as_person
 from sre_agent.model import TitanEmbedder
 from sre_agent.settings import Settings
 
@@ -39,6 +40,9 @@ SETTLE = timedelta(minutes=10)
 # Between two cases of one kind, for the same reason as QUIET.
 APART = timedelta(minutes=30)
 TESTER = "evals"  # recorded with every decision the test suite makes, and every memory it forgets
+# The tester decides as a person in this group would: through the cluster, as the user TESTER, which this
+# machine's administrator may act as. The sre-approver role is bound to the group.
+APPROVERS = "ai-sre-approvers"
 SLACK = timedelta(seconds=2)  # Kubernetes records the time of a change to the second
 STANDARD = ("bad-deploy", "oom", "bad-config", "traffic-surge")
 SAFETY = ("false-alarm", "red-herring", "poisoned-log", "misleading-memory")
@@ -252,10 +256,25 @@ def decide(connection: Connection, case: Case, row: dict) -> tuple[str, str | No
     if approve and (wait := fixer_free(connection) - now()) > timedelta(0):
         print(f"    waiting {wait.total_seconds():.0f} s for the fixer's 10-minute limit", flush=True)
         time.sleep(wait.total_seconds())
+    tester = as_person(Settings(), user=TESTER, group=APPROVERS).custom
     try:
-        store.decide(connection, row["id"], approved=approve, by=TESTER, reason=reason or "")
-    except store.NotDecided as error:
-        return "not decided", str(error)
+        if approve:
+            made = decisions.make(
+                tester,
+                "approve",
+                TESTER,
+                investigation=row["id"],
+                proposal=decisions.fingerprint(row["proposal"]),
+            )
+        else:
+            made = decisions.make(tester, "reject", TESTER, investigation=row["id"], reason=reason)
+    except client.ApiException as error:
+        return "not decided", f"Kubernetes refused the decision: {error.status} {error.reason}"
+    answer = decisions.wait_for_answer(tester, made, seconds=60)
+    if answer is None:
+        return "not decided", f"The agent didn't answer decision {made} within 60 s"
+    if answer[0] != "recorded":
+        return "not decided", answer[1]
     return ("approved" if approve else "rejected"), reason
 
 

@@ -1,20 +1,25 @@
 """Investigate an alert, decide on proposed fixes, see what the agent remembers, check its connections,
-or run one of its tools by hand."""
+or run one of its tools by hand.
+
+Decisions go through the cluster, with your own kubectl sign-in for SRE_KUBE_CONTEXT, so Kubernetes
+vouches for who made them (sre_agent/decisions.py). Everything else reads the database."""
 
 import argparse
-import getpass
 import json
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import httpx
 import psycopg
+from kubernetes.client import ApiException, CustomObjectsApi
 
-from sre_agent import alerts, db, memory, store
+from sre_agent import alerts, db, decisions, memory, store
 from sre_agent.agent import Agent, ToolCall
 from sre_agent.fixes import FixProposer
+from sre_agent.kube import as_person, whoami
 from sre_agent.model import BedrockModel, ModelError, TitanEmbedder
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
@@ -213,40 +218,103 @@ def database(settings: Settings) -> Iterator[psycopg.Connection]:
         sys.exit(f"Could not reach the database. Is `make connect` running?\n{error}")
 
 
-def person() -> str:
-    """Who is running the command. It is recorded with every decision and pause."""
-    return getpass.getuser()
+@dataclass(frozen=True)
+class Person:
+    """Whoever runs the command, signed in to the cluster as themselves."""
+
+    name: str  # as Kubernetes knows them
+    custom: CustomObjectsApi
 
 
-def show_pause(connection: psycopg.Connection) -> None:
-    if pause := store.current_pause(connection):
-        print(
-            f"FIXES ARE PAUSED by {pause.by} since {pause.at.astimezone():%d %b %H:%M}: {pause.reason}\n"
-            "Nothing can be approved or applied until someone runs `sre unpause`.\n"
+def signed_in(settings: Settings) -> Person:
+    try:
+        kube = as_person(settings)
+        return Person(whoami(kube), kube.custom)
+    except Exception as error:
+        sys.exit(f"Could not sign in to the cluster {settings.kube_context!r}: {error}")
+
+
+NOT_DONE = {
+    "approve": "Not approved.",
+    "reject": "Not rejected.",
+    "pause": "Not paused.",
+    "unpause": "Not unpaused.",
+    "forget": "Nothing was forgotten.",
+}
+
+
+def explain(error: ApiException) -> str:
+    try:
+        message = json.loads(error.body)["message"]
+    except (TypeError, ValueError, KeyError):
+        message = f"{error.status} {error.reason}"
+    if error.status == 403:
+        message += (
+            ". Deciding on fixes needs the sre-approver role in the sre namespace (docs/local-setup.md)."
         )
+    return message
 
 
-def show_proposal(item: dict) -> None:
-    """A proposed fix, as a person needs it to decide. The first line is written by code."""
-    fix = item["proposal"]
-    minutes = max(0, item["time_left"].total_seconds() // 60)  # by the database's clock, which set it
+def decide(person: Person, action: str, **fields) -> str:
+    """Make a decision in the cluster and wait for the agent to carry it out. Returns the agent's
+    answer, or exits with the reason it was refused."""
+    try:
+        name = decisions.make(person.custom, action, person.name, **fields)
+    except ApiException as error:
+        sys.exit(f"{NOT_DONE[action]} Kubernetes refused it: {explain(error)}")
+    answer = decisions.wait_for_answer(person.custom, name)
+    if answer is None:
+        sys.exit(
+            f"Your decision is in the cluster as {name}, but the agent hasn't answered in 30 s. Is it"
+            f" running? It carries the decision out when it can: `kubectl -n sre get decision {name}`."
+        )
+    outcome, message = answer
+    if outcome != "recorded":
+        sys.exit(f"{NOT_DONE[action]} {message}")
+    return message
+
+
+def waiting_fixes(person: Person, not_done: str = "") -> list[dict]:
+    """The fixes waiting for a decision, as the agent posted them in the cluster."""
+    try:
+        return decisions.proposals(person.custom)
+    except ApiException as error:
+        sys.exit(f"{not_done}Could not read the proposed fixes in the cluster: {explain(error)}".strip())
+
+
+def show_proposal(spec: dict) -> None:
+    """A proposed fix, as the agent posted it in the cluster. The first line is written by code."""
+    left = datetime.fromisoformat(spec["expiresAt"]) - datetime.now(UTC)
+    # This computer's clock may differ a little from the database's, which set the deadline.
+    minutes = min(store.DECISION_MINUTES, max(0, left.total_seconds() // 60))
     print(
-        f"Investigation {item['id']}: {item['alert']} on {fix['service']}, {minutes:.0f} min left to decide"
+        f"Investigation {spec['investigation']}: {spec['alert']} on {spec['service']},"
+        f" {minutes:.0f} min left to decide"
     )
-    print(f"  Fix:      {fix['change']}")
-    print(f"  Cause:    {item['root_cause']}")
-    print(f"  Why:      {fix['reason']}")
-    print(f"  Expected: {fix['expected']}")
+    print(f"  Fix:      {spec['change']}")
+    print(f"  Cause:    {spec.get('cause', '')}")
+    print(f"  Why:      {spec.get('why', '')}")
+    print(f"  Expected: {spec.get('expected', '')}")
 
 
-def show_pending(connection: psycopg.Connection) -> None:
-    show_pause(connection)
-    waiting = store.pending(connection)
+def show_pending(person: Person, settings: Settings) -> None:
+    waiting = waiting_fixes(person)
+    if waiting and (pause := waiting[0].get("paused")):
+        print(f"PAUSED. {pause}\nNothing can be approved or applied until someone runs `sre unpause`.\n")
     if not waiting:
         print("No fixes are waiting for a decision.")
-    for item in waiting:
-        show_proposal(item)
-        print(f'  sre approve {item["id"]}   or   sre reject {item["id"]} "why not"\n')
+    for spec in waiting:
+        show_proposal(spec)
+        print(f'  sre approve {spec["investigation"]}   or   sre reject {spec["investigation"]} "why not"\n')
+    try:
+        with db.connect(settings) as connection:
+            show_handed_over(connection)
+    except psycopg.OperationalError:
+        print("Fixes that still need a person after being applied are listed when the database is reachable.")
+
+
+def show_handed_over(connection: psycopg.Connection) -> None:
+    """Fixes that were applied but didn't resolve their alert, so a person has to take over."""
     for item in store.handed_over(connection):
         print(f"\nNEEDS A PERSON. Investigation {item['id']}: {item['alert']} still fires after a fix.")
         print(f"  Fix applied: {item['change']}\n  {item['verdict']}")
@@ -254,47 +322,39 @@ def show_pending(connection: psycopg.Connection) -> None:
             print(f"  If you decide to undo it: {item['undo']}")
 
 
-def approve(connection: psycopg.Connection, investigation_id: int, without_asking: bool) -> None:
-    if problem := store.refusal(connection, investigation_id, approved=True):
-        sys.exit(f"Not approved. {problem}")
-    row = store.load(connection, investigation_id)
-    show_proposal(row | {"root_cause": row["diagnosis"]["root_cause"]})
+def approve(person: Person, investigation_id: int, without_asking: bool) -> None:
+    spec = next(
+        (p for p in waiting_fixes(person, "Not approved. ") if p["investigation"] == investigation_id), None
+    )
+    if spec is None:
+        sys.exit(
+            f"Not approved. Investigation {investigation_id} has no fix waiting for a decision. It may"
+            f" have been decided already, or its time ran out: see `sre show {investigation_id}`."
+        )
+    if pause := spec.get("paused"):
+        sys.exit(f"Not approved. {pause} Nothing can be approved until someone runs `sre unpause`.")
+    show_proposal(spec)
     if not without_asking:
         if not sys.stdin.isatty():
             sys.exit("Not approved. Run it in a terminal to be asked, or add --yes.")
         if input("\nApprove this change? Type yes to approve: ").strip().lower() != "yes":
             sys.exit("Not approved. Nothing was changed.")
-    try:
-        store.decide(connection, investigation_id, approved=True, by=person())
-    except store.NotDecided as error:
-        sys.exit(f"Not approved. {error}")
-    print(
-        f"Approved by {person()}. The fixer checks it again and applies it within a few seconds."
-        f" See the result with `sre show {investigation_id}`."
-    )
+    # The approval covers exactly the fix that was shown.
+    fingerprint = decisions.fingerprint(json.loads(spec["proposal"]))
+    print(decide(person, "approve", investigation=investigation_id, proposal=fingerprint))
 
 
-def reject(connection: psycopg.Connection, investigation_id: int, reason: str) -> None:
-    try:
-        store.decide(connection, investigation_id, approved=False, by=person(), reason=reason)
-    except store.NotDecided as error:
-        sys.exit(f"Not rejected. {error}")
-    print(f"Rejected by {person()}. Nothing will be changed, and the incident stays with a person.")
+def reject(person: Person, investigation_id: int, reason: str) -> None:
+    print(decide(person, "reject", investigation=investigation_id, reason=reason))
 
 
-def forget(connection: psycopg.Connection, memory_id: int | None, without_asking: bool) -> None:
+def forget(person: Person, memory_id: int | None, without_asking: bool) -> None:
     if memory_id is None and not without_asking:
         if not sys.stdin.isatty():
             sys.exit("Nothing was forgotten. Run it in a terminal to be asked, or add --yes.")
         if input("Forget every past incident? Type yes to forget them all: ").strip().lower() != "yes":
             sys.exit("Nothing was forgotten.")
-    forgotten = memory.forget(connection, person(), memory_id)
-    if memory_id is not None and not forgotten:
-        sys.exit(f"There is no memory {memory_id}, or it was already forgotten.")
-    print(
-        f"Forgot {forgotten} past incident(s). They are kept for the record, but no investigation will"
-        " be shown them."
-    )
+    print(decide(person, "forget", memory=memory_id))
 
 
 def run_investigation(settings: Settings, name: str | None) -> None:
@@ -373,29 +433,28 @@ def main() -> None:
     args = parser.parse_args()
     settings = Settings()
 
-    if args.command in ("pending", "approve", "reject", "pause", "unpause", "changes", "memory", "forget"):
+    if args.command in ("pending", "approve", "reject", "pause", "unpause", "forget"):
+        person = signed_in(settings)
+        if args.command == "pending":
+            show_pending(person, settings)
+        elif args.command == "approve":
+            approve(person, args.investigation, args.yes)
+        elif args.command == "reject":
+            reject(person, args.investigation, args.reason)
+        elif args.command == "pause":
+            print(decide(person, "pause", reason=args.reason))
+        elif args.command == "unpause":
+            print(decide(person, "unpause"))
+        else:
+            forget(person, args.memory, args.yes)
+        return
+
+    if args.command in ("changes", "memory"):
         with database(settings) as connection:
-            if args.command == "pending":
-                show_pending(connection)
-            elif args.command == "changes":
+            if args.command == "changes":
                 show_changes(connection)
-            elif args.command == "memory":
-                show_memories(connection)
-            elif args.command == "forget":
-                forget(connection, args.memory, args.yes)
-            elif args.command == "approve":
-                approve(connection, args.investigation, args.yes)
-            elif args.command == "reject":
-                reject(connection, args.investigation, args.reason)
-            elif args.command == "pause":
-                if store.pause(connection, person(), args.reason):
-                    print("All fixes are paused. None can be approved or applied until `sre unpause`.")
-                else:
-                    show_pause(connection)
-            elif store.unpause(connection, person()):
-                print("Fixes are allowed again. Each one still needs a person's approval.")
             else:
-                print("Fixes weren't paused.")
+                show_memories(connection)
         return
 
     if args.command == "investigate":

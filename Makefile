@@ -37,7 +37,8 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
 
 agent: agent-image webhook-token ## Deploy the agent, the fixer, their database and their identities
-	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/postgres.yaml
+	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/approvals.yaml \
+		-f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
 	@$(MAKE) --no-print-directory agent-key
 	$(KUBECTL) apply -f deploy/local/agent/agent.yaml -f deploy/local/agent/fixer.yaml

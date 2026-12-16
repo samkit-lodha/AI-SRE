@@ -1,8 +1,8 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 to 6 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. On EKS, an alert travels from Prometheus to the agent through Alertmanager, the database and an SQS queue, and the agent starts investigating. All of it has been tested.
+> **Status:** Phase 3, steps 1 to 7 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. On EKS, an alert travels from Prometheus to the agent through Alertmanager, the database and an SQS queue, and the agent starts investigating. A person approves a fix in the cluster, under the name Kubernetes knows them by, and the fixer applies only fixes approved that way. All of it has been tested; the approvals so far on the local cluster.
 >
-> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 13). So on EKS every investigation stops at its first call to the model. The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
+> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 14). So on EKS every investigation stops at its first call to the model. The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -23,9 +23,10 @@ This page explains what has been built so far, how to use it, what it costs, and
 8. [Who can do what: identities](#8-who-can-do-what-identities)
 9. [The queue between alerts and the agent](#9-the-queue-between-alerts-and-the-agent)
 10. [Putting the programs on the cluster](#10-putting-the-programs-on-the-cluster)
-11. [The checks](#11-the-checks)
-12. [What it costs](#12-what-it-costs)
-13. [When things go wrong](#13-when-things-go-wrong)
+11. [Who may approve a fix](#11-who-may-approve-a-fix)
+12. [The checks](#12-the-checks)
+13. [What it costs](#13-what-it-costs)
+14. [When things go wrong](#14-when-things-go-wrong)
 
 ## 1. The big picture
 
@@ -67,8 +68,8 @@ Phase 3 is built in ten steps:
 | 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Done 17 Dec |
 | 5 | SQS as the queue between alerts and the agent | Done 17 Dec |
 | 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | Done 17 Dec |
-| 7 | Approvals with a real identity instead of a login name | Next |
-| 8 | Faults and tests on EKS | |
+| 7 | Approvals with a real identity instead of a login name | Done 17 Dec, tested on the local cluster |
+| 8 | Faults and tests on EKS | Next |
 | 9 | A full 17-case test run, then delete everything and scan for leftovers | |
 | 10 | Close-out | |
 
@@ -106,6 +107,12 @@ Phase 3 is built in ten steps:
 | **ConfigMap and Secret** | Kubernetes objects holding settings for pods. A Secret is for passwords and tokens: Kubernetes keeps it apart and shows it only to those allowed to read it. |
 | **Job** | A Kubernetes pod that runs a task once to the end, instead of running all the time. |
 | **Kustomize overlay** | A set of changes laid over existing Kubernetes files, such as "on AWS, use this database address", without copying the files. |
+| **Custom resource** | A new kind of Kubernetes object that a project defines for itself. This one adds two: a *Proposal*, a fix waiting for a decision, and a *Decision*, a person's approval, rejection, pause, unpause or "forget". |
+| **Role and role binding** | Kubernetes' way of deciding who may do what. A role lists what may be done, such as "create Decisions in `sre`"; a role binding gives it to people, groups or service accounts. |
+| **Admission policy** | A rule Kubernetes applies to every object as it arrives, after checking who sent it. Ours refuses a Decision whose maker's name isn't the sender's own. |
+| **Impersonation** | An administrator acting as someone else, to check what that person may do, or to act for a test. Kubernetes records who really sent each request. |
+| **Fingerprint (SHA-256)** | A 64-character summary of a piece of text. The smallest change to the text gives a completely different fingerprint, so it shows whether two texts are exactly the same. |
+| **Access entry** | EKS's list of which AWS identities may use the cluster, and with which Kubernetes groups or rights. |
 
 ## 3. Signing in
 
@@ -147,7 +154,7 @@ After 12 hours, or whenever a command says to sign in, run `aws login --profile 
 **Guardrails on the account:**
 
 - **Budgets.** Two monthly AWS budgets, $50 and $25, email when spending passes their thresholds. They warn; they don't stop anything. Deleting the platform after each session is what keeps costs low.
-- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 13). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
+- **The Paid plan.** New AWS accounts start on a Free plan that only allows small servers, and it refused our nodes (section 14). The account was upgraded to the Paid plan; its $120 of sign-up credits carried over.
 - **A server limit.** A new account may run 8 virtual CPUs of ordinary on-demand servers at once. The two nodes use 4.
 
 Why `aws login` rather than IAM Identity Center or saved access keys is explained in [decision 23](decisions.md#23-signing-in-with-aws-login-in-an-account-the-owner-fully-controls-on-the-paid-plan).
@@ -575,7 +582,7 @@ A few pieces that AWS services create for themselves aren't tagged: the cluster'
 | Database, as `sre_fixer` | refused | allowed | no credentials |
 | Anything else on AWS (S3, Secrets Manager, ...) | denied | denied | no credentials |
 
-Every cell was checked from a real pod (section 11).
+Every cell was checked from a real pod (section 12).
 
 The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
 
@@ -811,6 +818,7 @@ The administrator owns every table. The agent's and the fixer's users get only t
 | --- | --- | --- |
 | `incidents`, `investigations` | read, add, change | read. For investigations, change only the status |
 | `approvals`, `pauses` | read, add, change | read |
+| `decisions`: each decision a person made in the cluster (section 11) | read, add | nothing |
 | `fixes`: the fixer's record of what it did to the cluster | read | read, add, change |
 | `alerts`, `tool_calls`, `verifications`, `memories` | read, add, change | nothing |
 | LangGraph's saved state: `checkpoints`, `checkpoint_blobs`, `checkpoint_writes` | read, add, change, delete | nothing |
@@ -823,9 +831,9 @@ Why these and no more:
 - **Neither program can change the database's design,** even if it were tricked into trying. Only the administrator can, and only the setup job signs in as the administrator.
 - **The agent reads text that anyone can write into logs.** So it may not write or change the fixer's record of what was done to the cluster, and may delete nothing except LangGraph's saved state, which the library itself tidies up.
 - **The fixer changes the cluster.** So it reads only what it needs to carry out an approved fix, writes only its own record, and changes only an investigation's status. It can't approve a fix, lift a pause, change a diagnosis, or read the agent's tool calls or memories.
-- **Not yet right:** the agent's user may still add and change approvals and pauses, because on the Mac `sre approve` signs in as the agent. Step 7 gives each person their own database identity for that.
+- **Approvals are no longer taken on the database's word.** The agent's user may still add and change approvals and pauses, because the agent records people's decisions there. But since step 7 the fixer applies a fix only if the cluster also holds that person's approval of exactly that fix, which the agent can't make (section 11).
 
-Every row was tried on RDS, from the agent's and the fixer's own pods (section 11).
+Every row was tried on RDS, from the agent's and the fixer's own pods (section 12).
 
 ### Migrations run before the programs start
 
@@ -884,7 +892,232 @@ Everything up to the model worked on AWS's own services: Prometheus and Alertman
 
 The run also found a race in step 5's relay, which held the investigation for a minute instead of a second. Section 9 explains it, and it has been fixed (decision 31).
 
-## 11. The checks
+## 11. Who may approve a fix
+
+**In short:** a person now approves a fix by leaving a note in the cluster under their own name, not by writing a row in the database. Kubernetes checks who they are and whether they may approve, and refuses a note in anyone else's name. The agent carries the note out, and the fixer won't apply a fix unless it finds that note in the cluster, made by the person the database names, for exactly the fix they saw.
+
+### What was wrong before
+
+Until step 7, `sre approve 7` wrote "approved by sam" straight into the database, where "sam" was the computer's login name. That had three weaknesses:
+
+- **Anyone who could write to the database could approve, under any name.** The login name proved nothing.
+- **The agent's own database user could write approvals.** The agent reads text that anyone can put into logs. If it were ever tricked into writing an approval, the fixer would have applied the fix.
+- **On EKS, the database is private.** A person approving from a laptop would need a way into it.
+
+The cluster already solves the hard part. Everyone who uses it signs in, on the Mac with a certificate made by kind, on EKS with their AWS identity, and Kubernetes checks every request. So the decision is now made in the cluster.
+
+### How an approval travels
+
+```mermaid
+sequenceDiagram
+    actor Sam as A person (sam)
+    participant CLI as sre approve 7
+    participant K8s as Kubernetes API
+    participant Agent as Agent
+    participant DB as Database
+    participant Fixer as Fixer
+    Agent->>K8s: posts Proposal investigation-7 (keeps them in step every 2 s)
+    Sam->>CLI: sre approve 7
+    CLI->>K8s: who am I? and the Proposal
+    K8s-->>CLI: "sam", and the fix
+    CLI->>Sam: shows the fix, asks for a typed "yes"
+    Sam->>CLI: yes
+    CLI->>K8s: create Decision: approve 7, by sam, fingerprint a1ec8f...
+    Note over K8s: signed in as sam? may sam decide?<br/>is spec.by "sam"? label matches?
+    K8s-->>CLI: created as approve-6429d
+    Agent->>K8s: new decisions? (every 2 s)
+    Agent->>DB: same fix as shown? record the approval<br/>and the decision, in one transaction
+    Agent->>K8s: status: recorded, "Approved by sam..."
+    CLI-->>Sam: Approved by sam. The fixer checks it again...
+    Fixer->>DB: an approved fix to apply
+    Fixer->>K8s: an approval of exactly this fix, by sam, in time?
+    Fixer->>Fixer: every other check, then the change
+```
+
+Pausing, unpausing, rejecting and forgetting a past incident travel the same way, with a different action in the Decision.
+
+### Two new kinds of object in the cluster
+
+Kubernetes can be taught new kinds of object, called *custom resources*. `deploy/local/agent/approvals.yaml` adds two, in the `sre` namespace:
+
+**A Proposal** is a fix waiting for a decision, posted by the agent. It is there so a person needs only access to the cluster to see it, not to the database. The agent keeps the list in step with the database: it adds new ones, marks them all while fixes are paused, and removes each once it's decided or its 30 minutes run out.
+
+The examples here come from the live check on the local cluster (section 12), at 21:38 UTC on 16 December. It made three fixes wait for a decision:
+
+```text
+$ kubectl -n sre get proposals
+NAME              INVESTIGATION   ALERT             CHANGE                        DECIDE BY
+investigation-1   1               HighErrorRate     Scale shop from 2 to 4 pods   2026-12-16T22:08:47Z
+investigation-2   2               HighLatency       Scale shop from 2 to 4 pods   2026-12-16T22:08:47Z
+investigation-3   3               PodCrashLooping   Scale shop from 2 to 4 pods   2026-12-16T22:08:47Z
+```
+
+**A Decision** is one person's decision. Approving investigation 1 made this one, shown with a few of Kubernetes' own fields left out:
+
+```yaml
+apiVersion: ai-sre.dev/v1
+kind: Decision
+metadata:
+  name: approve-2kk8w            # "approve-" and a random ending from Kubernetes
+  namespace: sre
+  creationTimestamp: "2026-12-16T21:38:50Z"    # when Kubernetes accepted it
+  labels:
+    ai-sre.dev/investigation: "1"              # so the fixer can find it quickly
+spec:
+  action: approve                # or reject, pause, unpause, forget
+  by: kubernetes-admin           # must be the name Kubernetes knows its maker by
+  investigation: 1
+  proposal: a1ec8fcaf70cd679c89d131450f4ae9eb7b2a3c89bc03c6aa52d685fa0ea53e6   # the fix's fingerprint
+status:                          # written by the agent, and only by it
+  message: Approved by kubernetes-admin. The fixer checks it again and applies it
+    within a few seconds. See the result with `sre show 1`.
+  outcome: recorded              # or refused
+  recordedAt: "2026-12-16T21:38:51.534410+00:00"
+```
+
+The agent recorded it 1.5 seconds after Kubernetes accepted it. All the decisions of the check:
+
+```text
+$ kubectl -n sre get decisions
+NAME            ACTION    INVESTIGATION   BY                 OUTCOME    AGE
+approve-2kk8w   approve   1               kubernetes-admin   recorded   15s
+pause-mh676     pause                     kubernetes-admin   recorded   12s
+reject-2r4r6    reject    2               alice              recorded   14s
+unpause-cz9js   unpause                   kubernetes-admin   recorded   4s
+```
+
+`kubernetes-admin` is the name kind gives the Mac's administrator. `alice` was a second person, made up for the check: the administrator may act as someone else, which Kubernetes calls *impersonation*, and did so as alice in the approvers' group. Answered decisions are deleted from the cluster after a day; the database keeps every one.
+
+### What Kubernetes checks before it keeps a decision
+
+Three separate checks, all inside Kubernetes, all before the agent sees anything:
+
+1. **Who you are.** Kubernetes knows who signed in, from kind's certificate or from AWS.
+2. **Whether you may decide.** Kubernetes' role-based access control: a *role* lists what may be done, and a *role binding* gives it to people. The `sre-approver` role lets the group `ai-sre-approvers` make decisions and read proposals in `sre`. Cluster administrators may anyway.
+3. **Whether the decision is well formed and in your own name.** An *admission policy*, a rule Kubernetes applies to every object as it arrives, refuses a decision whose `by` isn't your name, or whose label names a different investigation. The Decision's own rules require what each action needs, and refuse any change once it's made.
+
+Tried on the local cluster, with the administrator acting as `alice` (in the approvers' group) and `mallory` (not in it):
+
+| Attempt | What Kubernetes said |
+| --- | --- |
+| alice approves, in her own name | created |
+| alice approves, with `by: sam` | `spec.by must be your own name as Kubernetes knows you, alice` |
+| alice approves, labelled as investigation 8 but naming 7 | `the label ai-sre.dev/investigation must name the decision's investigation` |
+| alice approves without a fingerprint | `an approval names the investigation and the proposal's fingerprint` |
+| alice rejects without a reason | `a rejection names the investigation and gives a reason` |
+| alice pauses without a reason | `a pause gives a reason` |
+| alice uses an action that doesn't exist | refused: `spec.action` must be one of the five |
+| alice changes, deletes or answers a decision | forbidden |
+| Even an administrator changes a decision already made | `a decision can't be changed once it's made` |
+| mallory makes a decision, or lists proposals | forbidden |
+| The agent makes a decision | forbidden: it may only answer them |
+
+`sre approve` fills in your name for you: it asks Kubernetes who you are first. So in normal use, only the role check can refuse you.
+
+### The fingerprint: approving exactly what you saw
+
+A proposal could change between the moment a person reads it and the moment they type "yes", or a tricked agent could change it afterwards. So an approval carries a *fingerprint* of the fix as it was shown: a SHA-256 hash of the proposal written out in one exact way, with its fields in alphabetical order and no spaces.
+
+```text
+{"action":"scale","change":"Scale shop from 2 to 4 pods","expected":"latency under 1 s","reason":"two pods are full","replicas":4,"service":"shop"}
+  -> a1ec8fcaf70cd679c89d131450f4ae9eb7b2a3c89bc03c6aa52d685fa0ea53e6
+
+the same, with "replicas":5
+  -> 112c3e4d7aad9ab488a5a5b538758d726ebbb49aeeeecaa03def2881649a2ae9
+```
+
+Changing one number gives a completely different fingerprint. It's checked twice:
+
+- **By the agent, when it records the approval.** If the fix in the database isn't the one shown, the approval is refused: "The fix proposed for investigation 7 isn't the one you were shown. Look at it again with `sre pending`."
+- **By the fixer, before it applies anything.** It recomputes the fingerprint from the approved fix in the database and looks for a Decision that carries it.
+
+### What the fixer checks now
+
+The fixer already checked every approved fix again before applying it (decision 18). One check is new, and comes right after the database says the fix was approved in time:
+
+1. Approved by a person, within its 30 minutes, and still in time.
+2. **New: the cluster holds a Decision that approves this investigation, by the person the database names, with this fix's fingerprint, made before the 30 minutes ran out.** If not: "No approval of this exact fix by sam was found in the cluster, so the approval in the database isn't trusted."
+3. Fixes aren't paused, and the alert is still firing.
+4. The fix is for the alert's own service, within the limits, and the service hasn't changed since it was proposed or been changed by the fixer in the last 10 minutes.
+5. Kubernetes accepts the change in a dry run.
+
+The fixer reads decisions as itself, `sre/fixer`, which may read them and nothing more.
+
+### Who may do what
+
+| Identity | Decisions | Proposals |
+| --- | --- | --- |
+| A person in `ai-sre-approvers` | make, read | read |
+| The agent, `sre/investigator` | read, answer, delete after a day | add, change, delete |
+| The fixer, `sre/fixer` | read | nothing |
+| Anyone else signed in | nothing | nothing |
+| Cluster administrators | everything | everything |
+
+In the database, every decision is kept in a new table, `decisions`: who made it, when Kubernetes accepted it, what it asked for, and the answer the person was given. It's written in the same transaction as the change the decision made, and a decision already in it is never carried out again. On AWS, the agent's database user may add rows to it but not change them.
+
+### Who is who, on the Mac and on EKS
+
+| | On the Mac (kind) | On EKS |
+| --- | --- | --- |
+| How a person signs in | the certificate kind wrote into `~/.kube/config` | their AWS identity, through `aws eks get-token` |
+| The name on their decisions | `kubernetes-admin` | their IAM ARN, such as `arn:aws:iam::<account>:user/sam` |
+| Who may decide | the administrator | the administrator, and anyone listed in `approvers` |
+| Which cluster the commands use | `kind-ai-sre`, by default | `SRE_KUBE_CONTEXT=eks-ai-sre` |
+
+To let someone else approve on EKS, list their IAM user in the Terraform variable `approvers` when creating the platform. Each one gets an EKS *access entry* that puts them in the group `ai-sre-approvers`, with no AWS rights and no other Kubernetes rights:
+
+```sh
+TF_VAR_approvers='["arn:aws:iam::<account>:user/kim"]' make aws-up
+```
+
+Then, on their own computer, signed in to AWS as themselves:
+
+```sh
+aws eks update-kubeconfig --name ai-sre --region ap-southeast-2 --alias eks-ai-sre
+SRE_KUBE_CONTEXT=eks-ai-sre uv run sre pending
+SRE_KUBE_CONTEXT=eks-ai-sre uv run sre approve 7
+```
+
+IAM users are better than roles here: whoever takes on a role chooses its session name, and the session name is part of the name Kubernetes gives them.
+
+### What a person sees
+
+From the same check, which ran the commands' own code. Without `--yes`, `sre approve` first asks for a typed "yes":
+
+```text
+$ uv run sre approve 1 --yes
+Investigation 1: HighErrorRate on shop, 29 min left to decide
+  Fix:      Scale shop from 2 to 4 pods
+  Cause:    Traffic tripled
+  Why:      two pods are full
+  Expected: latency under 1 s
+Approved by kubernetes-admin. The fixer checks it again and applies it within a few seconds. See the result with `sre show 1`.
+```
+
+When something is refused, it says why, and that nothing was done:
+
+```text
+$ uv run sre reject 3 "no"            # as mallory, who isn't an approver
+Not rejected. Kubernetes refused it: decisions.ai-sre.dev is forbidden: User "mallory" cannot create
+resource "decisions" in API group "ai-sre.dev" in the namespace "sre". Deciding on fixes needs the
+sre-approver role in the sre namespace (docs/local-setup.md).
+
+$ uv run sre approve 4 --yes          # while fixes are paused
+Not approved. Fixes are paused by kubernetes-admin since 16 Dec 21:38 UTC: live check. Nothing can be
+approved until someone runs `sre unpause`.
+```
+
+If the agent isn't running, the command waits 30 seconds, then says where the decision is: "Your decision is in the cluster as approve-2kk8w, but the agent hasn't answered in 30 s. Is it running?" The agent carries it out when it starts, if the fix is still in time.
+
+### What this doesn't cover
+
+- **A pause or unpause written straight into the database** isn't checked against the cluster. A pause only stops fixes, and lifting one approves nothing.
+- **Anyone allowed to impersonate users can decide in another's name.** On EKS that's the administrator alone. The test suite uses this on purpose: it decides as `evals`, so its decisions are told apart from people's.
+- **On EKS, `sre pending` doesn't list fixes that still need a person after being applied,** because the database can't be reached from a laptop. It says so.
+
+The code is in `sre_agent/decisions.py`, `sre_agent/cli.py` and `deploy/local/agent/approvals.yaml`, and the reasons in decision 32.
+
+## 12. The checks
 
 ### Step 2: the network and the cluster
 
@@ -1301,7 +1534,58 @@ What it shows:
 
 After the destroy, the leftover scan found nothing, and nor did a look for load balancers and log groups. The registry kept its 4 images, and the local cluster was untouched, with all 21 pods running.
 
-## 12. What it costs
+### Step 7: approvals in the cluster
+
+Run on the local cluster on 16 and 17 December 2026. The objects, roles and admission policy are Kubernetes' own and the same on EKS. What differs there is only how people sign in, which is checked when the platform next runs, in step 8. Creating it just for this would cost about 37 cents an hour.
+
+The deployed agent and fixer on the Mac still run the code from before step 7 until the next `make agent`, so the checks ran the new code from the Mac, acting as each program's own service account.
+
+**1. The test suite:** 356 tests pass, 57 of them new. Kubernetes is stood in for by a small fake that, like the real admission policy, refuses a decision in someone else's name. They cover:
+
+- each kind of decision, recorded once with its maker's name, and the same answer if it's handled again;
+- an approval of a fix other than the one shown, refused by the agent;
+- approving during a pause refused, rejecting allowed;
+- decisions carried out in the order they were made;
+- proposals that follow the database: added, marked during a pause, unmarked after, removed once decided;
+- only answered decisions older than a day tidied away;
+- the agent's watch carrying on after the resource type is missing, and saying so once;
+- the commands: the typed "yes", refusals before asking, a refused role explained, no answer from the agent;
+- five new refusals by the fixer: approved only in the database, approved in the cluster by someone else, approved in the cluster too late, the fix changed in the database after it was approved, and decisions that can't be read.
+
+**2. Roles and the admission policy, asked of the local cluster itself:** 60 checks, 32 of them new. Kubernetes was asked what an approver, someone signed in without the role, the agent and the fixer may do with decisions and proposals, and the answers matched the table in section 11. Then the administrator, acting as alice, tried nine decisions as dry runs, so nothing was kept: one in her own name was accepted, and the eight malformed ones were refused with the messages in section 11. Finally the administrator made a real decision, in a namespace the agent doesn't watch, and tried to change it: refused.
+
+**3. The live check:** a scratch database, the agent's watch running as `sre/investigator`, the fixer's checks run as `sre/fixer`, and the commands run as the administrator, as alice and as mallory:
+
+```text
+PASS  the agent posts a Proposal for each waiting fix
+PASS  the command knows who is signed in
+PASS  an approval made in the cluster is recorded with the signed-in name
+PASS  the fixer, as itself, finds the approval in the cluster
+PASS  Kubernetes knows the impersonated approver as alice
+PASS  alice, in the approvers' group, can reject
+PASS  someone without the role can't even see the fix
+PASS  someone without the role can't decide
+PASS  a decision in someone else's name is refused by the admission policy
+PASS  an approval only in the database is refused by the fixer
+PASS  during a pause, proposals carry the pause
+PASS  during a pause, the command refuses to approve
+PASS  after the pause, the pause is removed from the proposal
+PASS  every decision was answered
+PASS  each decision is recorded once
+15 of 15 checks passed
+Left over: nothing
+```
+
+The fixer's checks were run without its change, so the shop was never touched. Afterwards the check deleted its decisions, its proposals and its scratch database.
+
+**What the checks found:**
+
+- **kubectl couldn't write a decision's answer as the agent, but the agent's own code could.** Before changing an object's status, kubectl reads it first, which the agent's role doesn't allow. The agent sends the change directly and needs only that one right. The live check confirmed it.
+- **Removing a field from a proposal needs an explicit "null".** The agent updates a proposal by sending only what changed, and Kubernetes keeps any field the update doesn't mention. So the "fixes are paused" note would have stayed on every proposal after the pause ended. The agent now sends `null` for each field to remove, and the live check confirmed the note goes.
+- **A date column shows a time still to come as `<invalid>`.** kubectl shows date columns as an age, such as "5m", so the proposals' deadline is shown as written.
+- **Without the role, `sre pending` and `sre approve` failed with a raw error.** Reading the proposals wasn't guarded. They now say that reading was refused, and which role is needed.
+
+## 13. What it costs
 
 Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 
@@ -1333,11 +1617,11 @@ That last line is why the platform is deleted after each session.
 
 IAM roles, Pod Identity, IAM database sign-in and SQS's encryption cost nothing. Monitoring and the programs run on the two nodes already paid for, so deploying them adds nothing.
 
-A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, step 4's, at 33 minutes, about 20 cents, step 5's, at 19 minutes, about 15 cents, and step 6's, at 37 minutes, about 25 cents. All are paid from the account's credits.
+A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, step 4's, at 33 minutes, about 20 cents, step 5's, at 19 minutes, about 15 cents, and step 6's, at 37 minutes, about 25 cents. All are paid from the account's credits. Step 7 ran on the Mac and used nothing on AWS.
 
-## 13. When things go wrong
+## 14. When things go wrong
 
-These happened while building steps 1 to 6.
+These happened while building steps 1 to 7.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
@@ -1363,6 +1647,11 @@ These happened while building steps 1 to 6.
 | On EKS, an investigation starts about a minute after its incident instead of within seconds | The agent's image is from before the relay fix of 17 December (decision 31) | Run `make aws-images` and `make aws-deploy` with the current code |
 | `curl: (7) Failed to connect to localhost` just after starting `kubectl port-forward` | The port-forward takes a few seconds to start | Wait until `curl http://localhost:<port>/-/ready` answers. Stop the port-forward by its own process ID when done |
 | `ModuleNotFoundError: No module named 'sre_agent'` when running a script in the agent's image | The image doesn't install the agent as a package, and Python looks next to the script, not in `/app` | Set `PYTHONPATH=/app` |
+| `Not approved. Could not read the proposed fixes in the cluster: ... is forbidden`, or `Kubernetes refused it: ... cannot create resource "decisions"` | You aren't in the approvers' group on this cluster | On EKS, add your IAM user to `approvers` (section 11) and run `make aws-up`. Check which cluster you're using: `SRE_KUBE_CONTEXT` |
+| `spec.by must be your own name as Kubernetes knows you, …` | A decision was made by hand, with kubectl, in someone else's name | Use the `sre` commands, which fill in your name, or put the name the message gives in `spec.by` |
+| `Your decision is in the cluster as …, but the agent hasn't answered in 30 s` | The agent isn't running, or runs code from before step 7 | `kubectl -n sre get pods`. Locally, `make agent`; on EKS, `make aws-images` and `make aws-deploy`. The agent carries the decision out when it starts, if the fix is still in time |
+| `Could not read the proposed fixes in the cluster: 404 Not Found`, or from kubectl `the server doesn't have a resource type "proposals"` | The cluster doesn't have the two new kinds of object yet | Locally `make agent`, on EKS `make aws-deploy`. Both apply `deploy/local/agent/approvals.yaml` |
+| The fixer refuses: `No approval of this exact fix by … was found in the cluster` | The approval exists only in the database: written there by something other than `sre approve`, or its Decision was deleted | Approve again with `sre approve`, if there is still time |
 | Image builds crawl, or `pip install` fails inside a build | Downloads inside Colima's VM can be far slower than on the Mac. On 16 December the VM got about 7 KB/s from Debian's mirror while the Mac got 5 MB/s | Compare `colima ssh -- curl -s -o /dev/null -w '%{speed_download}\n' https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz` with the same `curl` on the Mac. If only the VM is slow, the problem is Colima's network, not the build. Restarting Colima may help, but it also restarts the local cluster |
 
 The local agent's Bedrock key, and how its rights are narrowed to two models, are covered in [local setup](local-setup.md#connect-to-amazon-bedrock).

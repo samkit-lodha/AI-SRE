@@ -331,6 +331,7 @@ def test_with_sqs_a_message_starts_the_next_investigation_at_once(connection, ru
 def test_the_service_starts_a_relay_only_with_sqs(connection, settings, monkeypatch):
     monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     relayed = []
     monkeypatch.setattr(
         outbox, "relay", lambda settings, queue, stopping: relayed.append(queue) or stopping.wait()

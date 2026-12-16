@@ -291,6 +291,7 @@ def signed(settings) -> dict:
 def test_webhook(connection, settings, monkeypatch):
     monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     messages = [
         payload("f1"),
         payload("f2", namespace="monitoring"),  # not ours
@@ -309,6 +310,7 @@ def test_webhook(connection, settings, monkeypatch):
 def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monkeypatch, wrong):
     monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     headers = {
         "missing": {},
         "wrong": {"Authorization": "Bearer wrong"},
@@ -322,6 +324,7 @@ def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monk
 def test_on_aws_the_service_leaves_migrations_to_the_setup_job(settings, monkeypatch):
     monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.db, "migrate", lambda settings: pytest.fail("the service migrated"))
     with TestClient(server.create_app(settings.model_copy(update={"migrate_on_start": False}))) as client:
         assert client.get("/healthz").status_code == 200

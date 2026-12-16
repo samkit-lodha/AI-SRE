@@ -1,6 +1,6 @@
 """The service that runs in the cluster: receives alerts, investigates them one at a time with any similar
-past incidents as hints, carries on paused investigations once a person has decided on their proposed fix,
-and verifies applied fixes."""
+past incidents as hints, posts proposed fixes and records people's decisions on them, carries on paused
+investigations once a person has decided, and verifies applied fixes."""
 
 import hmac
 import logging
@@ -14,7 +14,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from sre_agent import alerts, db, outbox, store, verify
+from sre_agent import alerts, db, decisions, outbox, store, verify
 from sre_agent.agent import Agent
 from sre_agent.fixes import FixProposer
 from sre_agent.memory import Memory
@@ -168,6 +168,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     threads = {
         "worker": threading.Thread(target=work, args=(settings, stopping, queue), daemon=True),
         "verifier": threading.Thread(target=verify.watch, args=(settings, stopping), daemon=True),
+        # People decide through the cluster (decision 32). This records their decisions and posts the
+        # fixes waiting for one.
+        "decisions": threading.Thread(target=decisions.watch, args=(settings, stopping), daemon=True),
     }
     if isinstance(queue, outbox.SqsQueue):
         threads["relay"] = threading.Thread(

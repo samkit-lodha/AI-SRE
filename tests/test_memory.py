@@ -17,6 +17,7 @@ from sre_agent.diagnosis import Diagnosis
 from sre_agent.model import Embedding, Reply
 from sre_agent.tools import TOOLS
 from sre_agent.tools.base import Arguments, Tool
+from tests.fake_cluster import FakeCluster
 
 STARTED = datetime(2026, 12, 15, 16, 40, tzinfo=UTC)
 TRACEBACK = (
@@ -399,7 +400,7 @@ def test_what_was_recalled_survives_a_pause(fake_tools):
 
 
 def test_the_commands_list_and_forget_memories(connection, monkeypatch, capsys, settings):
-    monkeypatch.setattr(cli, "person", lambda: "sam")
+    sam = cli.Person("sam", FakeCluster(user="sam", agent=connection))
     cli.show_memories(connection)
     assert "Nothing is remembered yet" in capsys.readouterr().out
 
@@ -428,10 +429,10 @@ def test_the_commands_list_and_forget_memories(connection, monkeypatch, capsys, 
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt: "no")
     with pytest.raises(SystemExit, match="Nothing was forgotten"):
-        cli.forget(connection, None, without_asking=False)
-    cli.forget(connection, memory_id, without_asking=False)  # one memory needs no confirmation
-    assert "Forgot 1 past incident(s)" in capsys.readouterr().out
+        cli.forget(sam, None, without_asking=False)
+    cli.forget(sam, memory_id, without_asking=False)  # one memory needs no confirmation
+    assert "Forgot 1 past incident(s), by sam" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="already forgotten"):
-        cli.forget(connection, memory_id, without_asking=True)
+        cli.forget(sam, memory_id, without_asking=True)
     cli.show_memories(connection)
     assert "FORGOTTEN by sam" in capsys.readouterr().out

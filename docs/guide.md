@@ -1,6 +1,7 @@
 # A guided tour of the AI SRE
 
 > **Covers:** everything built up to the end of Phase 2 (16 December 2026): the agent now finds the cause of an alert, proposes a fix, waits for a person to approve it, has it applied and checks that it worked.
+> **Since then:** Phase 3 moves the system to AWS ([Running on AWS](aws.md)). One change there alters what a person does here: from Phase 3, step 7, an approval is made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name. The commands are the same. Section 8 notes where.
 > **Written for:** anyone curious about the project. You don't need to know Kubernetes or AI. Terms are explained as they come up, and there's a glossary in section 2.
 > **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`). Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
 
@@ -422,6 +423,8 @@ Approved by [login name]. The fixer checks it again and applies it within a few 
 ```
 
 Rejecting is just as simple: `sre reject 113 "reason"` records who said no and why, and nothing changes. `sre pause "reason"` stops every fix until `sre unpause`.
+
+> **Changed in Phase 3, step 7.** This run recorded the computer's login name in the database. Now the same commands leave the decision in the cluster as a *Decision* object, and Kubernetes checks who made it and refuses one made in anyone else's name. The approval also carries a fingerprint of the exact fix shown, and the fixer applies the fix only if it finds that approval in the cluster. The output reads the same, with the name Kubernetes knows the person by, such as `Approved by kubernetes-admin`. See [Running on AWS, section 11](aws.md#11-who-may-approve-a-fix).
 
 ### Step 10: The fixer applies it
 
@@ -1139,7 +1142,7 @@ Being clear about limits is part of the design.
 | Limit | Why it matters | Planned in |
 | --- | --- | --- |
 | Only runs on a laptop | Not yet a real service | Phase 3: AWS (EKS, SQS, Postgres) |
-| Approvals are recorded with the computer's login name, and anyone who can write to the database could record one or plant a memory | Not a real identity. The fixer's checks still limit what any approval can change | Phase 3: a proper login |
+| Approvals are recorded with the computer's login name, and anyone who can write to the database could record one or plant a memory | Not a real identity. The fixer's checks still limit what any approval can change | Approvals: done in Phase 3, step 7, where they are made in the cluster under the name Kubernetes vouches for. Planted memories: still open |
 | Only three kinds of fix | Anything else, such as a bad database or a full disk, goes to a person with the agent's reason | Later, one action at a time, each with its own limits |
 | Text from logs can reach memory and be shown again (section 11) | A planted instruction gets more chances to be read. All three tests resisted it | Next: keep log text out of memory symptoms, or mark it more strongly |
 | It never asked for more than its first checks in the final run | Harder problems will need more digging | Harder test cases |

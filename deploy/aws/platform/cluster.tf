@@ -80,6 +80,17 @@ resource "aws_eks_access_policy_association" "admin" {
   }
 }
 
+# People who may decide on fixes besides the administrator (decision 32). Each signs in to Kubernetes
+# in the group ai-sre-approvers and nothing more: the sre-approver role (deploy/local/agent/approvals.yaml)
+# lets that group make decisions and read proposals in the sre namespace. Kubernetes knows each person by
+# their IAM ARN, which becomes the name on their decisions. No AWS policy is attached.
+resource "aws_eks_access_entry" "approver" {
+  for_each          = toset(var.approvers)
+  cluster_name      = aws_eks_cluster.main.name
+  principal_arn     = each.value
+  kubernetes_groups = ["ai-sre-approvers"]
+}
+
 # --- Add-ons: networking for pods, service routing, DNS, and the agent that gives pods identities ---
 
 data "aws_eks_addon_version" "default" {

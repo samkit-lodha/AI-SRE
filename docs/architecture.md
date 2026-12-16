@@ -1,6 +1,6 @@
 # Architecture (v2)
 
-> **Version:** v2, after Phase 2 (16 December 2026). The first two diagrams are the target, drawn before the build. "Built so far" shows what exists. Update it at the end of each phase.
+> **Version:** v2, after Phase 2 (16 December 2026), with Phase 3's approvals in the cluster added on 17 December. The first two diagrams are the target, drawn before the build. "Built so far" shows what exists. Update it at the end of each phase.
 
 Alerts go through a queue to agent workers. Workers can read cluster data freely, but can only change the cluster after a person approves.
 
@@ -56,6 +56,8 @@ After Phase 2, every box in this flow exists and has been tested end to end, loc
 
 Everything runs in a local kind cluster. Postgres stands in for SQS, there is one worker, and approvals happen in a terminal. The "action runner" of the target is the **fixer**, a separate program with its own identity.
 
+Since Phase 3, step 7, a person decides by making a **Decision** object in the cluster, under the name Kubernetes knows them by. The agent posts each fix waiting for a decision as a **Proposal** object, records each decision in Postgres, and the fixer applies a fix only if the cluster holds that person's approval of exactly that fix (decision 32, and section 11 of the [AWS guide](aws.md#11-who-may-approve-a-fix)). Phase 3 also runs the same system on EKS, described in the AWS guide.
+
 ```mermaid
 flowchart LR
     subgraph cluster["Local kind cluster"]
@@ -64,11 +66,12 @@ flowchart LR
         subgraph sre["sre namespace"]
             agent["sre-agent<br/>webhook, worker thread,<br/>verifier thread"]
             fixer["sre-fixer<br/>applies approved fixes"]
-            pg[("Postgres + pgvector<br/>incidents, queue, approvals,<br/>fixes, verifications, memories,<br/>LangGraph saved state")]
+            pg[("Postgres + pgvector<br/>incidents, queue, approvals,<br/>decisions, fixes, verifications,<br/>memories, LangGraph saved state")]
+            objects["Proposals and Decisions<br/>Kubernetes objects,<br/>checked by an admission policy"]
         end
     end
     bedrock["Amazon Bedrock<br/>gpt-oss-120b<br/>Titan Text Embeddings V2"]
-    person(["Engineer's terminal<br/>sre pending / approve / reject / pause"])
+    person(["Engineer's terminal<br/>sre pending / approve / reject / pause,<br/>signed in to the cluster as themselves"])
 
     app --> mon
     mon -->|"alert webhook,<br/>with a token"| agent
@@ -77,8 +80,10 @@ flowchart LR
     agent -->|"read only<br/>(sre/investigator)"| app
     agent -->|fixed queries| mon
     agent <-->|"diagnosis, proposal,<br/>symptom embedding"| bedrock
-    person <-->|decisions| pg
+    person -->|"sees proposals,<br/>makes decisions"| objects
+    agent <-->|"posts proposals,<br/>records decisions"| objects
     pg -->|approved fixes| fixer
+    fixer -->|"finds the person's<br/>approval"| objects
     fixer -->|"patch deployments in shop<br/>(sre/fixer)"| app
 ```
 
@@ -87,12 +92,13 @@ flowchart LR
 | Process | Runs as | Does | Can change the cluster? |
 | --- | --- | --- | --- |
 | Webhook (`sre-agent`) | `sre/investigator` | Checks the Alertmanager token, groups alerts into incidents, and queues work, all in one transaction | No |
+| Decisions thread (`sre-agent`) | `sre/investigator` | Every 2 s: carries out each new Decision once and records it, answers in its status, and keeps the Proposals in step with the fixes waiting. Deletes answered Decisions after a day | No. It may answer decisions and post proposals, not make decisions |
 | Worker thread (`sre-agent`) | `sre/investigator` | Runs one investigation at a time through the LangGraph graph below, critical ones first. Carries on paused investigations once a decision is recorded. Every minute asks Alertmanager what still fires, clears the rest, skips queued work whose alert cleared, and closes proposals that expired or whose alert cleared | No |
 | Verifier thread (`sre-agent`) | `sre/investigator` | After each applied fix, checks every 15 s for up to 5 minutes and records a verdict. A judged outcome becomes a memory in the same transaction | No |
-| Fixer (`sre-fixer`) | `sre/fixer` | Takes approved fixes from Postgres, checks each one again, runs a dry run, then sends one JSON patch | Yes: patch deployments in `shop`, nothing else |
-| `sre` command line | the engineer's login | Lists, approves, rejects, pauses, shows what changed and what is remembered | No, it only writes decisions |
+| Fixer (`sre-fixer`) | `sre/fixer` | Takes approved fixes from Postgres, finds the person's approval of exactly that fix in the cluster, checks each one again, runs a dry run, then sends one JSON patch | Yes: patch deployments in `shop`, and read decisions, nothing else |
+| `sre` command line | the engineer's own Kubernetes sign-in | Lists proposals, makes decisions (approve, reject, pause, unpause, forget), shows what changed and what is remembered | No, it only makes Decision objects, which the `sre-approver` role allows |
 
-The fixer gets no Bedrock key and no webhook token. The agent gets no permission to change anything. 28 tests ask the cluster what each identity may do.
+The fixer gets no Bedrock key and no webhook token. The agent gets no permission to change anything. 60 tests ask the cluster what each identity and an approver may do, and what the admission policy refuses.
 
 ### The investigation graph
 
@@ -124,6 +130,7 @@ flowchart LR
 | `tool_calls` | Every tool call with its full result, numbered E1, E2 and on |
 | `approvals` | Each proposal, its 30-minute deadline, the decision, who made it and when |
 | `pauses` | Every use of the stop switch, with who started and ended it |
+| `decisions` | Every decision a person made in the cluster: who, when Kubernetes accepted it, what it asked for, and the answer given. Written once, with the change it made |
 | `fixes` | One row per approved fix, written before anything is sent: the patch, the service before and after, the outcome, the identity Kubernetes reported |
 | `verifications` | Every check after a fix, with what it saw, and the verdict |
 | `memories` | Judged outcomes, with the symptom's embedding (`vector(1024)`). Forgotten ones are kept, marked |
@@ -133,7 +140,7 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    participant W as Worker
+    participant W as Agent
     participant D as Postgres
     participant P as Person
     participant F as Fixer
@@ -141,9 +148,14 @@ sequenceDiagram
     participant V as Verifier
 
     W->>D: proposal, then pause (state saved)
-    P->>D: sre approve N (typed "yes")
+    W->>K: a Proposal object, for people to see
+    P->>K: sre approve N (typed "yes"): a Decision under their own name
+    W->>K: reads the new Decision (every 2 s)
+    W->>D: same fix as shown? record the approval and the decision
+    W->>K: answer in the Decision's status
     W->>D: carry on, end the investigation, delete saved state
     F->>D: claim the fix (one row, before sending)
+    F->>K: an approval of exactly this fix, by that person, in time?
     F->>F: check it again: approved in time, not paused,<br/>alert firing, unchanged, within limits, same wording
     F->>K: dry run, then JSON patch with a version test
     F->>D: record applied, before and after

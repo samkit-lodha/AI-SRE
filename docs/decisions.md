@@ -20,7 +20,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
 | 16 | Fixes proposed in a separate, short model call, then checked and described by code | Accepted |
-| 17 | Approving in a terminal, and a pause that refuses rather than holds | Accepted |
+| 17 | Approving in a terminal, and a pause that refuses rather than holds | Accepted, superseded in part by 32 |
 | 18 | A separate fixer, with its own identity, that checks every approved fix again | Accepted |
 | 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted |
 | 20 | Incident memory: only judged outcomes, matched by symptom, shown as hints | Accepted |
@@ -32,7 +32,10 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted |
 | 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
 | 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted |
-| 29 | SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue | Accepted |
+| 29 | SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue | Accepted, superseded in part by 31 |
+| 30 | Deploying to EKS: the local Kubernetes files with an overlay, migrations by a setup job, and the least database rights for each program | Accepted |
+| 31 | The relay marks work as sent before sending | Accepted |
+| 32 | Decisions made in the cluster, under the name Kubernetes vouches for | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -171,6 +174,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 ## 17. Approving in a terminal, and a pause that refuses rather than holds
 
 - **Date:** 2026-12-15
+- **Superseded in part by decision 32:** a decision is now made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name.
 - **Chosen:** `sre pending` lists proposed fixes. `sre approve N` shows the fix again and asks the person to type "yes". Without a terminal, it needs `--yes`. `sre reject N "reason"` needs a reason. Both record who decided and when, using the computer's login name. `sre pause "reason"` stops every fix until `sre unpause`. While paused, approving is refused, and the fixer (step 6) will refuse fixes approved before the pause. Rejecting is always allowed, because it changes nothing. Every pause is kept with who started and ended it. An approval that would be refused says why before asking.
 - **Rejected:** a single keypress such as "y", which is too easy to give by habit; a pause that holds approved fixes and applies them later, which could change the cluster long after the situation had moved on; a pause that also stops investigations, which would hide what the agent would have done.
 - **Why:** approving changes a running service, so it should take a deliberate act. During an outage, someone must be able to stop all automatic changes with one command, and be sure nothing happens behind their back once they do.
@@ -397,7 +401,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 13).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 14).
 
 ## 26. Images in ECR, kept between sessions, with tags that can't be moved
 
@@ -534,7 +538,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** the agent reads text that anyone can write into logs, and the fixer changes the cluster. On AWS, the database is the one place their work meets, so each should be able to change as little of it as possible. The setup Job keeps the only all-powerful sign-in out of the running programs.
 - **Cost:**
   - Every new migration has to be followed by the right grants in `database-users.sql`. A table the file doesn't mention gets the agent's broad rights from "all tables", and none for the fixer.
-  - The agent's user can still add and change approvals and pauses, because `sre approve` signs in as the agent. Step 7 moves that to each person's own identity.
+  - The agent's user can still add and change approvals and pauses, because `sre approve` signs in as the agent. Step 7 moves that to each person's own identity. *(Decision 32 did it differently: people decide in the cluster, and the fixer applies only fixes approved there.)*
   - A deploy downloads RDS's certificate bundle from AWS each time.
 
 ## 31. The relay marks work as sent before sending
@@ -550,3 +554,32 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - **A separate table for sent messages,** so the relay never touches the investigation's row. This keeps "sent at least once" with no lock at all, but needs a new migration and more code, for a case the once-a-minute check already covers.
 - **Cost:** if the agent stops after marking and before sending, no message goes out. The worker's once-a-minute check of the database finds the work, so it starts up to a minute late. Before, a message could be sent twice but never not at all.
 
+## 32. Decisions made in the cluster, under the name Kubernetes vouches for
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 17, where `sre approve` wrote the decision straight into the database with the computer's login name.
+- **Chosen:**
+  - **A person decides by creating a Decision object in the cluster,** signed in to Kubernetes as themselves. `sre approve`, `reject`, `pause`, `unpause` and `forget` do this for them. Kubernetes checks who they are, as it does for every request, and its role-based access control decides whether they may: the `sre-approver` role lets the group `ai-sre-approvers` make decisions and read proposals in the `sre` namespace, and nothing else.
+  - **An admission policy refuses a Decision in anyone else's name.** It's a ValidatingAdmissionPolicy, built into Kubernetes. It checks that `spec.by` is the name Kubernetes knows the maker by, and that the label naming the investigation matches the investigation in the decision. The Decision's own rules make it unchangeable once made, and require what each action needs: an approval names the investigation and the fix, a rejection and a pause give a reason.
+  - **An approval covers exactly one fix:** it carries the SHA-256 fingerprint of the proposal the person was shown. If the proposal in the database is different, the agent refuses the approval and says so.
+  - **The agent carries out each decision once.** It looks for new decisions every 2 seconds, makes the change in the database, and records the decision in a new table, `decisions`, in the same transaction. Its answer goes into the Decision's status, which the command waits for, up to 30 seconds.
+  - **The agent posts each fix that waits for a decision as a Proposal object,** so a person needs only access to the cluster to see and approve it, not to the database.
+  - **The fixer applies a fix only if the cluster holds a matching approval:** for the same investigation, by the same person the database names, with the same fingerprint, made before the 30 minutes ran out. An approval only in the database approves nothing.
+  - **On EKS,** the administrator may decide already. Other people are listed in the Terraform variable `approvers`; each gets an access entry that puts them in the group `ai-sre-approvers`, with no other rights. Kubernetes knows them by their IAM ARN, which becomes the name on their decisions.
+  - **Answered decisions are deleted from the cluster after a day.** The database keeps every one.
+  - **The agent's database user may add decisions but not change them** on AWS (`deploy/aws/database-users.sql`).
+  - **The test suite decides as `evals`,** using the administrator's sign-in to act as that user in the approvers' group, so its decisions are told apart from people's.
+- **Rejected:**
+  - **Sending the person's Kubernetes token to the agent,** which would check it with Kubernetes' TokenReview and SubjectAccessReview. kind signs people in with client certificates, so there is no token to send. On EKS, a token can be reused by whoever holds it for about 15 minutes, so the agent would hold an administrator's access.
+  - **A database user for each person,** with their own grants. Each approver would need a way into a private database, and the agent's user could still write approvals.
+  - **A separate approval service with its own logins.** One more thing to run and secure, when the cluster already knows who everyone is.
+  - **A mutating admission policy that fills in `spec.by`** itself. The command can ask Kubernetes for the person's name, and a refusal can be seen and tested, where a silent change can't.
+  - **The fixer trusting the database alone.** The agent reads text that anyone can write into logs. If it were ever tricked into writing an approval, the fixer would apply it.
+- **Why:** the approval is the one control between a model's proposal and a change to a running service. It should be made by a person whose identity something other than the agent has checked, and it should cover exactly the fix that person saw. Kubernetes already checks everyone who uses the cluster, on the Mac and on EKS, so it's the natural witness. The cluster also keeps the decision where the agent can't change it.
+- **Cost:**
+  - A decision can take up to 2 seconds longer to be carried out. If the agent isn't running, the command gives up waiting after 30 seconds and says where the decision is; the agent carries it out when it starts, if the fix is still in time.
+  - A pause or an unpause written straight into the database isn't checked against the cluster. A pause only stops fixes, and lifting one approves nothing, so this is accepted.
+  - Cluster administrators may decide too, and so may anyone allowed to impersonate users. On EKS, that is the administrator alone.
+  - Everyone who may read proposals in `sre` sees each proposed fix: the approvers, the agent and the administrators.
+  - On EKS, `sre pending` can't list fixes that still need a person after being applied, because the database isn't reachable from a laptop. It says so.
+  - Two decisions made in the same second are carried out in name order, which may not be the order they were made.

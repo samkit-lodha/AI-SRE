@@ -34,9 +34,11 @@ GRANT USAGE ON SCHEMA public TO sre_agent, sre_fixer;
 -- The agent keeps every record: incidents, alerts, investigations, approvals, verifications, memories
 -- and LangGraph's saved state. It reads, adds and updates rows, and deletes only in LangGraph's own
 -- tables, whose library decides when. It may only read the fixer's audit record, `fixes`, so it can't
--- write or change the account of what was done to the cluster.
+-- write or change the account of what was done to the cluster. It adds each person's decision to
+-- `decisions` once, and can't change one afterwards.
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO sre_agent;
 REVOKE INSERT, UPDATE ON fixes, schema_migrations FROM sre_agent;
+REVOKE UPDATE ON decisions FROM sre_agent;
 GRANT DELETE ON checkpoints, checkpoint_blobs, checkpoint_writes TO sre_agent;
 -- New rows take their ids from sequences.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sre_agent;

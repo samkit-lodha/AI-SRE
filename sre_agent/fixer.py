@@ -6,6 +6,8 @@ The agent that investigates can only read, and never holds this identity.
 
 The fixer trusts neither the agent nor the database. For each approved fix it checks again, in order:
 1. A person approved it before its 30 minutes to decide ran out, and they haven't run out since.
+   That person's approval of exactly this fix is in the cluster as a Decision object, which only a
+   person can make, and which carries the name Kubernetes knows them by (sre_agent/decisions.py).
 2. Fixes aren't paused.
 3. The alert is still firing.
 4. The fix is for the alert's own service, and the fixer hasn't changed that service in 10 minutes.
@@ -32,7 +34,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from sre_agent import db, fixes, store
+from sre_agent import db, decisions, fixes, store
 from sre_agent.alerts import Alert
 from sre_agent.kube import connect, whoami
 from sre_agent.settings import Settings
@@ -78,18 +80,19 @@ def take(connection: Connection, fixer: str) -> int | None:
     return row[0] if row else None
 
 
-def approved(connection: Connection, investigation_id: int) -> tuple[dict, Alert]:
+def approved(connection: Connection, sources: Sources, investigation_id: int) -> tuple[dict, Alert]:
     """The proposal and its alert, if a person approved it in time and it is still wanted."""
     row = connection.execute(
-        "SELECT a.proposal, a.decision, a.decided_by, a.decided_at > a.expires_at, a.expires_at <= now(),"
-        " i.fingerprint, i.labels, i.annotations, i.started_at, i.resolved_at IS NOT NULL"
+        "SELECT a.proposal, a.decision, a.decided_by, a.expires_at, a.decided_at > a.expires_at,"
+        " a.expires_at <= now(), i.fingerprint, i.labels, i.annotations, i.started_at,"
+        " i.resolved_at IS NOT NULL"
         " FROM approvals a JOIN investigations v ON v.id = a.investigation_id"
         " JOIN incidents i ON i.id = v.incident_id WHERE a.investigation_id = %s",
         (investigation_id,),
     ).fetchone()
     if row is None:
         raise Refused(f"Investigation {investigation_id} has no proposed fix.")
-    proposal, decision, by, decided_late, ran_out, *alert, cleared = row
+    proposal, decision, by, expires_at, decided_late, ran_out, *alert, cleared = row
     if decision != "approved" or not by:
         raise Refused(NOT_APPROVED.get(decision, "Nobody approved it."))
     minutes = store.DECISION_MINUTES
@@ -97,6 +100,10 @@ def approved(connection: Connection, investigation_id: int) -> tuple[dict, Alert
         raise Refused(f"It was approved after its {minutes} minutes to decide had run out.")
     if ran_out:
         raise Refused(f"Its {minutes} minutes ran out before it could be applied, so it may no longer fit.")
+    try:
+        decisions.approval_in_cluster(sources.kube.custom, investigation_id, by, proposal, expires_at)
+    except decisions.Refused as refusal:
+        raise Refused(str(refusal)) from None
     refuse_if_paused(connection)
     if cleared:
         raise Refused("The alert cleared before the fix could be applied, so it isn't needed.")
@@ -244,7 +251,7 @@ def handle(connection: Connection, sources: Sources, investigation_id: int) -> t
     """Apply a claimed fix, or refuse it, and complete its audit record. Returns the status and reason."""
     patch = before = None
     try:
-        proposal, alert = approved(connection, investigation_id)
+        proposal, alert = approved(connection, sources, investigation_id)
         patch, service = plan(connection, sources, proposal, alert)
         before = service.snapshot()
         refuse_if_paused(connection)  # once more, in case a pause began during the checks

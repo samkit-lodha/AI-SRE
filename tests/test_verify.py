@@ -276,7 +276,7 @@ def test_after_5_minutes_a_person_takes_over_with_an_undo_command(connection, ca
     )
     assert undo == "kubectl rollout undo deployment/shop -n shop --to-revision=94"
 
-    cli.show_pending(connection)
+    cli.show_handed_over(connection)
     out = capsys.readouterr().out
     assert f"NEEDS A PERSON. Investigation {investigation}: HighErrorRate still fires after a fix." in out
     assert "If you decide to undo it: kubectl rollout undo" in out

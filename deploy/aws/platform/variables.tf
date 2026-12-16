@@ -81,3 +81,9 @@ variable "tags" {
     Repository = "AI-SRE"
   }
 }
+
+variable "approvers" {
+  description = "ARNs of IAM users who may approve or reject fixes, besides the administrator, who already may. Each gets only the group ai-sre-approvers in Kubernetes. Prefer users to roles: whoever assumes a role picks its session name, which is part of the name Kubernetes gives them."
+  type        = list(string)
+  default     = []
+}

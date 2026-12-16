@@ -126,7 +126,7 @@ uv run sre investigate      # investigate a firing alert again, from this machin
 
 ## Decide on a proposed fix
 
-When the agent finds a cause, it proposes one fix and waits up to 30 minutes for a person. Nothing changes without an approval. With `make connect` running:
+When the agent finds a cause, it proposes one fix and waits up to 30 minutes for a person. Nothing changes without an approval.
 
 ```sh
 uv run sre pending                     # fixes waiting for a decision
@@ -136,7 +136,12 @@ uv run sre pause "database outage"     # stop every fix, until:
 uv run sre unpause
 ```
 
-Your login name is recorded with each decision.
+These commands don't write to the database. Each makes a Decision object in the cluster, signed in to Kubernetes as you, and the agent carries it out within a couple of seconds and answers. Kubernetes records your name as it knows you: on the local cluster that is `kubernetes-admin`, the administrator's name in the sign-in kind wrote into `~/.kube/config`. The fixer applies a fix only if it finds your approval of exactly that fix in the cluster. How this works, and why, is in [the AWS guide, section 11](aws.md#11-who-may-approve-a-fix) and decision 32.
+
+- **Who may decide:** cluster administrators, and anyone given the `sre-approver` role in the `sre` namespace, which the group `ai-sre-approvers` has. It lets them make decisions and read proposals, and nothing else.
+- **Which cluster:** `kind-ai-sre` unless `SRE_KUBE_CONTEXT` says otherwise, for example `SRE_KUBE_CONTEXT=eks-ai-sre` on AWS.
+- **`sre pending`** reads the proposals from the cluster. It also lists fixes that still need a person after being applied, which come from the database, so `make connect` must be running for those.
+- **After updating from before step 7,** run `make agent` once. It adds the two new kinds of object to the cluster and restarts the agent and the fixer with the new code. Until then, the commands wait 30 seconds for an answer that doesn't come.
 
 Within a few seconds of an approval, the fixer checks the fix again and applies it, or refuses it and says why. It refuses when the fix is paused, too late, no longer needed, outside the limits, or for a service that has changed since the proposal. It makes at most one change to a service every 10 minutes. To see what it did:
 
