@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 1 is done. A local cluster runs a sample app, and four failures can be injected on demand. The agent runs in the cluster and diagnoses alerts on its own, usually within 30 seconds; it can't fix anything yet. In the last test it named the right cause for all 12 alerts (see `docs/build-log.md`).
+> **Status:** Phase 2 is nearly done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`). AWS comes next.
 
 ## The problem
 
@@ -45,6 +45,7 @@ uv run sre pending               # see the fix it proposes, then approve or reje
 uv run sre changes               # see what the fixer did with each approved fix
 uv run sre memory                # see the past incidents the agent remembers
 uv run faults reset              # restore it
+uv run evals                     # the full test suite: 17 cases, about 4 hours
 ```
 
 See [local setup](docs/local-setup.md) for requirements.

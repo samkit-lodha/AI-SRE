@@ -46,6 +46,9 @@ SETTLE_SECONDS = 10  # how long to wait for Kubernetes to take a change in, befo
 TIMEOUT_SECONDS = 10  # for each change sent to Kubernetes
 # Kubernetes adds this label to each ReplicaSet's copy of the template. It isn't part of the deployment.
 HASH_LABEL = "pod-template-hash"
+# Kubernetes records this name against every field the fixer changes, so its changes can be told
+# apart from anyone else's in the deployment's own record.
+FIELD_MANAGER = "sre-fixer"
 WHAT_A_FIX_CHANGES = {"revision": "revision", "replicas": "pods", "memory_limit": "memory limit"}
 NOT_APPROVED = {
     "rejected": "It was rejected.",
@@ -206,7 +209,12 @@ def write_patch(form: fixes.Form, deployment, sources: Sources) -> list[dict]:
 
 def send(sources: Sources, name: str, patch: list[dict], dry_run: bool):
     return sources.kube.apps.patch_namespaced_deployment(
-        name, sources.namespace, patch, dry_run="All" if dry_run else None, _request_timeout=TIMEOUT_SECONDS
+        name,
+        sources.namespace,
+        patch,
+        dry_run="All" if dry_run else None,
+        field_manager=FIELD_MANAGER,
+        _request_timeout=TIMEOUT_SECONDS,
     )
 
 

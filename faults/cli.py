@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from faults.catalog import FAULTS, Fault
+from faults.catalog import FAULTS, RED_HERRING_FLAG, Fault
 
 # Every command names this context, so nothing here can touch another cluster.
 CONTEXT = "kind-ai-sre"
@@ -42,6 +42,10 @@ def reset() -> None:
     scaling the app down to its usual 2 pods while a surge is still running sets off a latency alert."""
     kubectl("apply", "-f", str(MANIFESTS / "loadgen.yaml"))
     kubectl("rollout", "status", "deployment/loadgen", "-n", "traffic", "--timeout=180s")
+    kubectl("delete", "deployment", "poison", "-n", "traffic", "--ignore-not-found")
+    # `apply` keeps variables it didn't set, so the red herring's flag is removed by name. Nothing
+    # changes if it isn't there.
+    kubectl("set", "env", "deployment/shop", "-c", "shop", f"{RED_HERRING_FLAG}-", "-n", "shop")
     kubectl("apply", "-f", str(MANIFESTS / "shop.yaml"))
     kubectl("rollout", "status", "deployment/shop", "-n", "shop", "--timeout=180s")
     kubectl("delete", "configmap", "shop-config-v2", "-n", "shop", "--ignore-not-found")

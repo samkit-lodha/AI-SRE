@@ -64,6 +64,7 @@ class FakeApps:
             replica_set(12, image="shop:1.1.0"),
         ]
         self.patches: list[tuple[list, str | None]] = []  # each change sent, and whether as a dry run
+        self.managers: set[str | None] = set()  # the field manager each change was sent under
         self.dry_run_error: Exception | None = None
         self.change_error: Exception | None = None
         self.during_dry_run = lambda: None
@@ -74,8 +75,11 @@ class FakeApps:
     def list_namespaced_replica_set(self, namespace):
         return SimpleNamespace(items=self.replica_sets)
 
-    def patch_namespaced_deployment(self, name, namespace, body, dry_run=None, _request_timeout=None):
+    def patch_namespaced_deployment(
+        self, name, namespace, body, dry_run=None, field_manager=None, _request_timeout=None
+    ):
         self.patches.append((body, dry_run))
+        self.managers.add(field_manager)
         if dry_run:
             self.during_dry_run()
             if self.dry_run_error:
@@ -160,6 +164,8 @@ def test_an_approved_rollback_is_tried_as_a_dry_run_then_made_once(connection, s
     assert replace["path"] == "/spec/template"
     assert replace["value"]["spec"]["containers"][0]["image"] == "shop:1.0.0"
     assert replace["value"]["metadata"]["labels"] == {"app": "shop"}  # without revision 11's own label
+    # Kubernetes keeps this name with what was changed, so the test suite can tell the fixer's changes apart.
+    assert kube.managers == {"sre-fixer"}
 
     status, reason, before, after, who = audit(connection, investigation)
     assert (status, reason, who) == ("applied", None, FIXER)
