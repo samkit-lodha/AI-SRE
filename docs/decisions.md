@@ -8,7 +8,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 2 | AWS and EKS as the platform | Accepted, reasons to confirm |
 | 3 | Postgres with pgvector for state and memory | Accepted, reasons to confirm |
 | 4 | SQS and KEDA for queueing and scaling | Accepted, reasons to confirm |
-| 5 | Human approval for every cluster change | Proposed |
+| 5 | Human approval for every cluster change | Accepted, carried out in Phase 2 |
 | 6 | kind on Colima for local development | Accepted |
 | 7 | Injected failures have real causes | Accepted |
 | 8 | Amazon Bedrock for language models | Accepted, reasons to confirm |
@@ -67,6 +67,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Alternatives:** fully automatic fixes; recommendations only, with no ability to act.
 - **Why:** a wrong fix can make an outage worse. Approval limits that risk while still showing the full flow from alert to verified fix.
 - **Cost:** recovery time depends on how quickly someone responds. Automatic approval for low-risk actions could follow once eval results support it.
+- **Status, 2026-12-16:** carried out in Phase 2 by decisions 15 to 18. The three allowed actions are a rollback, a higher memory limit up to 512Mi, and 2 to 6 pods. In the Phase 2 test, Kubernetes recorded no change without an approval.
 
 ## 6. kind on Colima for local development
 

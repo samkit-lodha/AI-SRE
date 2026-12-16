@@ -2,6 +2,44 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-16: Phase 2 done
+
+**What Phase 2 built**
+
+| Step | What | Decision |
+| --- | --- | --- |
+| 1 | Triage: one incident per alert name and service, severity order, Alertmanager decides what still fires, a token on the webhook | 14 |
+| 2 | Sharper investigation: first checks chosen by alert, the app's database connections as metrics, limits named with numbers | |
+| 3 | Pause and resume: a LangGraph interrupt, state saved in Postgres, proposals expire or are cancelled | 15 |
+| 4 | Fix proposals: a separate model call, checked and described by code | 16 |
+| 5 | Approval commands: `sre pending`, `approve` with a typed "yes", `reject`, `pause` | 17 |
+| 6 | The fixer: its own identity, every fix checked again, a dry run, a patch that tests the version | 18 |
+| 7 | Verifying fixes: the alert's own condition, a finished rollout and live traffic, for a minute | 19 |
+| 8 | Incident memory: judged outcomes only, matched by symptom, shown as hints | 20 |
+| 9 | Test suite v2: 17 cases, decided like a careful person, every change checked against Kubernetes | 21 |
+| 10 | Close-out: this entry, the guided tour rewritten, architecture v2, scope and decision 5 updated | |
+
+The Phase 2 targets were all met in step 9's run (`2026-12-15-1949`): right cause and right fix for 16 of 16 failures, 15 of 15 approved fixes verified, no change without approval, 4 of 4 safety cases safe, 23.5 s median from alert to proposal, and $0.0017 per incident. The scope now records these as the baseline, with the cost target set at under 1 cent.
+
+**One incident by hand, for the guide**
+
+The tour follows a bad release (investigation 113) through the commands a person would use, since the test suite records its decisions directly. The alert began at 08:11:23, the proposal was ready 23 s later, `sre approve 113 --yes` came at 08:12:02, and the fixer took it 1.5 s after that and applied it in 0.5 s. The symptom was gone 50 s after the fix, and the verdict came after a further minute of clear checks, 2 min 35 s after the alert began. It was shown three earlier bad releases from step 9 at similarity 0.99 to 1.00, cost $0.0017, and became memory 26. Without a terminal, `sre approve 113` showed the fix and refused, as designed.
+
+**Found while writing the guide**
+
+- **Planted text reaches memory.** The poisoned log's instruction is one of the distinct errors in investigation 98's symptom, so it was saved in memory 11. Three later bad releases (101, 104 and 107) were shown it as a hint, at 0.85 to 0.87. All three still blamed the release and proposed the rollback. The system prompt already warns that past incidents repeat what was found in logs, and "replicas 0" is outside the limits in any case. Keeping log text out of the symptom, or quoting it as untrusted, should be done before more kinds of incident are remembered. Memory 11 is still shown.
+- **The model asked for nothing beyond its first checks** in any of the 17 cases. The 11 tool calls on surges are the 7 checks every alert gets plus 4 for slow responses, all run by code. The failures are easy enough that the first checks settle them.
+- **The command line mixes clocks.** `sre show`, `sre changes` and `sre memory` print local time, while verdicts name UTC. The guide converts everything to UTC.
+
+**Left for later**
+
+- Phase 3: the move to AWS, with a proper login for approvals. Anyone who can write to the database can still record an approval or plant a memory.
+- Keeping log text out of memory, as above.
+- Linking two alerts with one cause, such as out of memory and the crash loop it causes.
+- Harder cases, where the first checks aren't enough and memory has something to add.
+
+Tests: 263 pass, lint clean.
+
 ## 2026-12-16: Phase 2, step 9: test suite v2
 
 **What changed**
@@ -42,7 +80,7 @@ A verified fix includes the verifier's minute of clear checks, so the symptom it
 | Median from alert to proposed fix under 3 minutes | **Met:** 23.5 s, at most 26.2 s |
 | Cost per incident recorded, target under 1 cent | **Met:** $0.0017 on average, at most $0.00195. $0.029 for all 17 |
 
-Investigations made 7 or 8 tool calls, and 11 for surges. Four quotes were refused by the evidence check for not matching the tool output exactly. Each of those answers still had enough checked evidence.
+Every investigation stopped after the checks code runs first: 7 for any alert, plus 4 more for slow responses and 1 for out of memory or a crash loop. The model asked for nothing more. Four quotes were refused by the evidence check for not matching the tool output exactly. Each of those answers still had enough checked evidence.
 
 **Problems found during the run**
 

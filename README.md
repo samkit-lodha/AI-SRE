@@ -2,7 +2,7 @@
 
 An AI agent that responds to Kubernetes alerts: it triages the alert, investigates the cause, fixes the problem and checks that the fix worked.
 
-> **Status:** Phase 2 is nearly done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`). AWS comes next.
+> **Status:** Phase 2 is done, and runs locally. The agent diagnoses an alert in about 25 seconds and proposes one fix. After a person approves it, the fixer applies it and the agent checks that it worked. In the last full test of 17 cases, it named the right cause and fix for all 16 failures, and left a false alarm alone. Every approved fix was verified, and nothing changed without approval (see `docs/build-log.md`). AWS comes next.
 
 ## The problem
 
@@ -52,10 +52,10 @@ See [local setup](docs/local-setup.md) for requirements.
 
 ## Documentation
 
-**New here? Start with the [guided tour](docs/guide.md).** It explains what has been built, in plain language, and follows real alerts from the moment something breaks to the agent's diagnosis, with diagrams.
+**New here? Start with the [guided tour](docs/guide.md).** It explains what has been built, in plain language, and follows a real incident from the moment something breaks to the diagnosis, the approved fix and the check that it worked, with diagrams.
 
 - [Scope](docs/scope.md): what the MVP includes, what it leaves out, and the build phases
-- [Architecture](docs/architecture.md): the v0 diagram
+- [Architecture](docs/architecture.md): the target design, and what is built so far (v2)
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
 - [Local setup](docs/local-setup.md): how to run everything on one machine
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase
