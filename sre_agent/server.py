@@ -176,7 +176,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        db.migrate(settings)
+        if settings.migrate_on_start:
+            db.migrate(settings)
+        if isinstance(queue, outbox.SqsQueue):
+            log.info("new work arrives through SQS: %s", queue.url)
+        else:
+            log.info("new work is found by checking the database every %d seconds", POLL_SECONDS)
         for thread in threads.values():
             thread.start()
         yield

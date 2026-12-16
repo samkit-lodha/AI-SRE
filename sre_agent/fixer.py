@@ -350,7 +350,8 @@ def main() -> None:
     stopping = threading.Event()
     # Kubernetes asks a pod to stop with SIGTERM. Finish the fix in hand first.
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
-    db.migrate(settings)
+    if settings.migrate_on_start:
+        db.migrate(settings)
     run(settings, stopping)
 
 

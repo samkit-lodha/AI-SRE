@@ -393,3 +393,13 @@ def test_the_changes_list_shows_who_approved_and_what_happened(connection, sourc
 
     cli.show_investigation(connection, refused, cli.Settings())
     assert "Refused by the fixer, so nothing was changed: " in capsys.readouterr().out
+
+
+def test_on_aws_the_fixer_leaves_migrations_to_the_setup_job(monkeypatch):
+    monkeypatch.setenv("SRE_MIGRATE_ON_START", "false")
+    monkeypatch.setattr(fixer.db, "migrate", lambda settings: pytest.fail("the fixer migrated"))
+    monkeypatch.setattr(fixer.signal, "signal", lambda *args: None)
+    ran = []
+    monkeypatch.setattr(fixer, "run", lambda settings, stopping: ran.append(settings.migrate_on_start))
+    fixer.main()
+    assert ran == [False]

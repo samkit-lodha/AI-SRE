@@ -319,6 +319,14 @@ def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monk
     assert statuses(connection) == []
 
 
+def test_on_aws_the_service_leaves_migrations_to_the_setup_job(settings, monkeypatch):
+    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
+    monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.db, "migrate", lambda settings: pytest.fail("the service migrated"))
+    with TestClient(server.create_app(settings.model_copy(update={"migrate_on_start": False}))) as client:
+        assert client.get("/healthz").status_code == 200
+
+
 def test_the_service_needs_a_token_to_start(settings):
     with pytest.raises(RuntimeError, match="SRE_WEBHOOK_TOKEN"):
         server.create_app(settings.model_copy(update={"webhook_token": None}))

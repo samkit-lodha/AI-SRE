@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # On AWS: the SQS queue that tells the worker there is work (sre_agent/outbox.py). Without it, the
     # worker checks the database for queued investigations every 2 seconds.
     queue_url: str | None = None
+    # Whether the agent and the fixer bring the database's tables up to date when they start. On AWS
+    # they can't: their database users may only read and write data, and a setup job run by the
+    # administrator migrates instead (deploy/aws/database-setup.py).
+    migrate_on_start: bool = True
 
     # Outside the cluster, the tools act as the agent's service account. This applies the same
     # read-only permissions as inside the cluster, instead of the developer's admin rights.

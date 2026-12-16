@@ -6,7 +6,7 @@ CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
 .PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
-	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-down
+	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -144,6 +144,12 @@ aws-up: aws-init ## Create or update the network, cluster and database on AWS (a
 		--alias $(EKS_CONTEXT) >/dev/null; \
 	if [ -n "$$current" ]; then kubectl config use-context "$$current" >/dev/null; fi; \
 	echo "kubectl context '$(EKS_CONTEXT)' is ready. Your current context is unchanged."
+
+# Monitoring is installed exactly as locally, then the rest from deploy/aws/kubernetes.
+aws-deploy: aws-init ## Deploy monitoring, the app, the agent and the fixer onto EKS (after aws-up and aws-images)
+	$(MAKE) --no-print-directory monitoring CONTEXT=$(EKS_CONTEXT)
+	AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) EKS_CONTEXT=$(EKS_CONTEXT) \
+		deploy/aws/deploy.sh
 
 aws-down: aws-init ## Delete everything `make aws-up` made (asks first). The state bucket and the registry stay.
 	$(TF) destroy $(TF_VARS)

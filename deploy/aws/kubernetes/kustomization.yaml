@@ -1,0 +1,88 @@
+# The programs on EKS: the same files as locally (deploy/local), changed only where AWS differs.
+#
+# - The agent and the fixer sign in to RDS as their own users with IAM tokens, checking the database's
+#   certificate, instead of with the local password. Neither migrates: a setup job does that first.
+# - The agent finds new work through SQS, and calls Bedrock with its own AWS role (Pod Identity), so
+#   it gets no Bedrock key.
+#
+# deploy/aws/deploy.sh makes the `aws-platform` and `rds-ca` ConfigMaps these refer to, from Terraform's
+# outputs, and adds the registry's address to the images: it contains the account ID, so it isn't kept
+# in the repository.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../local
+patches:
+  - target:
+      kind: Deployment
+      name: sre-agent
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: SRE_DATABASE_URL
+            valueFrom:
+              configMapKeyRef:
+                name: aws-platform
+                key: agent_database_url
+          - name: SRE_DATABASE_IAM_AUTH
+            value: "true"
+          - name: SRE_MIGRATE_ON_START
+            value: "false"
+          - name: SRE_QUEUE_URL
+            valueFrom:
+              configMapKeyRef:
+                name: aws-platform
+                key: queue_url
+          - name: SRE_PROMETHEUS_URL
+            value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+          - name: SRE_ALERTMANAGER_URL
+            value: http://monitoring-kube-prometheus-alertmanager.monitoring:9093
+          - name: SRE_WEBHOOK_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: sre-webhook
+                key: token
+      # The local Bedrock key. On EKS the agent's role calls Bedrock instead.
+      - op: remove
+        path: /spec/template/spec/containers/0/envFrom
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: rds-ca
+            mountPath: /etc/rds
+            readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: rds-ca
+            configMap:
+              name: rds-ca
+  - target:
+      kind: Deployment
+      name: sre-fixer
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: SRE_DATABASE_URL
+            valueFrom:
+              configMapKeyRef:
+                name: aws-platform
+                key: fixer_database_url
+          - name: SRE_DATABASE_IAM_AUTH
+            value: "true"
+          - name: SRE_MIGRATE_ON_START
+            value: "false"
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: rds-ca
+            mountPath: /etc/rds
+            readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: rds-ca
+            configMap:
+              name: rds-ca
