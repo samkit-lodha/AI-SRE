@@ -52,6 +52,12 @@ variable "database_instance_class" {
   default     = "db.t4g.micro"
 }
 
+variable "agent_model_ids" {
+  description = "The Bedrock models the agent may call: its language model and its embedding model. Keep in step with SRE_MODEL_ID and SRE_EMBEDDING_MODEL_ID."
+  type        = list(string)
+  default     = ["openai.gpt-oss-120b-1:0", "amazon.titan-embed-text-v2:0"]
+}
+
 variable "api_allowed_cidrs" {
   description = "Addresses allowed to reach the cluster's API from the internet. `make aws-up` sets this machine's address."
   type        = list(string)

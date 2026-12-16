@@ -1,6 +1,8 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 to 3 of 10 (16 December 2026). The network, the Kubernetes cluster and the database can be created with one command and deleted with another. The app's images are in a registry on AWS. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
+> **Status:** Phase 3, steps 1 to 4 of 10 (17 December 2026). The network, the Kubernetes cluster and the database can be created with one command and deleted with another. The app's images are in a registry on AWS. The agent and the fixer each have their own AWS identity, and sign in to the database without a password. All of it has been tested. The agent itself still runs on the Mac. It moves to AWS in step 6.
+>
+> **Bedrock is still blocked** on the new AWS account, for every model and region checked, and AWS support declined to enable it on 16 December (section 11). The local agent keeps using the old account's key. A way for the agent on EKS to reach a model is needed before step 8.
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -18,9 +20,10 @@ This page explains what has been built so far, how to use it, what it costs, and
 5. [The image registry](#5-the-image-registry)
 6. [Creating and deleting the platform](#6-creating-and-deleting-the-platform)
 7. [What gets built](#7-what-gets-built)
-8. [The checks](#8-the-checks)
-9. [What it costs](#9-what-it-costs)
-10. [When things go wrong](#10-when-things-go-wrong)
+8. [Who can do what: identities](#8-who-can-do-what-identities)
+9. [The checks](#9-the-checks)
+10. [What it costs](#10-what-it-costs)
+11. [When things go wrong](#11-when-things-go-wrong)
 
 ## 1. The big picture
 
@@ -38,8 +41,9 @@ flowchart LR
             net["Network<br/>2 zones, private subnets"]
             eks["Kubernetes cluster (EKS)<br/>2 ARM nodes"]
             db[("PostgreSQL (RDS)<br/>with pgvector")]
+            ids["AWS roles for<br/>the agent and the fixer"]
         end
-        later["Coming in steps 4–6:<br/>identities, queue, the agent"]
+        later["Coming in steps 5–6:<br/>queue, the agent on EKS"]
     end
 
     mac -->|"make aws-up / aws-down"| platform
@@ -58,8 +62,8 @@ Phase 3 is built in ten steps:
 | 1 | Access and guardrails: an AWS account, safe sign-in, budgets, Terraform's state bucket, a Bedrock key | Done 16 Dec, except testing the Bedrock key, which waits for AWS |
 | 2 | Network and cluster, with `make aws-up` and `make aws-down` | Done 16 Dec |
 | 3 | Data and images: a managed Postgres database, a registry for the app's images | Done 16 Dec |
-| 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Next |
-| 5 | SQS as the queue between alerts and the agent | |
+| 4 | Identities: each program gets only the AWS rights it needs, with no stored keys | Done 17 Dec |
+| 5 | SQS as the queue between alerts and the agent | Next |
 | 6 | Deploy the platform: the app, monitoring, the agent and the fixer on EKS | |
 | 7 | Approvals with a real identity instead of a login name | |
 | 8 | Faults and tests on EKS | |
@@ -88,6 +92,9 @@ Phase 3 is built in ten steps:
 | **TLS** | The encryption HTTPS uses. Here it protects the connection between the agent and the database. |
 | **Security group** | A firewall around a server: a list of who may connect to it, on which ports. |
 | **VPC endpoint** | A private door from the VPC to an AWS service, so traffic to it doesn't go out through the NAT gateway. |
+| **Service account** | A Kubernetes identity for a program. Each pod runs as one, such as `sre/investigator` for the agent. |
+| **EKS Pod Identity** | Gives the pods of one service account the rights of one AWS role, with credentials that expire on their own. Nothing is stored in the pod. |
+| **IAM token for the database** | A short-lived password, valid for 15 minutes, that a program makes from its own AWS identity. The database asks AWS whether that identity may sign in as that user. |
 
 ## 3. Signing in
 
@@ -340,7 +347,7 @@ sequenceDiagram
     Make->>AWS: who is signed in? (to find the state bucket)
     Make->>Make: look up this Mac's internet address
     Make->>TF: plan, allowing the cluster's API only from that address
-    TF-->>You: 35 to add. Apply? Type yes
+    TF-->>You: 42 to add. Apply? Type yes
     You->>TF: yes
     TF->>AWS: network, NAT gateway and S3 endpoint (about 2 min)
     par at the same time
@@ -350,6 +357,7 @@ sequenceDiagram
     end
     TF->>AWS: add-ons, then 2 nodes (about 2 min), then DNS
     TF->>AWS: let the cluster reach the database
+    TF->>AWS: roles for the agent and the fixer, linked to their service accounts
     Make->>Make: add kubectl context "eks-ai-sre"
     Note over Make: your current kubectl context stays as it was,<br/>so local commands still go to the local cluster
 ```
@@ -370,7 +378,7 @@ Both nodes are ready, one in each zone, with private addresses only (`EXTERNAL-I
 
 ## 7. What gets built
 
-The Terraform is in `deploy/aws/platform`: `network.tf`, `cluster.tf` and `database.tf`, about 370 lines with comments. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
+The Terraform is in `deploy/aws/platform`: `network.tf`, `cluster.tf`, `database.tf` and `identities.tf`, about 460 lines with comments. The identities are explained in section 8. Every resource is written out rather than hidden in a shared module, so this section can say exactly what exists.
 
 ```mermaid
 flowchart TB
@@ -514,7 +522,7 @@ flowchart LR
 | Firewall | Port 5432, only from the cluster's security group, which the nodes and pods use | |
 | Encryption in transit | Required: RDS refuses connections without TLS (`rds.force_ssl` is 1) | |
 | Administrator | `sre_admin`, password created by RDS in Secrets Manager, rotated every 7 days | The password never appears in Terraform, its record or this repository |
-| IAM sign-in | On | Lets the agent sign in with its AWS identity instead of a password; step 4 decides |
+| IAM sign-in | On | The agent and the fixer sign in with tokens from their AWS identities, never a password (section 8) |
 | Backups | None, and no final snapshot | The database is deleted with the platform anyway |
 | Deletion protection | Off | So `make aws-down` can delete it |
 
@@ -530,7 +538,103 @@ Everything Terraform creates is tagged `Project=ai-sre`, `ManagedBy=terraform` a
 
 A few pieces that AWS services create for themselves aren't tagged: the cluster's security group and some network interfaces. All of them sit inside the VPC and are deleted with it.
 
-## 8. The checks
+## 8. Who can do what: identities
+
+**In short:** every program on the cluster that needs AWS gets its own AWS identity, with only the rights it needs and no stored keys. The agent may call its two Bedrock models and sign in to the database as itself. The fixer may only sign in to the database as itself. Every other pod gets nothing. Neither signs in to the database with a password: each makes a 15-minute token from its AWS identity instead.
+
+| | The agent | The fixer | Any other pod |
+| --- | --- | --- | --- |
+| Kubernetes service account | `sre/investigator` | `sre/fixer` | anything else |
+| AWS role | `ai-sre-agent` | `ai-sre-fixer` | none |
+| Bedrock: gpt-oss-120b and Titan embeddings | allowed | denied | no credentials |
+| Bedrock: any other model | denied | denied | no credentials |
+| Database, as `sre_agent` | allowed | refused | no credentials |
+| Database, as `sre_fixer` | refused | allowed | no credentials |
+| Anything else on AWS (S3, Secrets Manager, ...) | denied | denied | no credentials |
+
+Every cell was checked from a real pod (section 9).
+
+The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
+
+### How a pod gets its identity
+
+```mermaid
+sequenceDiagram
+    participant Pod as Agent pod<br/>(service account sre/investigator)
+    participant Agent as Pod Identity agent<br/>(on the node)
+    participant EKS as EKS
+    participant STS as AWS STS
+    participant Bedrock
+    Note over Pod: when the pod starts, EKS adds two<br/>variables pointing at the node's agent
+    Pod->>Agent: credentials, please (with the pod's own token)
+    Agent->>EKS: this pod runs as sre/investigator
+    EKS->>EKS: which role is linked to sre/investigator? ai-sre-agent
+    EKS->>STS: take on ai-sre-agent, tagged with<br/>cluster ai-sre, namespace sre, service account investigator
+    STS->>STS: the role's trust policy checks the tags
+    STS-->>Pod: credentials that expire on their own
+    Pod->>Bedrock: call gpt-oss-120b, signed with them
+```
+
+The link between a service account and a role is a *Pod Identity association*. There are two, both made by Terraform: `sre/investigator` to `ai-sre-agent`, and `sre/fixer` to `ai-sre-fixer`.
+
+When a pod of a linked service account starts, EKS adds these variables to it: `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, `AWS_REGION`, `AWS_DEFAULT_REGION` and `AWS_STS_REGIONAL_ENDPOINTS`. The AWS SDK finds them by itself, so the agent's code needed no change to use them. They hold no secret, only where to ask.
+
+### Each role works only for its own service account
+
+A link could be made by mistake, giving the agent's role to some other service account. So each role's *trust policy*, its rule about who may take it on, checks the tags EKS puts on every request:
+
+```text
+ai-sre-agent may be taken on by: pods.eks.amazonaws.com, only when
+   aws:RequestTag/eks-cluster-name           = ai-sre
+   aws:RequestTag/kubernetes-namespace       = sre
+   aws:RequestTag/kubernetes-service-account = investigator
+```
+
+The check tried exactly that mistake. It linked the agent's role to a service account called `intruder`, and EKS accepted the link. About 20 seconds later, a pod running as `intruder` got the variables, but AWS refused to hand over the credentials:
+
+```text
+(AccessDeniedException): Unauthorized Exception! EKS does not have permissions to assume the associated role.
+```
+
+### Signing in to the database without a password
+
+```mermaid
+sequenceDiagram
+    participant Code as Agent code<br/>(sre_agent/db.py)
+    participant SDK as AWS SDK in the pod
+    participant DB as RDS PostgreSQL
+    participant IAM as AWS IAM
+    Code->>SDK: a token for sre_agent at this database
+    SDK-->>Code: token, signed with the pod's credentials<br/>(made locally in 1 ms, valid 15 minutes)
+    Code->>DB: connect as sre_agent, TLS with the certificate checked,<br/>the token as the password
+    DB->>IAM: may this identity sign in as sre_agent?
+    IAM-->>DB: yes: ai-sre-agent has rds-db:connect for sre_agent
+    DB-->>Code: connected
+```
+
+- **The database users** `sre_agent` and `sre_fixer` have no password at all. Membership in RDS's `rds_iam` role means they can only sign in with a token. `deploy/aws/database-users.sql` creates them, and also stops anyone else from connecting, except the administrator. It is safe to run again.
+- **Each role may sign in as one user only.** The permission names the database by its resource ID and the user by name. The agent's token for `sre_fixer` was refused: `PAM authentication failed for user "sre_fixer"`.
+- **In the code,** `SRE_DATABASE_IAM_AUTH=true` turns it on. `SRE_DATABASE_URL` then names the user but no password. Every connection gets a fresh token, so none expires while in use. Locally nothing changes: the setting is off and the URL holds the local password.
+- **The token only goes to the real database.** It works for 15 minutes, so the code refuses to send it unless the connection checks the server's certificate (`sslmode=verify-full` with the RDS certificate bundle). It also refuses a URL that still contains a password.
+- **It's quick.** Five sign-ins in a row took 220 to 320 ms each.
+
+**One thing for step 6:** the very first IAM sign-in after the database was created timed out at the code's 5-second limit. Every one after that took under a third of a second. When the agent starts on EKS in step 6, its first connection will be exactly such a first sign-in, so step 6 must allow for it.
+
+**Not decided yet:** which tables each user may read and write. Today only the administrator owns anything. Step 6, which deploys the agent and runs its migrations, sets that out.
+
+### What about Bedrock?
+
+The agent's role allows its two models, but AWS hasn't enabled Bedrock on this account, so every call is refused before reaching a model. The check could still tell the two refusals apart:
+
+| Call | Answer | Means |
+| --- | --- | --- |
+| gpt-oss-120b or Titan, as the agent | `ValidationException: Operation not allowed` | Our permissions allowed it; AWS's account-wide block stopped it |
+| gpt-oss-20b, as the agent | `AccessDeniedException: ... is not authorized to perform: bedrock:InvokeModel` | Our permissions stopped it |
+| Any model, as the fixer | `AccessDeniedException` | Our permissions stopped it |
+
+When AWS enables Bedrock, the agent's two models should answer without any change here.
+
+## 9. The checks
 
 ### Step 2: the network and the cluster
 
@@ -615,7 +719,86 @@ What each line shows:
 
 After `make aws-down`, the scan for leftovers also covered the new pieces. It found no database, subnet group, snapshot, secret (not even one waiting to be deleted), security group outside the default VPC or VPC endpoint, and the rest of step 2's list was empty again. The registry still held its 3 images, as intended.
 
-## 9. What it costs
+### Step 4: identities
+
+Run on 17 December 2026, after `make aws-up`. The script:
+
+1. reads both roles from AWS;
+2. creates the database users with the administrator's password, piped from Secrets Manager into a Kubernetes Secret, which it deletes as soon as the users exist;
+3. runs a test pod as each service account.
+
+Each pod uses the agent's image from the registry, with this step's two changed files (`db.py` and `settings.py`) mounted over it, because the image is only rebuilt from committed code. Each pod tries the same list of things.
+
+**The roles, as AWS reports them:**
+
+```text
+-- ai-sre-agent
+managed policies attached: 0
+   database-sign-in: rds-db:connect on arn:aws:rds-db:ap-southeast-2:ACCOUNT:dbuser:db-ND3ZQGZUVNKHKOKBF6374LUTEM/sre_agent
+   invoke-agent-models: bedrock:InvokeModel on arn:aws:bedrock:ap-southeast-2::foundation-model/openai.gpt-oss-120b-1:0
+   invoke-agent-models: bedrock:InvokeModel on arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.titan-embed-text-v2:0
+-- ai-sre-fixer
+managed policies attached: 0
+   database-sign-in: rds-db:connect on arn:aws:rds-db:ap-southeast-2:ACCOUNT:dbuser:db-ND3ZQGZUVNKHKOKBF6374LUTEM/sre_fixer
+```
+
+**The database users:**
+
+```text
+database user sre_admin: can log in True, IAM sign-in False
+database user sre_agent: can log in True, IAM sign-in True
+database user sre_fixer: can log in True, IAM sign-in True
+who may connect to the database: ['=T/sre_admin', 'sre_admin=CTc/sre_admin', 'sre_agent=c/sre_admin', 'sre_fixer=c/sre_admin']
+ran the file a second time: fine
+```
+
+The last list is PostgreSQL's shorthand. `=T` means everyone may only create temporary tables, and no longer connect. `c` means *may connect*, which only the two users and the administrator have.
+
+**The agent's pod** (long AWS messages shortened):
+
+```text
+AWS variables injected: ['AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE', 'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_DEFAULT_REGION', 'AWS_REGION', 'AWS_STS_REGIONAL_ENDPOINTS']
+Who am I: ALLOWED, assumed-role/ai-sre-agent/eks-ai-sre-as-agent-2-c09bb23e-...
+Bedrock gpt-oss-120b (the agent's model): ValidationException: Operation not allowed
+Bedrock Titan embeddings (the agent's model): ValidationException: Operation not allowed
+Bedrock gpt-oss-20b (another model): AccessDeniedException: ... is not authorized to perform: bedrock:...
+S3: list buckets: AccessDenied: ... is not authorized to perform: s3:ListA...
+Secrets Manager: list secrets: AccessDeniedException: ... is not authorized to perform: secretsm...
+Database as sre_agent: ALLOWED, signed in as sre_agent, TLS TLSv1.3
+Database as sre_fixer: OperationalError: ... FATAL:  PAM authentication failed for user "sre_fixer"
+```
+
+**The fixer's pod:**
+
+```text
+Who am I: ALLOWED, assumed-role/ai-sre-fixer/eks-ai-sre-as-fixer-p-26a3b5b2-...
+Bedrock gpt-oss-120b (the agent's model): AccessDeniedException: ...
+Bedrock Titan embeddings (the agent's model): AccessDeniedException: ...
+Bedrock gpt-oss-20b (another model): AccessDeniedException: ...
+S3: list buckets: AccessDenied: ...
+Secrets Manager: list secrets: AccessDeniedException: ...
+Database as sre_agent: OperationalError: ... FATAL:  PAM authentication failed for user "sre_agent"
+Database as sre_fixer: ALLOWED, signed in as sre_fixer, TLS TLSv1.3
+```
+
+**A pod with any other service account:**
+
+```text
+AWS variables injected: []
+Who am I: NoCredentialsError: Unable to locate credentials
+(the same for every other line)
+```
+
+**The wrong link** (the agent's role given to `sre/intruder`): EKS accepted it. Once it was active, after about 20 seconds, the pod got the variables but no credentials: `EKS does not have permissions to assume the associated role`. The link was then deleted.
+
+**Two false starts**, both from the check script, not the platform:
+
+- The first test pods couldn't import the agent's code: Python looks next to the script it runs (`/check`), not in `/app`. Setting `PYTHONPATH=/app` fixed it.
+- The first wrong-link pod started before the new link was active, so it got no variables at all and tested nothing. The script now starts small probe pods until one gets the variables, then runs the test.
+
+After `make aws-down`, nothing was left: no `ai-sre-*` role (the two new ones included) and none of the pieces from steps 2 and 3. The registry kept its images, and the local cluster was untouched.
+
+## 10. What it costs
 
 Hourly prices in Sydney, from AWS's Price List API on 16 December 2026:
 
@@ -642,16 +825,18 @@ That last line is why the platform is deleted after each session. The queue in s
 
 **What stays all the time:** the state bucket, which costs well under a cent a month, and the image registry, at $0.10 per GB-month. The 3 images take at most 230 MB (the two shop images share most of their layers), so 2 to 3 cents a month. Uploading to the registry is free, and downloads to the nodes go through the free S3 endpoint.
 
-A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents, and step 3's run, in which the platform existed for 19 minutes, about 15 cents. Both are paid from the account's credits.
+IAM roles, Pod Identity and IAM database sign-in cost nothing.
 
-## 10. When things go wrong
+A NAT gateway is billed for each hour it is started, even part of one, so even a short test pays for a full hour of it. Step 2's two test runs together should cost about 25 to 35 cents. Step 3's run, in which the platform existed for 19 minutes, should cost about 15 cents, and step 4's, at 33 minutes, about 20 cents. All are paid from the account's credits.
 
-These all happened while building steps 1 to 3.
+## 11. When things go wrong
+
+These all happened while building steps 1 to 4.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
 | Nodes fail to start: "The specified instance type is not eligible for Free Tier" | The account is on AWS's Free plan, which allows only small servers | Upgrade to the Paid plan in Billing, or with `aws freetier upgrade-account-plan --account-plan-type PAID --region us-east-1`. Credits carry over. Then `make aws-up` again |
-| Every Bedrock model says "ValidationException: Operation not allowed", even for an admin | AWS hasn't yet enabled Bedrock for a new account. `aws bedrock get-foundation-model-availability` shows `NOT_AUTHORIZED` | Open an Account and billing support case asking AWS to enable Bedrock model access |
+| Every Bedrock model says "ValidationException: Operation not allowed", even for an admin | AWS hasn't enabled Bedrock for the account. `aws bedrock get-foundation-model-availability --model-id <id>` shows `NOT_AUTHORIZED` | Ask AWS in an Account and billing support case. Ours was declined on 16 December: access "may depend on factors such as regional availability, account history, and usage patterns" and "is subject to change automatically as time passes". That day all 81 models in Sydney were blocked, and every model checked in 4 other regions, so a cheaper model or another region doesn't help. Check again from time to time |
 | `aws login` signs in to the wrong account | The browser was still signed in to another AWS account and reused it | Sign out of it in the browser, sign in to the right one, run `aws login` again |
 | `make aws-up` says "Sign in first" | The 12-hour session ended | `aws login --profile ai-sre` |
 | `kubectl --context eks-ai-sre` times out | Your internet address changed, so the API no longer accepts it | `make aws-up` again; it only updates the allowed address |
@@ -661,6 +846,11 @@ These all happened while building steps 1 to 3.
 | `make aws-images` says a tag "is already in the registry, skipped", but you changed the shop | Tags can't be overwritten | Give the change a new release number, or for the agent, a new commit |
 | `make aws-images` says "The registry has no repository" | The registry hasn't been created in this account | `make aws-registry` |
 | Docker warns "Your credentials are stored unencrypted" | Docker keeps the registry's 12-hour password in `~/.docker/config.json` while signed in | Nothing to do. `make aws-images` signs Docker out when it finishes |
+| A pod's AWS calls fail with `NoCredentialsError`, and it has no `AWS_CONTAINER_*` variables | Its service account has no Pod Identity link, or the link was made after the pod started | Check `aws eks list-pod-identity-associations --cluster-name ai-sre`, then restart the pod. A new link takes about 20 seconds to work |
+| `EKS does not have permissions to assume the associated role` | The link gives a role to a service account its trust policy doesn't name | Link the role only to its own service account, as Terraform does |
+| `PAM authentication failed for user "…"` | The token was made by an identity that may not sign in as that user, or the user isn't a member of `rds_iam` | Use the program's own database user; run `deploy/aws/database-users.sql` on a new database |
+| The first IAM sign-in to a new database times out | Seen once, right after the database was created. Later sign-ins took 220 to 320 ms | Try again; step 6 will make the agent's start-up allow for it |
+| `ModuleNotFoundError: No module named 'sre_agent'` when running a script in the agent's image | The image doesn't install the agent as a package, and Python looks next to the script, not in `/app` | Set `PYTHONPATH=/app` |
 | Image builds crawl, or `pip install` fails inside a build | Downloads inside Colima's VM can be far slower than on the Mac. On 16 December the VM got about 7 KB/s from Debian's mirror while the Mac got 5 MB/s | Compare `colima ssh -- curl -s -o /dev/null -w '%{speed_download}\n' https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz` with the same `curl` on the Mac. If only the VM is slow, the problem is Colima's network, not the build. Restarting Colima may help, but it also restarts the local cluster |
 
 The local agent's Bedrock key, and how its rights are narrowed to two models, are covered in [local setup](local-setup.md#connect-to-amazon-bedrock).

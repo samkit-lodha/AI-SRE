@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     prometheus_url: str = "http://localhost:19090"
     alertmanager_url: str = "http://localhost:19093"
     database_url: str = "postgresql://sre:local-only@localhost:15432/sre"
+    # On AWS: sign in to the database with a 15-minute token made from this program's AWS identity,
+    # instead of a password. The URL then names the user but no password, and must check the server's
+    # certificate (sslmode=verify-full). See docs/aws.md.
+    database_iam_auth: bool = False
 
     # Outside the cluster, the tools act as the agent's service account. This applies the same
     # read-only permissions as inside the cluster, instead of the developer's admin rights.

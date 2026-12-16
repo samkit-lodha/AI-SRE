@@ -31,6 +31,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted |
 | 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted |
 | 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
+| 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -395,7 +396,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 10).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 11).
 
 ## 26. Images in ECR, kept between sessions, with tags that can't be moved
 
@@ -453,3 +454,30 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The agent and the fixer will need the RDS certificate bundle to check the server's certificate (step 6).
   - RDS's pgvector (0.8.1) is older than the local one (0.8.7). The agent's queries work on both.
   - One zone: if it fails, the database is unavailable until it returns.
+
+## 28. An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords
+
+- **Date:** 2026-12-17
+- **Chosen:**
+  - **One AWS role per program**, linked to its Kubernetes service account by EKS Pod Identity:
+    - `ai-sre-agent` for `sre/investigator`: `bedrock:InvokeModel` on gpt-oss-120b and Titan Text Embeddings V2 in Sydney, and `rds-db:connect` as `sre_agent`.
+    - `ai-sre-fixer` for `sre/fixer`: `rds-db:connect` as `sre_fixer`, nothing else.
+    - No other links, so every other pod has no AWS credentials. The nodes' metadata service doesn't answer pods (decision 24).
+  - **Trust policies that name the one service account.** Each role checks the session tags EKS adds (`eks-cluster-name`, `kubernetes-namespace`, `kubernetes-service-account`), so a link made by mistake can't use it.
+  - **Inline policies only,** written in Terraform. No AWS-managed policies.
+  - **IAM database authentication.** The database users `sre_agent` and `sre_fixer` have no passwords; they are members of `rds_iam`. `sre_agent/db.py` makes a 15-minute token from the pod's credentials for every connection when `SRE_DATABASE_IAM_AUTH` is on. It refuses to send one unless the server's certificate is checked (`verify-full`).
+  - **Only those two users and the administrator may connect** to the database (`deploy/aws/database-users.sql`).
+- **Rejected:**
+  - **Per-session random passwords for the two users,** kept only in Kubernetes Secrets. This would have kept the approved plan's "the fixer gets no AWS permissions", with no code change. The project owner chose IAM tokens instead: there are no passwords anywhere, and the fixer's only AWS right is to sign in to the database as itself.
+  - **Database passwords in Secrets Manager.** The pods would need the right to read them, and the passwords would need a rotation job.
+  - **IAM roles for service accounts (IRSA),** the older way. It needs an OIDC provider per cluster and an annotation on each service account. Pod Identity needs neither, and its session tags make the trust check above possible.
+  - **Rights on the node's role.** Every pod on the node would share them.
+  - **One role for both programs.** The fixer would get Bedrock, and either could sign in as the other.
+  - **The Bedrock API key on EKS,** as locally. It's a stored, long-lived secret; the role's credentials expire on their own.
+- **Why:** the agent reads text that anyone can write into logs, and the fixer changes the cluster. Each should be able to do as little as possible on AWS, with nothing stored that could leak.
+- **Cost:**
+  - The fixer has one AWS right, signing in to the database as itself, where the approved plan said none.
+  - Every connection makes a token, about 1 ms of local signing. RDS advises IAM sign-in only below about 200 new connections a second, which is far above our use.
+  - The very first IAM sign-in after the database was created timed out at 5 seconds; later ones took 220 to 320 ms. Step 6 has to allow for it.
+  - Which tables each user may use is still open, for step 6.
+  - Bedrock is blocked on the account, so the agent's model rights could only be checked by the kind of refusal: AWS's block for the allowed models, our policy's "access denied" for the rest.

@@ -45,7 +45,7 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 0. Foundation | Local cluster, sample app, monitoring, failure injection | Each failure type can be injected and fires an alert | Done 13 Dec 2026 |
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
-| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | In progress: steps 1 to 3 of 10 done 16 Dec 2026 ([Running on AWS](aws.md)) |
+| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | In progress: steps 1 to 4 of 10 done 17 Dec 2026 ([Running on AWS](aws.md)) |
 | 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 

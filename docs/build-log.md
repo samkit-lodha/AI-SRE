@@ -2,6 +2,64 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 4: identities
+
+**What changed**
+
+- `deploy/aws/platform/identities.tf` (decision 28) adds the roles `ai-sre-agent` and `ai-sre-fixer`:
+  - Inline policies only. The agent may call 2 Bedrock models and connect to the database as `sre_agent`; the fixer may only connect as `sre_fixer`.
+  - Trust policies limited to the cluster, the `sre` namespace and one service account each.
+  - Pod Identity associations for `sre/investigator` and `sre/fixer`.
+  - 7 resources in all; `make aws-up` now creates 42.
+- `deploy/aws/database-users.sql` creates `sre_agent` and `sre_fixer` with IAM sign-in only, and stops everyone else except the administrator from connecting.
+- `sre_agent/db.py`: with `SRE_DATABASE_IAM_AUTH=true`, every connection signs in with a fresh 15-minute IAM token, and only over a connection that checks the server's certificate. Locally nothing changes. `tests/test_db.py` adds 7 tests.
+- Before writing any of this, the project owner chose IAM tokens over per-session passwords. That gives the fixer one AWS right, signing in to the database as itself, where the plan said none.
+
+**Bedrock: AWS said no**
+
+AWS support declined to enable Bedrock on the new account. Access "may depend on factors such as regional availability, account history, and usage patterns", and "is subject to change automatically as time passes".
+
+The project owner asked whether a cheaper model would do. `get-foundation-model-availability` answered `NOT_AUTHORIZED` for all 81 active models in Sydney, including Nova Micro, gpt-oss-20b, Gemma, Ministral and both embedding families. It gave the same answer for every model checked in us-east-1, us-west-2, ap-northeast-1 and eu-west-1. The block is on the account, not on a model.
+
+Steps 4 to 7 don't need a working model. The local agent keeps using the old account's key, and a way for the agent on EKS to reach a model has to be settled before step 8.
+
+**The run**
+
+| Stage | Time |
+| --- | --- |
+| `make aws-up`: 42 resources | 11 min 28 s (database 5 min 3 s, cluster 8 min 30 s, nodes 1 min 43 s; each role and link 2 s) |
+| Checks | about 25 minutes, including the false starts below |
+| `make aws-down`: 42 resources | 4 min 32 s (database 1 min 54 s) |
+
+**Checks**
+
+All in `docs/aws.md`, section 9.
+
+| Check | Result |
+| --- | --- |
+| Roles | No managed policies. The agent's: `rds-db:connect` for `sre_agent` and `bedrock:InvokeModel` on the 2 models. The fixer's: `rds-db:connect` for `sre_fixer` only |
+| Trust | `pods.eks.amazonaws.com`, only when the cluster is `ai-sre`, the namespace `sre` and the service account the role's own |
+| Database users | `sre_agent` and `sre_fixer`, IAM sign-in only. Only they and the administrator may connect. Running the file twice is fine |
+| Agent pod | Its own role. Its 2 models got AWS's account block (`ValidationException`), so our policy allowed them. gpt-oss-20b, S3 and Secrets Manager were denied. Signed in as `sre_agent` over TLS 1.3; refused as `sre_fixer` |
+| Fixer pod | Its own role. Every Bedrock model, S3 and Secrets Manager denied. Signed in as `sre_fixer`; refused as `sre_agent` |
+| Any other pod | No AWS variables, no credentials |
+| Agent's role linked by hand to `sre/intruder` | EKS accepted the link. About 20 s later the pod got the variables but no credentials: "EKS does not have permissions to assume the associated role" |
+| Sign-in speed | Token made in 1 ms; 5 sign-ins took 220 to 320 ms |
+| After `make aws-down` | Nothing left, including both new roles. Registry kept. Local cluster untouched |
+
+**False starts and surprises**
+
+- **The test pods couldn't import the agent at first:** `ModuleNotFoundError: No module named 'sre_agent'`. The image doesn't install the agent as a package, and Python looks next to the script being run (`/check`), not in the working directory. `PYTHONPATH=/app` fixed it. The script also waited the full 4 minutes on each failed job; it now stops as soon as a job ends either way.
+- **A new link takes about 20 seconds to work.** The first wrong-link pod started right after the link was made, got no variables, and so tested nothing. The script now starts small probe pods until one gets the variables.
+- **The first IAM sign-in timed out.** The agent's first sign-in as `sre_agent`, minutes after the database was created, hit the code's 5-second limit. Moments later, the same pod's attempt as `sre_fixer` reached the database and was refused as expected. Every later sign-in took about a quarter of a second. The agent's first connection when it starts on EKS will be just such a sign-in, so step 6 has to allow for it.
+- **EKS adds `AWS_REGION` itself,** along with the credentials' address, so the pods don't need it set.
+
+**Costs**
+
+IAM roles, Pod Identity and IAM database sign-in are free. The platform existed for 33 minutes, so about 20 cents with a full NAT hour.
+
+Tests: 270 pass (7 new), and the linter is clean. `terraform fmt` and `validate` pass.
+
 ## 2026-12-16: Phase 3, step 3: database and image registry
 
 **What changed**
@@ -38,7 +96,7 @@ Its description said "cluster's". `terraform validate` and `plan` can't catch th
 
 **Checks**
 
-All passed. The full list and the test job's output are in `docs/aws.md`, section 8.
+All passed. The full list and the test job's output are in `docs/aws.md`, section 9.
 
 - Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
 - Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.

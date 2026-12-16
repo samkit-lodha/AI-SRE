@@ -1,11 +1,15 @@
 """Database connections and schema migrations."""
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from importlib.resources import files
 
+import boto3
 import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.conninfo import conninfo_to_dict
 
 from sre_agent.agent import SERIALIZER
 from sre_agent.settings import Settings
@@ -13,15 +17,51 @@ from sre_agent.settings import Settings
 _LOCK = "hashtext('sre_agent.migrate')"
 
 
+@cache
+def _rds(region: str):
+    return boto3.client("rds", region_name=region)
+
+
+def _sign_in(settings: Settings) -> dict:
+    """On AWS there is no database password. Each connection gets a token instead, made from this
+    program's AWS identity and valid for 15 minutes (RDS IAM database authentication). Making it is
+    local signing, not a call to AWS. Locally, the password in the URL is used as before."""
+    if not settings.database_iam_auth:
+        return {}
+    parts = conninfo_to_dict(settings.database_url)
+    # The token works for 15 minutes, so it's only sent to a server whose certificate has been checked.
+    if parts.get("sslmode") != "verify-full" or not parts.get("sslrootcert"):
+        raise ValueError(
+            "IAM sign-in needs sslmode=verify-full and sslrootcert in SRE_DATABASE_URL, "
+            "so the token only goes to the real database"
+        )
+    if "password" in parts:
+        raise ValueError("With IAM sign-in, SRE_DATABASE_URL must not contain a password")
+    region = os.environ.get("AWS_REGION")
+    if not region:
+        raise ValueError("IAM sign-in to the database needs AWS_REGION")
+    token = _rds(region).generate_db_auth_token(
+        DBHostname=parts["host"],
+        Port=int(parts.get("port", 5432)),
+        DBUsername=parts["user"],
+        Region=region,
+    )
+    return {"password": token}
+
+
 def connect(settings: Settings) -> psycopg.Connection:
-    return psycopg.connect(settings.database_url, connect_timeout=5)
+    return psycopg.connect(settings.database_url, connect_timeout=5, **_sign_in(settings))
 
 
 @contextmanager
 def checkpoints(settings: Settings) -> Iterator[PostgresSaver]:
     """Where LangGraph keeps investigations that are paused for a decision."""
     with psycopg.connect(
-        settings.database_url, autocommit=True, prepare_threshold=0, connect_timeout=5
+        settings.database_url,
+        autocommit=True,
+        prepare_threshold=0,
+        connect_timeout=5,
+        **_sign_in(settings),
     ) as connection:
         yield PostgresSaver(connection, serde=SERIALIZER)
 

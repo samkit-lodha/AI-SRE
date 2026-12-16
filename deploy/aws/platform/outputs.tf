@@ -28,6 +28,16 @@ output "database_admin_secret_arn" {
   value       = aws_db_instance.main.master_user_secret[0].secret_arn
 }
 
+output "workload_role_arns" {
+  description = "The AWS role each program on the cluster gets through Pod Identity."
+  value       = { for name, role in aws_iam_role.workload : name => role.arn }
+}
+
+output "database_resource_id" {
+  description = "The database's resource ID, which names it in rds-db:connect permissions."
+  value       = aws_db_instance.main.resource_id
+}
+
 output "cluster_security_group_id" {
   description = "The security group EKS made for the cluster and its nodes."
   value       = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
