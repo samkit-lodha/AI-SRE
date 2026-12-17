@@ -40,6 +40,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
 | 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
 | 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, to be built in Phase 4, step 5 |
+| 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -683,3 +684,31 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - **KEDA's PostgreSQL scaler.** It signs in with a password or a connection string, not an AWS IAM token, and decision 30 gives programs no database passwords.
 - **Why:** Prometheus already runs in both clusters, so scaling works and can be tested the same way on the Mac and on EKS. KEDA needs no new credentials, and the number counts running work too.
 - **Cost:** one more step between the work and the scaling. Prometheus reads the page every 10 seconds and KEDA asks Prometheus every 10 seconds, so a burst is seen within about 20 seconds, not at once. If KEDA can't read the number, it keeps the workers as they are; step 5 sets how many it falls back to.
+
+## 37. Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost
+
+- **Date:** 2026-12-17
+- **Changes the scope:** "More than one cluster" leaves the list of what's outside the MVP (`docs/scope.md`), for teams within one organization. More than one cloud or customer stays outside it. Decision 24 stands: the EKS session is still one cluster, created and deleted with the platform.
+- **Chosen:** Phase 4 grows from 9 steps to 12 (`docs/scale.md`, section 15).
+  - **Part 2, one cluster ready for real load:**
+    - one investigation per broken service (step 7);
+    - two copies of each central part, with one active where only one may act (step 8);
+    - surviving a database restart (step 8, and again on EKS);
+    - alerts about the agent's own health, sent to people and never to the agent (step 4);
+    - a trial of gpt-oss-20b as a second model for overflow, used only if it gets the 17 cases as right as gpt-oss-120b (step 9).
+  - **Part 3, many clusters (step 10):**
+    - one central service investigates alerts from two clusters, with read-only rights in each;
+    - each cluster's fixer works from its own cluster: it reads the proposal and the approval there and records its result there, with no way into the central database;
+    - approvals stay in each cluster (decision 32), so each cluster has its own approvers;
+    - alerts take turns by team, and each team has its own hourly cap and its own incident memory.
+  - **Built for real systems, tested on test clusters.** Two kind clusters on the Mac stand in for two teams' clusters. A database stopped mid-burst stands in for a failover: on the Mac its pod is deleted, and on EKS the database is restarted.
+- **Rejected:**
+  - **A second, small EKS cluster during the session, and a database with a standby copy in a second zone,** as first proposed. They would have raised Phase 4 from about $3 to $5 to about $7 to $10. The project isn't tested on real systems, and the Mac tests the same behaviour of the agent.
+  - **Keeping Phase 4 to one cluster.** The project owner wants the design taken toward real systems.
+  - **Fixers that read the central database over a private network.** That's less code, but every cluster would hold a login to every team's records.
+  - **Approvals in Slack or a web page, running all the time, fixes without approval, and separate customers.** Each is left out for a reason given in section 15 of `docs/scale.md`.
+- **Why:** step 1 showed that the model's limit of 100 requests a minute caps what more workers can do. What's left is to start less work, by grouping alerts per service; to find more model capacity, with a second model; and to make the central parts and the many-cluster design safe. None of that needs AWS to test the agent's side of it.
+- **Cost:**
+  - Phase 4 roughly doubles in length, and Phase 5 moves later.
+  - Two things only AWS would show stay untested: the workers signing in to a second EKS cluster with their AWS role, and RDS switching to a standby. The close-out guide lists them as things to test before running for real.
+  - More records follow as each part is built: grouping by service, which changes the incident of decision 14; one active copy chosen by a Postgres lock; each cluster's fixer working from its own cluster.

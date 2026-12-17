@@ -2,7 +2,7 @@
 
 > **Status:** proposed. The MVP boundary, phases and success targets need confirming before Phase 0.
 
-The MVP handles four known failure types in one Kubernetes cluster, from alert to verified fix, with a person approving every change.
+The MVP handles four known failure types in one Kubernetes cluster, from alert to verified fix, with a person approving every change. Phase 4 extends it to alerts from more than one cluster, tested on clusters made for testing ([decision 37](decisions.md)).
 
 ## In the MVP
 
@@ -29,7 +29,7 @@ The MVP handles four known failure types in one Kubernetes cluster, from alert t
 
 - Fixes applied without human approval
 - Free-form shell or `kubectl` commands written by the model
-- More than one cluster, cloud or customer
+- More than one cloud or customer. *(More than one cluster, for teams within one organization, joined Phase 4 on 17 December 2026: decision 37.)*
 - Faults in AWS services themselves, such as RDS or networking
 - Code changes or pull requests as fixes
 - Model fine-tuning
@@ -46,7 +46,7 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
 | 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | Done 17 Dec 2026: the full 17-case test passed on EKS, and `make aws-up` and `make aws-down` create and delete the platform ([Running on AWS](aws.md)) |
-| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | In progress: plan approved 17 Dec, step 1 of 9 done ([Handling alert storms](scale.md)) |
+| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking. Extended 17 Dec toward real systems: one investigation per broken service, two copies of the central parts, a second model tried, and alerts from two clusters | An alert burst is processed without losing incidents, with numbers recorded. One broken service gives one investigation, and losing one copy of a central part, or the database for a minute, loses nothing. Alerts from two clusters are investigated centrally and fixed by each cluster's own fixer | In progress: plan approved 17 Dec and extended the same day to 12 steps, at the same cost; step 1 done ([Handling alert storms](scale.md)) |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 
 ## Success targets

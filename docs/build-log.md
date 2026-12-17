@@ -2,6 +2,33 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4 extended toward real systems
+
+After step 1, Phase 4 was extended toward running for real systems, and approved the same day with two conditions from the project owner. The plan grows from 9 steps to 12. Costs stay as first approved, because the project isn't tested on real systems.
+
+**What was added** (section 15 of `docs/scale.md`, decision 37)
+
+- **Step 7:** one investigation per broken service, in place of the optional "one incident per cause".
+- **Step 8:** two copies of the central parts, and drills that stop the active copy and the database in the middle of a burst.
+- **Step 9:** a trial of gpt-oss-20b as a second model for overflow. It's used only if it gets the 17 cases as right as gpt-oss-120b.
+- **Step 10:** two clusters on the Mac. One central service investigates both, and each cluster has its own fixer that works only from its own cluster.
+- **Step 4 grows:** alert rules on the agent's own health, sent to people, never to the agent.
+- **Step 12, the close-out, grows:** a guide to running it for real, with sizes and monthly costs.
+
+**What changed from the proposal to keep the costs**
+
+- The proposal tested part 3 with a second, small EKS cluster, and the failover drill with a standby database in a second zone. That came to about $7 to $10 for the phase. Both were dropped.
+- Two clusters run on the Mac instead, and the database is stopped mid-burst on the Mac and restarted on EKS. The agent's side of each test is the same.
+- The EKS session stays one cluster with a single database, under $3. Phase 4 stays at about $3 to $5.
+- What only AWS would show stays untested: signing in to a second EKS cluster, and RDS switching to a standby. The close-out guide lists them.
+
+**Measured while writing the proposal**
+
+- **The database grows by about 20 KB an investigation:** 3.9 MB for 206 in the local database, 1.5 MB of it in `tool_calls`. A thousand a day would be about 7 GB a year.
+- **Connections stay few.** The model caps the workers at about 4, so the database sees about 15 to 25 connections against about 80 allowed. So RDS Proxy and deleting old records aren't needed at this size.
+- **The local cluster has one node,** so on the Mac the copies drill deletes a pod. Emptying a node is tested on EKS, which has two.
+- **The local database keeps its data on a volume of its own,** so deleting its pod is a safe drill.
+
 ## 2026-12-17: Phase 4, step 1: measuring today
 
 Phase 4's plan is in `docs/scale.md`, approved with all five choices. The work is on a new branch, `phase-4`, made from `main` at `ad92de5`.
