@@ -7,7 +7,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 1 | LangGraph for agent orchestration | Accepted, reasons to confirm |
 | 2 | AWS and EKS as the platform | Accepted, reasons to confirm |
 | 3 | Postgres with pgvector for state and memory | Accepted, reasons to confirm |
-| 4 | SQS and KEDA for queueing and scaling | Accepted, reasons to confirm |
+| 4 | SQS and KEDA for queueing and scaling | Accepted, reasons to confirm; superseded in part by 36 |
 | 5 | Human approval for every cluster change | Accepted, carried out in Phases 2 and 3 |
 | 6 | kind on Colima for local development | Accepted |
 | 7 | Injected failures have real causes | Accepted |
@@ -15,7 +15,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
-| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29 |
+| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35 |
 | 13 | gpt-oss-120b as the first model | Accepted |
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
@@ -38,6 +38,8 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 32 | Decisions made in the cluster, under the name Kubernetes vouches for | Accepted |
 | 33 | A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one | Accepted |
 | 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
+| 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
+| 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, to be built in Phase 4, step 5 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -74,6 +76,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** a queue absorbs alert bursts and survives worker restarts. Workers spend most of their time waiting on model calls, so CPU is a poor scaling signal.
 - **Cost:** messages can arrive more than once, so processing must be safe to repeat. Local development needs a stand-in for SQS.
 - **Status, 2026-12-17:** SQS was built in Phase 3, as a doorbell for work saved in Postgres (decisions 29 and 31), so a repeated or lost message can't lose work or do it twice. KEDA comes in Phase 4. On the Mac, the worker still checks Postgres every 2 seconds (decision 12).
+- **Superseded in part by 36:** KEDA will scale the workers on the work Postgres records, read through Prometheus, and not on the queue's length. SQS stays as the doorbell.
 
 ## 5. Human approval for every cluster change
 
@@ -144,6 +147,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Limits:** at most 20 automatic investigations start per hour, so a flood of alerts can't run up the model bill. Failed or interrupted work is tried once more.
 - **Cost:** one investigation at a time, and only one copy of the agent can run.
 - **Status, 2026-12-17:** on AWS, superseded by decision 29: an SQS message rings the doorbell for each investigation saved in Postgres. On the Mac the worker still checks Postgres every 2 seconds. Either way, one investigation runs at a time; more workers come with KEDA in Phase 4.
+- **Superseded in part by 35:** the hourly limit is 100 investigations, not 20.
 
 ## 13. gpt-oss-120b as the first model
 
@@ -655,3 +659,27 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The commands sign in to the database as the agent's user, with its rights, not as a separate user for people.
   - Test images use up the registry's 10 kept places, and older ones are deleted by the clean-up rule.
   - A test tag names a commit plus changes that exist only on one machine until they are committed.
+
+## 35. A spending cap of 100 investigations an hour, up from 20
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 12, which set the limit at 20.
+- **Chosen:** at most 100 investigations started by alerts in any hour (`max_investigations_per_hour`). The rest wait in the queue, as before, and nothing is dropped.
+- **Rejected:**
+  - **Keeping 20.** Phase 4's burst has 40 alerts. With a limit of 20, the second half would wait up to an hour for the first investigations to age out of the hour.
+  - **50.** It would pass a burst of 40, with little room for a second burst in the same hour.
+  - **No limit.** The limit is the only thing between an endless flood of alerts and the model bill.
+- **Why:** at about 0.2 US cents an investigation, 100 an hour costs at most about 20 cents an hour, or $4.80 a day if alerts never stopped. The two AWS budgets, $25 and $50 a month, stay as the outer limit and email the owner.
+- **Measured, step 1:** with this limit and one worker, a burst of 40 false alarms on the Mac was handled in 3.8 minutes. Every alert got an answer, at 0.13 cents each (`evals/results/loadtest-2026-12-17-1432.json`).
+- **Cost:** a flood of alerts can spend up to five times more an hour than before, before any work is held back.
+
+## 36. KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 4, where KEDA was to watch the SQS queue's length.
+- **Chosen:** KEDA's Prometheus scaler, reading one number the agent publishes on its `/metrics` page: the work ready for a worker. That is investigations waiting that the hourly limit lets start, plus those running, plus decisions waiting to be carried on. SQS stays as the doorbell that wakes a worker (decisions 29 and 31). Built in Phase 4, step 5 (docs/scale.md).
+- **Rejected:**
+  - **The SQS queue's length.** A worker deletes the message as soon as it takes the work, so the queue can't count running investigations, and KEDA could scale a busy worker away. There's no SQS on the Mac, so scaling could only be tried on EKS. And KEDA itself would need an AWS identity: its `aws` provider is documented for IRSA, while this cluster uses Pod Identity.
+  - **KEDA's PostgreSQL scaler.** It signs in with a password or a connection string, not an AWS IAM token, and decision 30 gives programs no database passwords.
+- **Why:** Prometheus already runs in both clusters, so scaling works and can be tested the same way on the Mac and on EKS. KEDA needs no new credentials, and the number counts running work too.
+- **Cost:** one more step between the work and the scaling. Prometheus reads the page every 10 seconds and KEDA asks Prometheus every 10 seconds, so a burst is seen within about 20 seconds, not at once. If KEDA can't read the number, it keeps the workers as they are; step 5 sets how many it falls back to.

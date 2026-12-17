@@ -2,6 +2,45 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4, step 1: measuring today
+
+Phase 4's plan is in `docs/scale.md`, approved with all five choices. The work is on a new branch, `phase-4`, made from `main` at `ad92de5`.
+
+**What changed**
+
+- **Each investigation records its model requests:** how many it sent, retries included, and how many Bedrock refused as over the account's limit. botocore asks after every attempt whether to try again; the model counts each time it asks. A migration adds the two columns. The command line's own investigations record them too.
+- **The cap went from 20 to 100 investigations an hour** (decision 35).
+- **Decision 36 records choice 2:** KEDA will scale on numbers from Postgres, read through Prometheus, not on the queue's length. It is built at step 5.
+- **A load-test tool, `uv run loadtest`:**
+  - `setup` makes ten copies of the sample app, `shop-01` to `shop-10`, each with its own traffic and metrics;
+  - `burst` sends 40 alerts through Alertmanager within a minute, follows each to its outcome, and scores the run;
+  - `clean` ends any alerts left and deletes the copies.
+- **Two changes to the plan, approved the same day:** at most 4 workers instead of 3, and harder time targets for the burst: every alert answered within 2.5 minutes of the first (was 5), and a median under 1 minute (was 2). The tool scores runs against the new numbers.
+- **Docs:** `docs/scale.md` (the plan; section 13 on this step; section 14 on what running the agent for real systems would take), decisions 35 and 36, the cap in the guide.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 376 pass, 11 new: request counts against botocore's real retries, through a local stand-in for Bedrock; counts kept when an investigation fails; the copies; the burst's alerts as the agent reads them; the scoring |
+| `make agent` | The agent added the new columns as it started |
+| `uv run loadtest setup` | 10 copies ready in 9 s. Prometheus measured traffic on all 11 services about a minute later |
+| Burst, run 1 (`loadtest-2026-12-17-1432`) | 40 of 40 answered, none twice, in 3.8 min. Median alert to answer 101 s. Model requests per investigation: median 1, at most 3. 5.0 cents |
+| Burst, run 2 (`loadtest-2026-12-17-1438`), watched from the first alert | 40 of 40 in 3.4 min, median 86 s, queue peaked at 28. 4.3 cents |
+| Short burst, 12 alerts (`loadtest-2026-12-17-1443`) | The fixed watch, below, checked live: 12 of 12 in 72 s |
+| All 8 burst targets in `docs/scale.md`, as first set | Met in all three runs, by one worker. Against the harder time targets approved afterwards, the two full runs fail, as one worker should |
+
+**Failures and surprises**
+
+- **One worker already meets the burst targets.** A false alarm takes about 5 s and usually one model request, not the 9 s and 3 to 5 requests the plan estimated. With the cap at 100, one worker answers about 12 a minute. The cap had been the real bottleneck. So the time targets were made harder, and the limit raised to 4 workers (section 13 of `docs/scale.md`).
+- **The tool's first watch began only after the burst was sent,** 70 s in. It now sends from a thread of its own, and watches from the first alert.
+- **An alert not yet passed on by Alertmanager counted as finished.** Alertmanager holds news of a group for up to 30 s, so with fast workers the watch could have stopped early and called those alerts lost. Neither full run was affected. Fixed, with a test, and checked live.
+- **The project folder was still on the `phase-3` branch** when this step started. Nothing had been committed. The `phase-4` branch was made before any commit, and `phase-3` is unchanged.
+
+**Costs**
+
+10.8 cents of model calls for the three runs, billed to the old account. Nothing ran on AWS.
+
 ## 2026-12-17: Phase 3 done
 
 **What Phase 3 built**

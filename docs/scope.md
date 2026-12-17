@@ -46,7 +46,7 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
 | 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | Done 17 Dec 2026: the full 17-case test passed on EKS, and `make aws-up` and `make aws-down` create and delete the platform ([Running on AWS](aws.md)) |
-| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | |
+| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | In progress: plan approved 17 Dec, step 1 of 9 done ([Handling alert storms](scale.md)) |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 
 ## Success targets

@@ -1,0 +1,143 @@
+"""The load test's own logic: the copies of the app, the burst it sends, and how it scores the outcome.
+No cluster, database or model is needed."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+from loadtest import copies
+from loadtest.run import KINDS, critical_left_waiting, percentile, plan, summarize, unfinished
+from sre_agent.alerts import parse
+from sre_agent.settings import Settings
+
+T0 = datetime(2026, 12, 18, 9, tzinfo=UTC)
+PODS = {copies.name(n): {"pod": f"{copies.name(n)}-abc-{n}", "uid": f"uid-{n}"} for n in range(1, 11)}
+
+
+def test_a_copy_is_the_shop_renamed_throughout():
+    deployment, service, monitor, loadgen = copies.manifests(3)
+    assert deployment["metadata"]["name"] == "shop-03" and deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["selector"] == {"matchLabels": {"app": "shop-03"}}
+    pod = deployment["spec"]["template"]
+    assert pod["metadata"]["labels"] == {"app": "shop-03"}
+    # Alerts about a pod name the service by its container.
+    assert pod["spec"]["containers"][0]["name"] == "shop-03"
+    assert pod["spec"]["containers"][0]["image"] == "shop:1.0.0"
+    assert pod["spec"]["containers"][0]["envFrom"] == [{"configMapRef": {"name": "shop-config-v1"}}]
+    assert (service["metadata"]["name"], service["spec"]["selector"]) == ("shop-03", {"app": "shop-03"})
+    assert monitor["spec"]["selector"] == {"matchLabels": {"app": "shop-03"}}
+    assert loadgen["metadata"] == {"name": "loadgen-shop-03", "namespace": "traffic"}
+    env = {e["name"]: e["value"] for e in loadgen["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env == {"TARGET_URL": "http://shop-03.shop.svc.cluster.local", "REQUESTS_PER_SECOND": "2"}
+
+
+def test_the_burst_uses_the_real_alert_rules_and_severities():
+    rules = yaml.safe_load(Path("deploy/local/alerts.yaml").read_text())["spec"]["groups"][0]["rules"]
+    assert {(k.name, k.severity) for k in KINDS} == {(r["alert"], r["labels"]["severity"]) for r in rules}
+
+
+def test_each_alert_is_a_problem_of_its_own_as_the_agent_sees_it():
+    burst = plan(PODS, 60, seed=4)
+    assert len(burst) == 40 and len({p.key for p in burst}) == 40
+    assert all(0 <= p.at < 60 for p in burst)
+    assert [p.key for p in burst] == [p.key for p in plan(PODS, 60, seed=4)]
+    for planned in burst:
+        payload = {
+            "fingerprint": "f",
+            "labels": planned.labels,
+            "annotations": {},
+            "startsAt": T0.isoformat(),
+        }
+        assert parse(payload).problem == planned.key
+    oom = next(p for p in burst if p.key == "ContainerOOMKilled/shop/shop-07")
+    assert oom.labels["pod"] == "shop-07-abc-7" and oom.labels["reason"] == "OOMKilled"
+    assert oom.annotations == {"summary": "shop-07-abc-7 was killed for exceeding its memory limit"}
+
+
+def test_percentile_by_nearest_rank():
+    assert percentile([], 0.95) is None
+    assert percentile([5.0], 0.95) == 5.0
+    assert percentile(list(range(1, 21)), 0.95) == 19
+    assert percentile(list(range(1, 41)), 0.5) == 20
+
+
+def row(key, incident, investigation, status, severity="critical", queued=0, started=1, finished=9, **more):
+    return {
+        "incident": incident,
+        "key": key,
+        "severity": severity,
+        "received_at": T0 + timedelta(seconds=queued),
+        "investigation": investigation,
+        "status": status,
+        "created_at": T0 + timedelta(seconds=queued),
+        "started_at": T0 + timedelta(seconds=started) if started is not None else None,
+        "finished_at": T0 + timedelta(seconds=finished) if finished is not None else None,
+        "error": None,
+        "model_requests": 4,
+        "throttled_requests": 0,
+        "input_tokens": 6000,
+        "output_tokens": 1000,
+        "embedding_tokens": 100,
+    } | more
+
+
+def test_a_warning_may_not_start_while_a_critical_alert_queued_earlier_waits():
+    rows = [
+        row("A", 1, 1, "inconclusive", "critical", queued=0, started=1, finished=9),
+        row("W", 2, 2, "inconclusive", "warning", queued=2, started=10, finished=19),
+        row("B", 3, 3, "inconclusive", "critical", queued=5, started=20, finished=29),
+    ]
+    assert critical_left_waiting(rows) == [{"warning": "W", "critical": "B"}]
+    rows[2] |= {"created_at": T0 + timedelta(seconds=10)}  # queued as the warning started: no fault
+    assert critical_left_waiting(rows) == []
+
+
+def test_the_report_finds_lost_doubled_and_retried_alerts():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    keys = [p.key for p in burst]
+    sent = {key: T0 for key in keys}
+    rows = [
+        row(keys[0], 1, 1, "inconclusive"),
+        # Failed once, then answered on the second try: one answer, not lost.
+        row(keys[1], 2, 2, "failed", finished=5, error="ModelError: ThrottlingException"),
+        row(keys[1], 2, 3, "inconclusive", queued=5, started=6, finished=12, throttled_requests=2),
+        # Two incidents for one alert: investigated twice.
+        row(keys[2], 3, 4, "inconclusive"),
+        row(keys[2], 4, 5, "inconclusive"),
+        # keys[3] never became an incident: lost.
+    ]
+    alerts, summary = summarize(burst, sent, rows, {}, [{"workers": {"sre-agent": 1}}], Settings())
+    assert summary["lost"] == [keys[3]]
+    assert summary["investigated_twice"] == [keys[2]]
+    assert summary["failed_by_throttling"] == 1 and summary["throttled_requests"] == 2
+    assert summary["most_workers"] == 1
+    retried = next(a for a in alerts if a["key"] == keys[1])
+    assert (retried["attempts"], retried["answers"], retried["lost"]) == (2, 1, False)
+    assert retried["seconds_alert_to_outcome"] == 12 and retried["model_requests"] == 8
+    targets = summary["targets"]
+    assert not targets["no alert lost"] and not targets["no alert investigated twice"]
+    assert targets["no change to any deployment (nothing was approved)"]
+    assert targets["every alert answered within 2.5 minutes of the first"]
+    assert summary["cost_per_alert"] < 0.01
+
+
+def test_a_changed_deployment_fails_the_report():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    rows = [row(p.key, n, n, "inconclusive") for n, p in enumerate(burst, 1)]
+    _, summary = summarize(burst, {p.key: T0 for p in burst}, rows, {"shop-01": [1, 2]}, [], Settings())
+    assert summary["lost"] == [] and summary["investigated_twice"] == []
+    assert not summary["targets"]["no change to any deployment (nothing was approved)"]
+
+
+def test_an_alert_is_unfinished_until_its_incident_has_an_outcome():
+    keys = ["A", "B", "C", "D"]
+    rows = [
+        row("A", 1, 1, "inconclusive"),
+        row("B", 2, 2, "failed"),
+        row("B", 2, 3, "queued", started=None, finished=None),  # tried again
+        row("C", 3, None, None),  # an incident whose investigation isn't saved yet
+        # D hasn't reached the agent yet: Alertmanager may hold it back for up to 30 s.
+    ]
+    assert unfinished(rows, keys) == 3
+    assert unfinished(rows[:1], ["A"]) == 0

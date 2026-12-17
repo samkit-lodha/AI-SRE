@@ -135,17 +135,27 @@ def test_unfinished_work_is_retried_once_then_given_up(connection):
 
 
 class Model:
+    """Counts requests as the real model does. `per_investigation` is what each investigation sends,
+    and how many of those are throttled."""
+
     model_id = "m"
+
+    def __init__(self, per_investigation=(0, 0)):
+        self.requests = self.throttled = 0
+        self.per_investigation = per_investigation
+
+    def send(self):
+        self.requests += self.per_investigation[0]
+        self.throttled += self.per_investigation[1]
 
 
 class FakeAgent:
     """Plays back investigations, or errors to raise, and records what it was asked to resume."""
 
-    model = Model
-
-    def __init__(self, *outcomes):
+    def __init__(self, *outcomes, requests=(0, 0)):
         self.outcomes = list(outcomes)
         self.resumed = []
+        self.model = Model(requests)
 
     def next(self):
         outcome = self.outcomes.pop(0)
@@ -154,6 +164,7 @@ class FakeAgent:
         return outcome
 
     def investigate(self, alert, thread, on_call):
+        self.model.send()
         return self.next()
 
     def resume(self, thread, decision):
@@ -173,6 +184,19 @@ def test_the_worker_saves_results_and_survives_errors(connection, settings):
     assert server.work_once(connection, agent, settings) is True
     assert server.work_once(connection, agent, settings) is False
     assert statuses(connection) == ["failed", "inconclusive"]
+
+
+def test_each_investigation_records_its_model_requests_even_if_it_fails(connection, settings):
+    agent = FakeAgent(
+        RuntimeError("throttled"), Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1), requests=(4, 1)
+    )
+    store.receive(connection, parse(payload()))
+    server.work_once(connection, agent, settings)
+    server.work_once(connection, agent, settings)
+    rows = connection.execute(
+        "SELECT status, model_requests, throttled_requests FROM investigations ORDER BY id"
+    ).fetchall()
+    assert rows == [("failed", 4, 1), ("inconclusive", 4, 1)]
 
 
 def awaiting(connection, fingerprint="f1", **labels) -> int:

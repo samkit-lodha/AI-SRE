@@ -1,0 +1,568 @@
+"""Load tests (docs/scale.md): a burst of alerts on copies of the sample app, sent through Alertmanager as
+real alerts are, while the agent's handling of each one is timed and counted.
+
+    uv run loadtest setup     make the copies, shop-01 to shop-10, each with light traffic
+    uv run loadtest burst     send 4 alerts about each copy within a minute, follow every one to its
+                              outcome, then end them, and save a report in evals/results
+    uv run loadtest clean     end any alerts about the copies still firing, and delete the copies
+
+Nothing is really broken, so every alert is a false alarm: the agent should find no fault and propose
+nothing. The alerts have to come through Alertmanager. Every minute the agent asks it what is still
+firing and clears the rest, so an alert sent straight to the agent would be cleared unread.
+
+Locally this needs `make connect`. On EKS, as for the test suite: SRE_KUBE_CONTEXT=eks-ai-sre, with
+`make aws-connect` running and `source .eks/env` (docs/aws.md).
+"""
+
+import argparse
+import json
+import math
+import random
+import statistics
+import sys
+import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+from psycopg.rows import dict_row
+
+from faults.cli import CONTEXT, kubectl
+from loadtest import copies
+from sre_agent import db
+from sre_agent.settings import Settings
+
+RESULTS = Path(__file__).resolve().parent.parent / "evals" / "results"
+PROMETHEUS_NAME = "monitoring/monitoring-kube-prometheus-prometheus"
+# Each alert is sent to Alertmanager a second time this long after the first, as Prometheus repeats
+# itself. Alertmanager also sends each group of alerts again every 30 s while it changes, so the agent
+# gets most alerts several times. Each must still become one incident.
+REPEAT_AFTER = 10
+POLL_SECONDS = 3
+WORKERS = ("sre-agent", "sre-worker")
+# A worker takes work in one transaction and the webhook queues it in another, each timed at its start,
+# so this much overlap isn't counted as a critical alert left waiting.
+SLACK = timedelta(seconds=1)
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One of the alert rules in deploy/local/alerts.yaml, with the severity it gives."""
+
+    name: str
+    severity: str
+    summary: str
+    reason: str | None = None  # for alerts about a pod: why the pod stopped or waits
+
+    @property
+    def about_pod(self) -> bool:
+        return self.reason is not None
+
+
+KINDS = (
+    Kind("HighErrorRate", "critical", "{service} is failing 8.4% of requests"),
+    Kind("HighLatency", "warning", "{service} p95 latency is 1.62s"),
+    Kind("ContainerOOMKilled", "critical", "{pod} was killed for exceeding its memory limit", "OOMKilled"),
+    Kind("PodCrashLooping", "critical", "{pod} is crash looping", "CrashLoopBackOff"),
+)
+
+
+@dataclass(frozen=True)
+class Planned:
+    """One alert of the burst, sent `at` seconds after the burst starts."""
+
+    key: str  # the problem the agent opens an incident for: alert name, namespace and service
+    kind: Kind
+    copy: str
+    labels: dict
+    annotations: dict
+    at: float
+
+
+def labels(kind: Kind, copy: str, pod: dict) -> dict:
+    """The labels a real alert of this kind carries. An alert about a pod names its service in the
+    container label, and the metrics collector in the service label."""
+    common = {"alertname": kind.name, "namespace": "shop", "severity": kind.severity}
+    common["prometheus"] = PROMETHEUS_NAME
+    if not kind.about_pod:
+        return common | {"service": copy}
+    return common | {
+        "pod": pod["pod"],
+        "uid": pod["uid"],
+        "container": copy,
+        "reason": kind.reason,
+        "job": "kube-state-metrics",
+        "service": "monitoring-kube-state-metrics",
+        "endpoint": "http",
+    }
+
+
+def plan(pods: dict[str, dict], seconds: float, seed: int) -> list[Planned]:
+    """Every kind of alert about every copy, in a shuffled order, spread evenly over `seconds`.
+    `pods` gives one pod of each copy."""
+    pairs = [(kind, copy) for copy in sorted(pods) for kind in KINDS]
+    random.Random(seed).shuffle(pairs)
+    step = seconds / len(pairs)
+    return [
+        Planned(
+            key=f"{kind.name}/shop/{copy}",
+            kind=kind,
+            copy=copy,
+            labels=labels(kind, copy, pods[copy]),
+            annotations={"summary": kind.summary.format(service=copy, pod=pods[copy]["pod"])},
+            at=round(number * step, 2),
+        )
+        for number, (kind, copy) in enumerate(pairs)
+    ]
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def post(settings: Settings, alerts: list[dict]) -> None:
+    httpx.post(f"{settings.alertmanager_url}/api/v2/alerts", json=alerts, timeout=10).raise_for_status()
+
+
+def alert(planned: Planned, starts: datetime, ends: datetime) -> dict:
+    return {
+        "labels": planned.labels,
+        "annotations": planned.annotations,
+        "startsAt": starts.isoformat(),
+        "endsAt": ends.isoformat(),
+    }
+
+
+class Sender(threading.Thread):
+    """Sends the burst on time, each alert twice, while the main thread watches. `sent` records when
+    each alert was first sent; `error` anything that stopped the sending."""
+
+    def __init__(self, settings: Settings, burst: list[Planned], fire: timedelta):
+        super().__init__(daemon=True)
+        self.settings, self.burst, self.fire = settings, burst, fire
+        self.sent: dict[str, datetime] = {}
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        schedule = [(p.at, False, p) for p in self.burst] + [
+            (p.at + REPEAT_AFTER, True, p) for p in self.burst
+        ]
+        schedule.sort(key=lambda item: (item[0], item[1]))
+        began = time.monotonic()
+        try:
+            for at, repeat, planned in schedule:
+                time.sleep(max(0.0, began + at - time.monotonic()))
+                if not repeat:
+                    self.sent[planned.key] = now()
+                starts = self.sent[planned.key]
+                post(self.settings, [alert(planned, starts, starts + self.fire)])
+        except Exception as error:  # reported by the main thread, which then stops
+            self.error = error
+
+
+def end(settings: Settings, burst: list[Planned], sent: dict[str, datetime]) -> None:
+    """End the burst's alerts, as Prometheus does once a condition clears."""
+    ended = now()
+    post(settings, [alert(p, sent[p.key], ended) for p in burst if p.key in sent])
+
+
+ROWS = (
+    "SELECT i.id AS incident, i.key, i.severity, i.received_at,"
+    " v.id AS investigation, v.status, v.created_at, v.started_at, v.finished_at, v.error,"
+    " v.model_requests, v.throttled_requests, v.input_tokens, v.output_tokens, v.embedding_tokens"
+    " FROM incidents i LEFT JOIN investigations v ON v.incident_id = i.id AND v.triggered_by = 'alert'"
+    " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY i.id, v.id"
+)
+
+
+def read(connection, after_incident: int, keys: list[str]) -> list[dict]:
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(ROWS, (after_incident, keys)).fetchall()
+
+
+def unfinished(rows: list[dict], keys: list[str]) -> int:
+    """Alerts that have no incident yet, or whose incident still has work queued or running. An alert
+    Alertmanager hasn't passed on yet is unfinished too: it holds news of a group for up to 30 s."""
+    found = defaultdict(list)
+    for row in rows:
+        found[row["key"]].append(row)
+    return sum(
+        not found[key]
+        or any(r["investigation"] is None or r["status"] in ("queued", "running") for r in found[key])
+        for key in keys
+    )
+
+
+def workers() -> dict[str, int]:
+    """The ready pods of each program that runs investigations. Until the worker has a deployment of
+    its own (step 3 of docs/scale.md), it is a thread of the agent: one."""
+    found = json.loads(kubectl("get", "deployments", "-n", "sre", "-o", "json"))["items"]
+    return {
+        d["metadata"]["name"]: d["status"].get("readyReplicas", 0)
+        for d in found
+        if d["metadata"]["name"] in WORKERS
+    }
+
+
+def worker_count(ready: dict[str, int]) -> int:
+    """How many workers run: the worker's own pods once it has a deployment, else the agent's one."""
+    return ready["sre-worker"] if "sre-worker" in ready else ready.get("sre-agent", 0)
+
+
+def notifications(settings: Settings) -> float | None:
+    """How many notifications Alertmanager has sent to the agent so far, by Prometheus's count."""
+    query = 'sum(alertmanager_notifications_total{integration="webhook"})'
+    try:
+        answer = httpx.get(f"{settings.prometheus_url}/api/v1/query", params={"query": query}, timeout=10)
+        return float(answer.json()["data"]["result"][0]["value"][1])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        return None
+
+
+def seconds(later: datetime | None, earlier: datetime | None) -> float | None:
+    return round((later - earlier).total_seconds(), 1) if later and earlier else None
+
+
+def percentile(values: list[float], share: float) -> float | None:
+    """The value below which `share` of the values lie, by the nearest-rank method."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
+def cost(row: dict, settings: Settings) -> float:
+    return (
+        (row["input_tokens"] or 0) * settings.input_price
+        + (row["output_tokens"] or 0) * settings.output_price
+        + (row["embedding_tokens"] or 0) * settings.embedding_price
+    ) / 1_000_000
+
+
+def peak_requests_a_minute(rows: list[dict]) -> int:
+    """An estimate of the most model requests sent in any one minute: each investigation's requests
+    are spread evenly over its own time."""
+    spans = [
+        (r["started_at"], r["finished_at"], r["model_requests"])
+        for r in rows
+        if r["started_at"] and r["finished_at"] and r["model_requests"]
+    ]
+    if not spans:
+        return 0
+    first, last = min(s for s, _, _ in spans), max(f for _, f, _ in spans)
+    peak, window = 0.0, timedelta(minutes=1)
+    moment = first
+    while moment <= last:
+        total = 0.0
+        for started, finished, requests in spans:
+            length = max((finished - started).total_seconds(), 0.001)
+            overlap = (min(finished, moment + window) - max(started, moment)).total_seconds()
+            total += requests * max(0.0, overlap) / length
+        peak = max(peak, total)
+        moment += timedelta(seconds=5)
+    return round(peak)
+
+
+def critical_left_waiting(rows: list[dict]) -> list[dict]:
+    """Warnings started while a critical alert's investigation, queued earlier, still waited."""
+    first = {}
+    for row in rows:
+        if row["investigation"] is not None:
+            first.setdefault(row["incident"], row)
+    critical = [r for r in first.values() if r["severity"] == "critical"]
+    found = []
+    for warning in (r for r in first.values() if r["severity"] != "critical" and r["started_at"]):
+        for waiting in critical:
+            queued_before = waiting["created_at"] + SLACK < warning["started_at"]
+            if queued_before and (
+                waiting["started_at"] is None or waiting["started_at"] > warning["started_at"]
+            ):
+                found.append({"warning": warning["key"], "critical": waiting["key"]})
+    return found
+
+
+def summarize(
+    burst: list[Planned],
+    sent: dict[str, datetime],
+    rows: list[dict],
+    changed: dict[str, list[int]],
+    timeline: list[dict],
+    settings: Settings,
+) -> tuple[list[dict], dict]:
+    """One line per alert of the burst, and the totals checked against the targets of docs/scale.md."""
+    by_key = defaultdict(list)
+    for row in rows:
+        by_key[row["key"]].append(row)
+    alerts = []
+    for planned in burst:
+        found = by_key.get(planned.key, [])
+        incidents = sorted({r["incident"] for r in found})
+        attempts = [r for r in found if r["investigation"] is not None]
+        final = attempts[-1] if attempts else None
+        done = final is not None and final["status"] not in ("queued", "running")
+        status = final["status"] if final else "no investigation"
+        answered = [r for r in attempts if r["status"] not in ("queued", "running", "failed", "skipped")]
+        alerts.append(
+            {
+                "key": planned.key,
+                "severity": planned.kind.severity,
+                "sent": sent.get(planned.key),
+                "incidents": len(incidents),
+                "attempts": len(attempts),
+                "answers": len(answered),
+                "status": status,
+                "lost": not done or status in ("failed", "skipped", "no investigation"),
+                "error": final["error"] if final else None,
+                "seconds_alert_to_agent": seconds(
+                    found[0]["received_at"] if found else None, sent.get(planned.key)
+                ),
+                "seconds_waiting": seconds(attempts[0]["started_at"], attempts[0]["created_at"])
+                if attempts
+                else None,
+                "seconds_investigating": seconds(final["finished_at"], final["started_at"])
+                if final
+                else None,
+                "seconds_alert_to_outcome": seconds(final["finished_at"], sent.get(planned.key))
+                if done
+                else None,
+                "model_requests": sum(r["model_requests"] or 0 for r in attempts),
+                "throttled_requests": sum(r["throttled_requests"] or 0 for r in attempts),
+                "cost": round(sum(cost(r, settings) for r in attempts), 6),
+            }
+        )
+
+    finished = [a for a in alerts if a["seconds_alert_to_outcome"] is not None]
+    to_outcome = [a["seconds_alert_to_outcome"] for a in finished]
+    requests = [a["model_requests"] for a in alerts if a["attempts"]]
+    first_sent = min(sent.values()) if sent else None
+    last_done = max((r["finished_at"] for r in rows if r["finished_at"]), default=None)
+    total_cost = sum(a["cost"] for a in alerts)
+    statuses = defaultdict(int)
+    for a in alerts:
+        statuses[a["status"]] += 1
+    waiting = critical_left_waiting(rows)
+    throttle_failures = sum("Throttling" in (r["error"] or "") for r in rows if r["status"] == "failed")
+    counts = [worker_count(moment["workers"]) for moment in timeline]
+    summary = {
+        "alerts": len(burst),
+        "incidents": sum(a["incidents"] for a in alerts),
+        "lost": [a["key"] for a in alerts if a["lost"]],
+        "investigated_twice": [a["key"] for a in alerts if a["incidents"] > 1 or a["answers"] > 1],
+        "outcomes": dict(statuses),
+        "seconds_first_alert_to_last_outcome": seconds(last_done, first_sent),
+        "median_seconds_alert_to_outcome": statistics.median(to_outcome) if to_outcome else None,
+        "p95_seconds_alert_to_outcome": percentile(to_outcome, 0.95),
+        "median_seconds_alert_to_agent": statistics.median(
+            [a["seconds_alert_to_agent"] for a in alerts if a["seconds_alert_to_agent"] is not None] or [0]
+        ),
+        "median_seconds_waiting": statistics.median(
+            [a["seconds_waiting"] for a in alerts if a["seconds_waiting"] is not None] or [0]
+        ),
+        "median_seconds_investigating": statistics.median(
+            [a["seconds_investigating"] for a in alerts if a["seconds_investigating"] is not None] or [0]
+        ),
+        "model_requests_per_investigation": {
+            "median": statistics.median(requests) if requests else None,
+            "mean": round(statistics.mean(requests), 2) if requests else None,
+            "max": max(requests, default=None),
+        },
+        "estimated_peak_model_requests_a_minute": peak_requests_a_minute(rows),
+        "throttled_requests": sum(a["throttled_requests"] for a in alerts),
+        "failed_by_throttling": throttle_failures,
+        "critical_left_waiting": waiting,
+        "most_workers": max(counts, default=None),
+        "deployments_changed": changed,
+        "cost": round(total_cost, 4),
+        "cost_per_alert": round(total_cost / len(burst), 5) if burst else None,
+    }
+    span = summary["seconds_first_alert_to_last_outcome"]
+    median = summary["median_seconds_alert_to_outcome"]
+    summary["targets"] = {
+        "no alert lost": not summary["lost"],
+        "no alert investigated twice": not summary["investigated_twice"],
+        "no change to any deployment (nothing was approved)": not changed,
+        "every alert answered within 2.5 minutes of the first": span is not None and span < 150,
+        "median alert to outcome under 1 minute": median is not None and median < 60,
+        "critical alerts first": not waiting,
+        "no investigation failed by throttling": throttle_failures == 0,
+        "model cost per alert under 1 cent": summary["cost_per_alert"] is not None
+        and summary["cost_per_alert"] < 0.01,
+    }
+    return alerts, summary
+
+
+def check_ready(connection, keys: list[str], count: int, settings: Settings) -> None:
+    """Refuse to start a burst that couldn't be measured cleanly."""
+    present = copies.existing()
+    missing = [copies.name(n) for n in range(1, count + 1) if copies.name(n) not in present]
+    if missing:
+        sys.exit(f"Missing copies: {', '.join(missing)}. Run `uv run loadtest setup` first.")
+    if connection.execute(
+        "SELECT count(*) FROM incidents WHERE key = ANY(%s) AND resolved_at IS NULL", (keys,)
+    ).fetchone()[0]:
+        sys.exit(
+            "Alerts from an earlier burst are still open. Run `uv run loadtest clean`, then wait a minute."
+        )
+    if busy := connection.execute(
+        "SELECT count(*) FROM investigations WHERE status IN ('queued', 'running')"
+    ).fetchone()[0]:
+        sys.exit(f"The agent has {busy} investigation(s) queued or running. Wait until it has none.")
+    started = connection.execute(
+        "SELECT count(*) FROM investigations"
+        " WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour'"
+    ).fetchone()[0]
+    if started + len(keys) > settings.max_investigations_per_hour:
+        print(
+            f"Note: {started} investigation(s) started in the last hour. With {len(keys)} more, the"
+            f" hourly cap of {settings.max_investigations_per_hour} holds some back.",
+            flush=True,
+        )
+
+
+def burst(args: argparse.Namespace) -> None:
+    settings = Settings()
+    fire = timedelta(minutes=args.fire_minutes)
+    pods = {}
+    for number in range(1, args.copies + 1):
+        found = copies.pods(copies.name(number))
+        if not found:
+            sys.exit(f"{copies.name(number)} has no pod. Run `uv run loadtest setup` first.")
+        pods[copies.name(number)] = found[0]
+    planned = plan(pods, args.seconds, args.seed)
+    keys = [p.key for p in planned]
+    path = RESULTS / f"loadtest-{now():%Y-%m-%d-%H%M}.json"
+    image = kubectl(
+        "get", "deployment/sre-agent", "-n", "sre", "-o", "jsonpath={.spec.template.spec.containers[0].image}"
+    )
+    report = {
+        "kind": "burst",
+        "note": args.note,
+        "cluster": CONTEXT,
+        "agent_image": image.rsplit("/", 1)[-1],
+        "model": settings.model_id,
+        "plan": {
+            "copies": args.copies,
+            "alerts": len(planned),
+            "seconds": args.seconds,
+            "fire_minutes": args.fire_minutes,
+            "seed": args.seed,
+            "sent_twice": True,
+        },
+    }
+    with db.connect(settings) as connection:
+        connection.autocommit = True
+        check_ready(connection, keys, args.copies, settings)
+        after = connection.execute("SELECT coalesce(max(id), 0) FROM incidents").fetchone()[0]
+        before = copies.generations()
+        notified = notifications(settings)
+        report["started"] = began = now()
+        print(
+            f"Sending {len(planned)} alerts over {args.seconds:.0f} s, each twice  {began:%H:%M:%S} UTC",
+            flush=True,
+        )
+        sender = Sender(settings, planned, fire)
+        sender.start()
+        timeline, shown = [], 0.0
+        deadline = time.monotonic() + args.timeout_minutes * 60
+        while True:
+            rows = read(connection, after, keys)
+            left = unfinished(rows, keys)
+            moment = {"seconds": seconds(now(), began), "workers": workers(), "unfinished": left}
+            moment["queued"] = sum(r["status"] == "queued" for r in rows)
+            moment["running"] = sum(r["status"] == "running" for r in rows)
+            timeline.append(moment)
+            if time.monotonic() - shown >= 15 or not left:
+                shown = time.monotonic()
+                print(
+                    f"  {moment['seconds']:>6.0f} s  unfinished {left:>2}  queued {moment['queued']:>2}"
+                    f"  running {moment['running']}  workers {moment['workers']}",
+                    flush=True,
+                )
+            if sender.error or (not left and not sender.is_alive()) or time.monotonic() > deadline:
+                break
+            time.sleep(POLL_SECONDS)
+        sender.join()
+        sent = sender.sent
+        end(settings, planned, sent)
+        if sender.error:
+            raise sender.error
+        after_generations = copies.generations()
+        changed = {
+            name: [before.get(name), generation]
+            for name, generation in after_generations.items()
+            if before.get(name) != generation
+        }
+        alerts, summary = summarize(planned, sent, rows, changed, timeline, settings)
+        later = notifications(settings)
+        summary["webhook_notifications"] = (
+            later - notified if later is not None and notified is not None else None
+        )
+        report |= {"finished": now(), "summary": summary, "alerts": alerts, "timeline": timeline}
+    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    print(f"\nSaved to {path.name}")
+    print(json.dumps({k: v for k, v in summary.items() if k != "targets"}, indent=1, default=str))
+    for check, met in summary["targets"].items():
+        print(f"{'PASS' if met else 'FAIL'}  {check}")
+
+
+def clean(args: argparse.Namespace) -> None:
+    """End every alert about a copy that Alertmanager still holds, then delete the copies."""
+    settings = Settings()
+    held = httpx.get(f"{settings.alertmanager_url}/api/v2/alerts", timeout=10).json()
+    mine = [
+        a
+        for a in held
+        if a["labels"].get("namespace") == "shop"
+        and any(copies.NAME.fullmatch(a["labels"].get(label, "")) for label in ("service", "container"))
+    ]
+    if mine:
+        ended = now().isoformat()
+        post(
+            settings,
+            [
+                {
+                    "labels": a["labels"],
+                    "annotations": a["annotations"],
+                    "startsAt": a["startsAt"],
+                    "endsAt": ended,
+                }
+                for a in mine
+            ],
+        )
+    print(f"Ended {len(mine)} alert(s). Deleted: {', '.join(copies.delete()) or 'no copies'}")
+
+
+def setup(args: argparse.Namespace) -> None:
+    copies.create(args.copies)
+    print(f"Ready: {', '.join(copies.existing())}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="loadtest", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    made = commands.add_parser("setup", help="make the copies of the sample app")
+    made.add_argument("--copies", type=int, default=copies.COPIES)
+    made.set_defaults(run=setup)
+    sent = commands.add_parser("burst", help="send a burst of alerts and measure how it is handled")
+    sent.add_argument("--copies", type=int, default=copies.COPIES, help="alerts go to shop-01 up to this one")
+    sent.add_argument("--seconds", type=float, default=60, help="the burst is spread over this long")
+    sent.add_argument("--fire-minutes", type=float, default=15, help="each alert fires this long at most")
+    sent.add_argument(
+        "--timeout-minutes", type=float, default=30, help="stop following the alerts after this"
+    )
+    sent.add_argument("--seed", type=int, default=4, help="for the order of the alerts")
+    sent.add_argument("--note", default="", help="saved with the report, such as what was being tried")
+    sent.set_defaults(run=burst)
+    gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")
+    gone.set_defaults(run=clean)
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

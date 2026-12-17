@@ -785,7 +785,7 @@ An agent that reads production systems and can trigger changes is a security ris
 | Fake alerts | Alertmanager must send a secret token. Messages without it, or with a wrong one, are refused |
 | Passwords end up in the AI's input | Tool output is scanned and anything that looks like a secret is replaced with `[redacted]`. Neither program can read Kubernetes secrets |
 | The AI gets a hint from the test answers | The list of injected failures and their answers is not in the agent's container. Only the test tool has it |
-| An alert storm runs up a big bill | At most 20 investigations start automatically per hour, each is limited to 12 tool calls and 3 minutes, and model output is capped |
+| An alert storm runs up a big bill | At most 100 investigations start automatically per hour (20 until Phase 4), each is limited to 12 tool calls and 3 minutes, and model output is capped |
 | The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. The fixer doesn't get it. It can call only the agent's two models, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
 | A change slips through unnoticed | The test suite watches every change Kubernetes records and checks it against the approvals (section 14) |
 

@@ -11,6 +11,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
 
 MAX_OUTPUT_TOKENS = 3_000
+# The error codes with which Bedrock turns a request away for being over the account's limits.
+THROTTLED = {"ThrottlingException", "TooManyRequestsException"}
 
 
 class ModelError(Exception):
@@ -42,9 +44,24 @@ def _bedrock(read_timeout: int):
 
 
 class BedrockModel:
+    """The language model. It counts every request it sends, retries included, and those Bedrock turns
+    away for being over the account's limit: the model's requests a minute cap how many investigations
+    can run at once (docs/scale.md). The counts only grow; whoever wants them for one investigation
+    reads them before and after. Each worker thread makes its own model."""
+
     def __init__(self, model_id: str):
         self.model_id = model_id
+        self.requests = 0
+        self.throttled = 0
         self._client = _bedrock(read_timeout=60)
+        # botocore asks this after every attempt, the last one too, whether to try again. Answering
+        # None leaves the decision to its own retry rules.
+        self._client.meta.events.register("needs-retry.bedrock-runtime.Converse", self._count)
+
+    def _count(self, response=None, **_) -> None:
+        self.requests += 1
+        if response is not None and response[1].get("Error", {}).get("Code") in THROTTLED:
+            self.throttled += 1
 
     def reply(
         self, system: str, messages: list[dict], tools: list[dict], must_use: str | None = None

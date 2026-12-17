@@ -393,8 +393,10 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             # A paused investigation is carried on by the agent in the cluster, once decided.
             result = agent.investigate(alert, store.thread(investigation), on_call)
         except BaseException as error:
+            store.record_requests(connection, investigation, model.requests, model.throttled)
             store.fail(connection, investigation, f"{type(error).__name__}: {error}")
             raise
+        store.record_requests(connection, investigation, model.requests, model.throttled)
         store.finish(connection, investigation, result)
         show_investigation(connection, investigation, settings)
 

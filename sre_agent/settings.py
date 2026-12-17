@@ -45,8 +45,9 @@ class Settings(BaseSettings):
     # An investigation that reaches a limit must give its best supported answer or say it has none.
     max_tool_calls: int = 12
     max_seconds: int = 180
-    # Caps model spending if alerts come in a flood. The rest wait in the queue.
-    max_investigations_per_hour: int = 20
+    # Caps model spending if alerts come in a flood. The rest wait in the queue. At about 0.2 US cents an
+    # investigation, 100 an hour costs at most about 20 cents an hour (decision 35).
+    max_investigations_per_hour: int = 100
 
     # Alertmanager must send this as a bearer token. The service won't start without it.
     # `make webhook-token` creates one in the cluster; it's never needed on this machine.

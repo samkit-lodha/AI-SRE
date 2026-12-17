@@ -51,12 +51,19 @@ def work_once(
     if job is None:
         return False
     log.info("investigation=%d started alert=%s", job.investigation_id, job.alert.name)
+    model = agent.model
+    requests, throttled = model.requests, model.throttled
     try:
-        result = agent.investigate(
-            job.alert,
-            store.thread(job.investigation_id),
-            lambda call: store.save_call(connection, job.investigation_id, call),
-        )
+        try:
+            result = agent.investigate(
+                job.alert,
+                store.thread(job.investigation_id),
+                lambda call: store.save_call(connection, job.investigation_id, call),
+            )
+        finally:
+            store.record_requests(
+                connection, job.investigation_id, model.requests - requests, model.throttled - throttled
+            )
         store.finish(connection, job.investigation_id, result)
     except psycopg.OperationalError:
         raise  # The database is gone, so there is nowhere to record the failure.

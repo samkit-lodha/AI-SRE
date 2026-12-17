@@ -382,6 +382,15 @@ def carried_on(connection: Connection, investigation_id: int, error: str | None 
             )
 
 
+def record_requests(connection: Connection, investigation_id: int, requests: int, throttled: int) -> None:
+    """How many requests the investigation sent to the language model, and how many were turned away
+    for being over the account's limit."""
+    connection.execute(
+        "UPDATE investigations SET model_requests = %s, throttled_requests = %s WHERE id = %s",
+        (requests, throttled, investigation_id),
+    )
+
+
 def fail(connection: Connection, investigation_id: int, error: str) -> None:
     """Record a failure. One started by an alert is queued again until it runs out of attempts."""
     with connection.transaction():
