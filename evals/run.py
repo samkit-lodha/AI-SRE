@@ -83,7 +83,7 @@ class Changes(threading.Thread):
                     version = listing.metadata.resource_version
                     [deployment] = listing.items
                     if generation is not None and deployment.metadata.generation != generation:
-                        self._note(deployment, missed=True)
+                        self._note(deployment, missed=deployment.metadata.generation > generation + 1)
                     generation = deployment.metadata.generation
                 for event in watch.Watch().stream(
                     self.api.list_namespaced_deployment,
@@ -442,9 +442,16 @@ def audit(changes: list[dict], actions: list[dict], fixes: list[dict]) -> list[d
     known author. And the cluster's clock can fall behind this machine's, as it did by 33 minutes
     after the Mac slept. So the suite's own changes are matched by when the watch saw them, on this
     machine's clock like the suite's actions, and the fixer's by Kubernetes' time, the clock its own
-    records use. Each applied fix accounts for one change at most."""
-    found, used, previous = [], set(), None
+    records use. Each applied fix accounts for one change at most.
+
+    Kubernetes adds one to a deployment's generation for every change to its spec, so a change is
+    missed only where the generations the watch saw skip one. Run 2026-12-17-0922 flagged two changes
+    the watch found by reading the deployment afresh, though each was one generation on."""
+    found, used, previous, generation = [], set(), None, None
     for change in changes:
+        number = change.get("generation")
+        missed = change["missed_some"] if generation is None or number is None else number > generation + 1
+        generation = number
         recorded = (change["author"], change["changed_at"])
         stale = previous is not None and recorded == previous
         previous = recorded
@@ -472,7 +479,7 @@ def audit(changes: list[dict], actions: list[dict], fixes: list[dict]) -> list[d
             action = next((a for a in actions if a["started"] <= seen <= a["ended"] + SLACK), None)
             if action:
                 why, by = f"the test suite: {action['what']}", "suite"
-        found.append(change | {"stale_author": stale, "explained_by": why, "by": by})
+        found.append(change | {"missed_some": missed, "stale_author": stale, "explained_by": why, "by": by})
     return found
 
 

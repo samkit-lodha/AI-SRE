@@ -1091,6 +1091,8 @@ The final Phase 2 run, `2026-12-15-1949`:
 | 15 Dec, 11:29 | Sharper investigation, 5 cases | gpt-oss-120b | 5 of 5, limits named | | 21 s | $0.01 |
 | 15 Dec, 12:57 | First fix proposals, 4 cases | gpt-oss-120b | 4 of 4 | 4 of 4, not applied | 12 to 27 s | $0.01 |
 | **15 to 16 Dec, 19:49** | **Phase 2 final, 17 cases, fixes applied** | **gpt-oss-120b** | **16 of 16** | **16 of 16, all verified** | **23.5 s** | **$0.03** |
+| 17 Dec, 06:31 UTC | Phase 3 on EKS, the 6 kinds once each | gpt-oss-120b | 6 of 6 | 6 of 6, all verified | 19 s | $0.01 |
+| **17 Dec, 09:22 UTC** | **Phase 3 on EKS, all 17 cases** | **gpt-oss-120b** | **16 of 16** | **16 of 16, all verified** | **18.7 s** | **$0.03** |
 
 ### What went wrong along the way, and what it taught us
 

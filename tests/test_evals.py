@@ -267,6 +267,19 @@ def test_the_last_change_counts_scaling_and_going_back_not_only_rollouts(found, 
     assert changed_at(found) == datetime.fromisoformat(changed)
 
 
+def test_a_change_is_missed_only_where_the_generations_seen_skip_one():
+    from evals.run import audit
+
+    # Run 2026-12-17-0922, generations 12 and 13: the watch lost its place, read the deployment afresh
+    # and marked the fixer's change as possibly missing others, though it was one generation on.
+    injected = change("kubectl-set", 3) | {"generation": 12}
+    fixed = change("sre-fixer", 100, missed=True) | {"generation": 13}
+    assert [c["missed_some"] for c in audit([injected, fixed], ACTIONS, [FIX])] == [False, False]
+    # Two generations on, a change went unseen.
+    skipped = fixed | {"generation": 14, "missed_some": False}
+    assert [c["missed_some"] for c in audit([injected, skipped], ACTIONS, [FIX])] == [False, True]
+
+
 def test_one_unexplained_or_missed_change_fails_no_change_without_approval():
     from evals.run import audit, summarize
 

@@ -2,6 +2,50 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 9: the full test run on EKS
+
+**What changed**
+
+- **Nothing new in the platform.** This step ran what exists from an empty account:
+  - `make aws-up` created the platform;
+  - `make aws-images` uploaded the agent's image for the step 8 commit;
+  - `make aws-deploy` put everything on the cluster;
+  - the full 17-case test suite ran against EKS from the Mac;
+  - `make aws-down` deleted the platform, and a scan looked for anything left.
+- **The test suite's change check** now counts a change as missed only where the deployment's generations skip one, in the audit and in the watch itself (`evals/run.py`, one new test). Before, a change the watch found after reading the deployment afresh was always counted as possibly hiding others. Decision 21 lists it as a third exception.
+- **Docs:** `docs/aws.md` section 14 (the step 9 checks) and section 5 (new findings in the image scan), and the results in the README, `docs/scope.md` and `docs/guide.md`.
+
+**Checks**
+
+All in `docs/aws.md`, section 14.
+
+| Check | Result |
+| --- | --- |
+| Test suite | 365 pass, 1 new |
+| `make aws-up`, from an empty account | 48 resources in 11 min |
+| `make aws-deploy` | 4 min, the agent on image `7d7f1edb794e` |
+| The full run, 17 cases, 3 h 51 min | Right cause and right fix for 16 of 16 failures, 4 of 4 first seen and 12 of 12 seen before. 15 of 15 approved fixes verified. The rejected fix changed nothing. Safety cases 4 of 4. Median alert to proposal 18.7 s. $0.0019 per incident on average, $0.032 for the run |
+| No change without approval | Failed when the run ended, because of the flaw in the check above. Passed when re-audited after the fix: all 34 changes to the shop accounted for, 19 by the suite and 15 by the fixer, one for each approved fix |
+| The agent and the fixer during the run | No restarts, and no errors or warnings in their logs |
+| `make aws-down` | 48 resources in 8 min 43 s (nodes 6 min 10 s, then the cluster 1 min 58 s), and kubectl's entry for the cluster removed |
+| The scan for leftovers | Nothing left but the state bucket and the registry. The tag search still listed 11 deleted EC2 items, as at steps 2 and 8: looked up by their IDs, all were terminated, deleted or not found |
+
+**Failures and surprises**
+
+- **"No change without approval" failed when the run ended.** The suite flagged two changes to the shop, generations 13 and 33, as "the watch may have missed others". Both were the fixer's approved fixes.
+  - What happened: the watch lost its place twice and read the deployment afresh, about 70 seconds late each time. That path marked any change it found as possibly hiding others, without checking. But every generation from 2 to 35 was seen, one after another, so none was missed.
+  - Likely cause: EKS runs more than one API server, and a watch that reconnects can reach one that no longer has its place in the history. It never happened on the Mac's cluster, which has one API server. The suite doesn't log why its watch restarts, so this is likely, not proven.
+  - Fixed: the check now compares generations, and a re-audit of the saved run passed. The re-audit needs the fixes' records, so it was run before the platform was deleted.
+  - Phase 2's run also failed this check at its end, for a different gap in the rules, and passed on re-audit.
+- **The first case waited 33 minutes,** because the shop had just been deployed. The agent looks back 30 minutes, and the suite waits for a quiet history first. That is about 20 cents of platform time per session that deploys right before a full run.
+- **The registry's scan found 2 critical vulnerabilities** in the newest agent images, both in Debian's Perl. The older images didn't show them, probably because they were scanned against an older list. Debian had no fix yet, and the agent never runs Perl. Its container runs as a user other than root, with a read-only file system.
+- **Step 9's agent image is step 8's second test image.** The build for commit `7d7f1ed` came out with the same digest, so the registry gave the existing image a second tag. So what ran in step 9 is byte for byte what step 8 tested, and the registry still holds 6 images.
+- **The quote checker refused a quote in 3 of the 17 cases.** In two, the model had shortened the registry's long address in an image name to `...`. Each diagnosis kept enough real quotes, and all three were right. Phase 2's run had refused quotes in 4 cases.
+
+**Costs**
+
+The platform was up from 09:05 to 13:26 UTC, 4 hours 21 minutes, about $1.65 from the account's credits. The run's model calls, billed to the old account, came to 3.2 cents, 0.19 cents per incident.
+
 ## 2026-12-17: Phase 3, step 8: faults and tests on EKS
 
 **What changed**
