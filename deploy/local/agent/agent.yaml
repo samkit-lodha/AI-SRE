@@ -70,6 +70,8 @@ kind: Service
 metadata:
   name: sre-agent
   namespace: sre
+  labels:
+    app: sre-agent  # for Prometheus (monitor.yaml)
 spec:
   selector:
     app: sre-agent

@@ -1,0 +1,64 @@
+{
+  "kind": "drill",
+  "drill": "work-stopped",
+  "about": "No worker runs and the relay can't reach SQS, so an alert's investigation waits.",
+  "cluster": "kind-ai-sre",
+  "started": "2026-12-17 19:19:10.930381+00:00",
+  "faults": {
+    "stopped": "2026-12-17 19:19:11.023533+00:00",
+    "sent": "2026-12-17 19:19:19.452179+00:00"
+  },
+  "restored": "2026-12-17 19:25:12.424159+00:00",
+  "finished": "2026-12-17 19:25:32.734437+00:00",
+  "alerts": {
+    "AgentNoWorker": {
+      "summary": "No worker is running, so no alert is being investigated",
+      "fault_at": "2026-12-17 19:19:11.023533+00:00",
+      "condition_from": "2026-12-17 19:19:11.023533+00:00",
+      "active_at": "2026-12-17 19:19:18.907256+00:00",
+      "fired_at": "2026-12-17 19:21:28.914337+00:00",
+      "resolved_at": "2026-12-17 19:25:28.918681+00:00",
+      "seconds_after_fault": 137.9,
+      "seconds_after_condition": 137.9,
+      "seconds_to_clear": 16.5
+    },
+    "AgentRelayBehind": {
+      "summary": "Queued work has gone 2m 1s without its SQS message",
+      "fault_at": "2026-12-17 19:19:19.452179+00:00",
+      "condition_from": "2026-12-17 19:20:19.452179+00:00",
+      "active_at": "2026-12-17 19:20:38.907256+00:00",
+      "fired_at": "2026-12-17 19:21:48.914733+00:00",
+      "resolved_at": "2026-12-17 19:25:18.920224+00:00",
+      "seconds_after_fault": 149.5,
+      "seconds_after_condition": 89.5,
+      "seconds_to_clear": 6.5
+    },
+    "AgentWorkWaiting": {
+      "summary": "An alert's investigation has waited 5m 1s for a worker",
+      "fault_at": "2026-12-17 19:19:19.452179+00:00",
+      "condition_from": "2026-12-17 19:24:19.452179+00:00",
+      "active_at": "2026-12-17 19:24:38.907256+00:00",
+      "fired_at": "2026-12-17 19:24:48.913184+00:00",
+      "resolved_at": "2026-12-17 19:25:18.914534+00:00",
+      "seconds_after_fault": 329.5,
+      "seconds_after_condition": 29.5,
+      "seconds_to_clear": 6.5
+    }
+  },
+  "also_fired": [],
+  "incidents_about_agent": [],
+  "drill_investigations": {
+    "skipped": 1
+  },
+  "turned_away_by_stand_in": null,
+  "errors_putting_back": [],
+  "targets": {
+    "AgentNoWorker reached people within 5 minutes of its condition": true,
+    "AgentNoWorker cleared once things were put back": true,
+    "AgentRelayBehind reached people within 5 minutes of its condition": true,
+    "AgentRelayBehind cleared once things were put back": true,
+    "AgentWorkWaiting reached people within 5 minutes of its condition": true,
+    "AgentWorkWaiting cleared once things were put back": true,
+    "no alert about the agent became an incident": true
+  }
+}

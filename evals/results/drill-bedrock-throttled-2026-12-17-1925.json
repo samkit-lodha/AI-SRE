@@ -1,0 +1,41 @@
+{
+  "kind": "drill",
+  "drill": "bedrock-throttled",
+  "about": "Bedrock turns every request away, as when the account is over its limit.",
+  "cluster": "kind-ai-sre",
+  "started": "2026-12-17 19:25:46.701356+00:00",
+  "faults": {
+    "stopped": "2026-12-17 19:25:46.772538+00:00",
+    "sent": "2026-12-17 19:25:49.026010+00:00"
+  },
+  "restored": "2026-12-17 19:32:05.886153+00:00",
+  "finished": "2026-12-17 19:34:02.402995+00:00",
+  "alerts": {
+    "AgentModelThrottled": {
+      "summary": "Bedrock has been turning the agent's model requests away for 5 minutes: the account is over its limit",
+      "fault_at": "2026-12-17 19:25:49.026010+00:00",
+      "condition_from": "2026-12-17 19:30:49.026010+00:00",
+      "active_at": "2026-12-17 19:26:18.907256+00:00",
+      "fired_at": "2026-12-17 19:31:28.915642+00:00",
+      "resolved_at": "2026-12-17 19:33:58.921692+00:00",
+      "seconds_after_fault": 339.9,
+      "seconds_after_condition": 39.9,
+      "seconds_to_clear": 113.0
+    }
+  },
+  "also_fired": [
+    "AgentNoWorker"
+  ],
+  "incidents_about_agent": [],
+  "drill_investigations": {
+    "skipped": 3,
+    "throttled": 13
+  },
+  "turned_away_by_stand_in": 78,
+  "errors_putting_back": [],
+  "targets": {
+    "AgentModelThrottled reached people within 5 minutes of its condition": true,
+    "AgentModelThrottled cleared once things were put back": true,
+    "no alert about the agent became an incident": true
+  }
+}

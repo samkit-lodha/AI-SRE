@@ -1,0 +1,160 @@
+{
+  "kind": "panels",
+  "cluster": "kind-ai-sre",
+  "since": "2026-12-17 19:29:37.472981+00:00",
+  "until": "2026-12-17 19:35:37.472981+00:00",
+  "queries": [
+    {
+      "panel": "Workers running",
+      "line": "",
+      "query": "sum(kube_deployment_status_replicas_available{namespace=\"sre\", deployment=\"sre-worker\"})",
+      "points": 25,
+      "max": 2.0,
+      "error": null
+    },
+    {
+      "panel": "Work ready",
+      "line": "",
+      "query": "max(sre_work_ready)",
+      "points": 25,
+      "max": 5.0,
+      "error": null
+    },
+    {
+      "panel": "Oldest waiting",
+      "line": "",
+      "query": "max(sre_oldest_waiting_seconds)",
+      "points": 25,
+      "max": 75.4,
+      "error": null
+    },
+    {
+      "panel": "Held back by the hourly cap",
+      "line": "",
+      "query": "max(sre_held_back)",
+      "points": 25,
+      "max": 0.0,
+      "error": null
+    },
+    {
+      "panel": "Model cost, last hour",
+      "line": "",
+      "query": "max(increase(sre_model_cost_dollars_total[1h]))",
+      "points": 25,
+      "max": 0.012654959885714308,
+      "error": null
+    },
+    {
+      "panel": "Alerts about the agent",
+      "line": "",
+      "query": "count(ALERTS{namespace=\"sre\", alertstate=\"firing\"}) or vector(0)",
+      "points": 25,
+      "max": 2.0,
+      "error": null
+    },
+    {
+      "panel": "Work waiting and running",
+      "line": "waiting",
+      "query": "max(sre_investigations{status=\"queued\"})",
+      "points": 25,
+      "max": 3.0,
+      "error": null
+    },
+    {
+      "panel": "Work waiting and running",
+      "line": "running",
+      "query": "max(sre_investigations{status=\"running\"})",
+      "points": 25,
+      "max": 2.0,
+      "error": null
+    },
+    {
+      "panel": "Work waiting and running",
+      "line": "held back by the cap",
+      "query": "max(sre_held_back)",
+      "points": 25,
+      "max": 0.0,
+      "error": null
+    },
+    {
+      "panel": "Work waiting and running",
+      "line": "workers",
+      "query": "sum(kube_deployment_status_replicas_available{namespace=\"sre\", deployment=\"sre-worker\"})",
+      "points": 25,
+      "max": 2.0,
+      "error": null
+    },
+    {
+      "panel": "Time from alert to outcome",
+      "line": "median",
+      "query": "histogram_quantile(0.5, sum by (le) (rate(sre_alert_to_outcome_seconds_bucket[2m])))",
+      "points": 10,
+      "max": 450.0,
+      "error": null
+    },
+    {
+      "panel": "Time from alert to outcome",
+      "line": "95th percentile",
+      "query": "histogram_quantile(0.95, sum by (le) (rate(sre_alert_to_outcome_seconds_bucket[2m])))",
+      "points": 10,
+      "max": 585.0,
+      "error": null
+    },
+    {
+      "panel": "Where the time goes (medians)",
+      "line": "waiting for a worker",
+      "query": "histogram_quantile(0.5, sum by (le) (rate(sre_wait_seconds_bucket[2m])))",
+      "points": 20,
+      "max": 75.0,
+      "error": null
+    },
+    {
+      "panel": "Where the time goes (medians)",
+      "line": "investigating",
+      "query": "histogram_quantile(0.5, sum by (le) (rate(sre_investigation_seconds_bucket[2m])))",
+      "points": 20,
+      "max": 3600.0,
+      "error": null
+    },
+    {
+      "panel": "Outcomes a minute",
+      "line": "outcomes",
+      "query": "sum(rate(sre_investigations_finished_total[2m])) * 60",
+      "points": 25,
+      "max": 6.545454545454545,
+      "error": null
+    },
+    {
+      "panel": "Model requests a minute, against the limit",
+      "line": "requests",
+      "query": "sum(rate(sre_model_requests_total[2m])) * 60",
+      "points": 25,
+      "max": 7.636363636363636,
+      "error": null
+    },
+    {
+      "panel": "Requests Bedrock turned away, a minute",
+      "line": "turned away",
+      "query": "sum(rate(sre_model_throttled_requests_total[2m])) * 60",
+      "points": 25,
+      "max": 6.545454545454545,
+      "error": null
+    },
+    {
+      "panel": "Model cost, dollars an hour",
+      "line": "dollars an hour",
+      "query": "sum(rate(sre_model_cost_dollars_total[10m])) * 3600",
+      "points": 25,
+      "max": 0.07600271186440691,
+      "error": null
+    },
+    {
+      "panel": "Investigations by status now",
+      "line": "{{status}}",
+      "query": "max by (status) (sre_investigations{status=~\"queued|running|awaiting_approval|approved\"})",
+      "points": 100,
+      "max": 3.0,
+      "error": null
+    }
+  ]
+}

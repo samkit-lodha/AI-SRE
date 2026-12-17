@@ -1,0 +1,69 @@
+# Alerts about the agent itself (docs/scale.md, step 4). They go to people, never to the agent: an agent
+# asked to investigate its own failure would be asked to work while broken. Each carries the label
+# namespace=sre, which Alertmanager routes to people (monitoring-values.yaml), and the agent takes only
+# alerts about the shop. Each is set off on purpose in a drill: `uv run loadtest drill`.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai-sre-agent
+  namespace: sre
+spec:
+  groups:
+    - name: ai-sre-agent
+      rules:
+        # Workers stopped or too few, or the hourly cap holding work back (sre_held_back says which).
+        - alert: AgentWorkWaiting
+          expr: max(sre_oldest_waiting_seconds) > 300
+          labels:
+            severity: critical
+            namespace: sre
+          annotations:
+            summary: "An alert's investigation has waited {{ $value | humanizeDuration }} for a worker"
+
+        - alert: AgentNoWorker
+          expr: absent(kube_deployment_status_replicas_available{namespace="sre", deployment="sre-worker"} >= 1)
+          for: 2m
+          labels:
+            severity: critical
+            namespace: sre
+          annotations:
+            summary: "No worker is running, so no alert is being investigated"
+
+        # Throttling every 2 minutes for 5 minutes. A refusal now and then only slows the work down.
+        - alert: AgentModelThrottled
+          expr: sum(increase(sre_model_throttled_requests_total[2m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            namespace: sre
+          annotations:
+            summary: "Bedrock has been turning the agent's model requests away for 5 minutes: the account is over its limit"
+
+        # Only with SQS. The workers still find the work in the database once a minute, more slowly.
+        - alert: AgentRelayBehind
+          expr: max(sre_oldest_unsent_seconds) > 60
+          for: 1m
+          labels:
+            severity: warning
+            namespace: sre
+          annotations:
+            summary: "Queued work has gone {{ $value | humanizeDuration }} without its SQS message"
+
+        - alert: AgentFixerDown
+          expr: absent(kube_deployment_status_replicas_available{namespace="sre", deployment="sre-fixer"} >= 1)
+          for: 2m
+          labels:
+            severity: warning
+            namespace: sre
+          annotations:
+            summary: "The fixer isn't running, so approved fixes wait"
+
+        # The others depend on the agent's numbers, so without them they would stay silent.
+        - alert: AgentNotReporting
+          expr: absent(up{namespace="sre", job="sre-agent"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+            namespace: sre
+          annotations:
+            summary: "The agent's pod isn't answering, or can't reach its database: alerts may not be received"

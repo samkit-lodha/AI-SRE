@@ -36,17 +36,20 @@ shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) rollout status deployment/shop -n shop --timeout=180s
 	$(KUBECTL) rollout status deployment/loadgen -n traffic --timeout=180s
 
-agent: agent-image webhook-token ## Deploy the agent, its workers, the fixer, their database and their identities
+agent: agent-image webhook-token ## Deploy the agent, its workers, the fixer, their database, identities and monitoring
 	$(KUBECTL) apply -f deploy/local/agent/permissions.yaml -f deploy/local/agent/approvals.yaml \
 		-f deploy/local/agent/postgres.yaml
 	$(KUBECTL) rollout status deployment/postgres -n sre --timeout=600s
 	@$(MAKE) --no-print-directory agent-key
 	$(KUBECTL) apply -f deploy/local/agent/agent.yaml -f deploy/local/agent/worker.yaml \
 		-f deploy/local/agent/fixer.yaml
+	$(KUBECTL) apply -f deploy/local/agent/monitor.yaml -f deploy/local/agent/agent-alerts.yaml \
+		-f deploy/local/agent/dashboard.yaml -f deploy/local/inbox.yaml
 	$(KUBECTL) rollout restart deployment/sre-agent deployment/sre-worker deployment/sre-fixer -n sre
 	$(KUBECTL) rollout status deployment/sre-agent -n sre --timeout=180s
 	$(KUBECTL) rollout status deployment/sre-worker -n sre --timeout=300s
 	$(KUBECTL) rollout status deployment/sre-fixer -n sre --timeout=180s
+	$(KUBECTL) rollout status deployment/alert-inbox -n monitoring --timeout=180s
 
 agent-image: ## Build the agent's image and load it into the cluster
 	docker build -q -f deploy/agent/Dockerfile -t sre-agent:dev .

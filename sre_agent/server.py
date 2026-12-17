@@ -4,7 +4,9 @@ fixes, and does the once-a-minute housekeeping.
 
 The investigations themselves run in the workers, a deployment of their own (worker.py, docs/scale.md,
 step 3). This pod never calls a model, so it holds no Bedrock key, and it can't be slowed down by a
-burst of investigations."""
+burst of investigations.
+
+It also serves the numbers Prometheus reads, at /metrics (metrics.py)."""
 
 import hmac
 import logging
@@ -15,9 +17,10 @@ from typing import Annotated
 import httpx
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from sre_agent import alerts, db, decisions, outbox, store, verify
+from sre_agent import alerts, db, decisions, metrics, outbox, store, verify
 from sre_agent.settings import Settings
 
 POLL_SECONDS = 2
@@ -117,6 +120,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if stopped := [name for name, thread in threads.items() if not thread.is_alive()]:
             raise HTTPException(503, f"stopped: {', '.join(stopped)}")
         return {"status": "ok"}
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def numbers() -> PlainTextResponse:
+        """For Prometheus. Without the database there are no numbers, and Prometheus records the page as
+        down, which is itself an alert (deploy/local/agent/agent-alerts.yaml)."""
+        try:
+            with db.connect(settings) as connection:
+                text = metrics.render(connection, settings)
+        except psycopg.OperationalError as error:
+            log.warning("no metrics: the database can't be reached: %s", error)
+            raise HTTPException(503, "the database can't be reached") from error
+        return PlainTextResponse(text, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @app.post("/alerts", dependencies=[Depends(from_alertmanager)])
     def receive(message: AlertmanagerMessage) -> dict:

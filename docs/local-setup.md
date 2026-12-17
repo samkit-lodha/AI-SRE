@@ -68,10 +68,18 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | --- | --- |
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
-| `monitoring` | Prometheus, Alertmanager and Grafana |
+| `monitoring` | Prometheus, Alertmanager and Grafana, and a stand-in inbox for alerts about the agent itself |
 | `sre` | The agent, the fixer and their database |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
+
+In Grafana, the dashboard "AI SRE: alert bursts" shows the agent's work, times, model use and cost. Alerts about the agent itself, such as "no worker is running", go to the stand-in inbox, never to the agent. To see what it has received:
+
+```bash
+kubectl --context kind-ai-sre -n monitoring logs deploy/alert-inbox
+```
+
+To set off each of those alerts on purpose, one at a time, with `make connect` running: `uv run loadtest drill fixer-stopped`, `agent-stopped`, `work-stopped` or `bedrock-throttled`. Each puts everything back when it's done, and none calls the real Bedrock ([Handling alert storms](scale.md), section 18).
 
 Alertmanager sends alerts to the agent with a secret token, so nothing else in the cluster can open incidents. `make up` creates it once and keeps it only in the cluster; there is nothing to set on your machine.
 

@@ -43,6 +43,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
 | 38 | Many workers made safe with Postgres locks that end with the worker's connection | Accepted, built in Phase 4, step 2 |
 | 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS, to be applied at step 11 |
+| 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -765,3 +766,25 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A crashed worker's investigation is taken back within a minute, by the agent's housekeeping, not as soon as the worker restarts: 1.5 s at step 2.
   - While the agent's pod is down, nothing is taken back, alerts aren't received, and decisions aren't recorded. The workers carry on with the work already queued. Step 8 gives the agent's pod a second copy.
   - The AWS side is untested until step 11, and its policies are checked with IAM Access Analyzer before it's applied.
+
+## 40. The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent
+
+- **Date:** 2026-12-17
+- **Chosen** (built in Phase 4, step 4; `docs/scale.md`, section 18):
+  - **Numbers counted from the database at each read.** The agent's pod serves `/metrics` (`sre_agent/metrics.py`). Each time Prometheus reads it, every 10 seconds, it counts work waiting and running, outcomes, times, model requests, tokens and cost from Postgres, which already records all of them. Only work that alerts started is counted.
+  - **Answers counted as the load test counts them.** An investigation that failed, was skipped, or was turned away by Bedrock isn't an answer, and a time that doesn't exist is never counted.
+  - **Six alert rules about the agent,** each labelled `namespace: sre`: work waiting more than 5 minutes, no worker, Bedrock turning requests away for 5 minutes, the relay behind (with SQS), no fixer, and the agent's numbers unreadable. The last wasn't in the plan's five: the others depend on numbers the agent's pod publishes, and would go quiet with it.
+  - **Alertmanager sends `namespace="sre"` to a receiver for people,** and only `namespace="shop"` to the agent. The agent also ignores alerts outside the namespace it looks after. On the Mac, the people are a stand-in inbox in the cluster that keeps what it's sent, for the drills to read.
+  - **The dashboard takes the largest copy's figure, never the sum,** because every copy of the agent reports the same totals.
+- **Rejected:**
+  - **Counters kept in each program's memory** (the usual Prometheus client). Each worker would need a page Prometheus can find, the counts would reset with every restart and need adding up across pods, and a worker killed mid-investigation would take its counts with it. The database already has every number.
+  - **A separate exporter, or pushing numbers to a gateway.** Another program to run and keep healthy, for numbers the agent can count itself.
+  - **Alerts about the agent sent to the agent.** It would be asked to investigate its own failure while broken. With its workers stopped, nothing would even read the alert.
+  - **A second Alertmanager for alerts about the agent.** One route does the same job.
+- **Why:** the numbers are right whatever happens to the pods: any number of workers, crashes and restarts. KEDA (step 5) needs one of them, `sre_work_ready`, and gets it the same way (decision 36). And people hear about the agent's own failures from something that doesn't depend on the agent working.
+- **Measured, step 4:** 19 to 52 ms per read, for 89 numbers. Each of the six alerts was set off in a drill on the Mac and reached the inbox between 30 s and 2.5 minutes after its condition, against a target of 5 minutes. All six cleared once things were put back, and none became an incident (`evals/results/drill-*-2026-12-17-*.json`). A burst of 12 showed on every panel of the dashboard, with times in line with the load test's (`panels-2026-12-17-1940`, `loadtest-2026-12-17-1939`).
+- **Cost:**
+  - A few database queries every 10 seconds.
+  - The dashboard's times are estimates from buckets, a little high; the load test's reports have the exact ones.
+  - While the agent's pod is down, its numbers are gone. Only `AgentNotReporting` fires, and KEDA (step 5) sees nothing to scale on. Step 8 gives the agent's pod a second copy.
+  - Each new agent pod is a new series to Prometheus, so rates can read low for up to 2 minutes after a restart.

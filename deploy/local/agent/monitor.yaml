@@ -1,0 +1,14 @@
+# Prometheus reads the agent's numbers from its /metrics page every 10 seconds (sre_agent/metrics.py).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: sre-agent
+  namespace: sre
+spec:
+  selector:
+    matchLabels:
+      app: sre-agent
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 10s

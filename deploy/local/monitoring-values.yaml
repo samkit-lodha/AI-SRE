@@ -46,12 +46,21 @@ alertmanager:
       group_wait: 10s
       group_interval: 30s
       repeat_interval: 4h
-      # Alerts about the sample app go to the agent. Everything else is dropped.
+      # Alerts about the sample app go to the agent. Alerts about the agent itself go to people, never
+      # to the agent (deploy/local/agent/agent-alerts.yaml). Everything else is dropped.
       routes:
         - matchers: ['namespace = "shop"']
           receiver: sre-agent
+        - matchers: ['namespace = "sre"']
+          receiver: people
     receivers:
       - name: "null"
+      # A stand-in that keeps what it's sent (deploy/local/inbox.yaml). For real use: a chat channel, a
+      # pager or email.
+      - name: people
+        webhook_configs:
+          - url: http://alert-inbox.monitoring.svc.cluster.local/
+            send_resolved: true
       - name: sre-agent
         webhook_configs:
           - url: http://sre-agent.sre.svc.cluster.local/alerts

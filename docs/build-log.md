@@ -2,6 +2,39 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4, step 4: watching the agent itself
+
+The agent now publishes its numbers, Grafana has a dashboard for alert bursts, and six alerts about the agent go to people, never to the agent.
+
+**What changed**
+
+- **`/metrics` on the agent's pod** (`sre_agent/metrics.py`). Work waiting and running, outcomes by result, times, model requests, tokens and cost, all counted from Postgres each time Prometheus reads them (decision 40). Prometheus reads it every 10 s (`deploy/local/agent/monitor.yaml`).
+- **Six alert rules about the agent** (`deploy/local/agent/agent-alerts.yaml`): work waiting, no worker, Bedrock turning requests away, the relay behind, no fixer, and the agent's numbers unreadable. The sixth wasn't in the plan.
+- **A route to people.** Alertmanager sends `namespace="sre"` to a receiver called `people`. On the Mac that's a stand-in inbox in the cluster (`deploy/local/inbox.yaml`).
+- **The dashboard "AI SRE: alert bursts"** (`deploy/local/agent/dashboard.yaml`), 14 panels, loaded by Grafana by itself.
+- **Drills:** `uv run loadtest drill <name>` sets off each alert on purpose and checks it reaches people and opens no incident. `uv run loadtest panels` checks that every dashboard query has data (`loadtest/drills.py`).
+- **`make agent`** deploys all of it. `make monitoring` adds the route.
+- **Docs:** `docs/scale.md` (section 18), decision 40, notes in the guide and the local setup.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 451 pass, 24 new: the numbers from a real database, the route to people, the agent ignoring alerts about itself, every number the rules and panels use existing, the dashboard never adding up the agent's copies, and the drill tool's parts |
+| The tests catch the faults | With the fix for timeless rows removed, the test written for it failed (3 counted instead of 2) |
+| `ruff check`, `ruff format --check` | Clean |
+| Live in the cluster | Prometheus reads the agent, the six rules loaded, Grafana serves the dashboard, Alertmanager has the new route |
+| 4 drills (`drill-*-2026-12-17-*`) | All 6 alerts reached the inbox within 30 s to 2.5 min of their condition, against 5 min. All cleared once put back. No incident opened. No model call |
+| Burst of 12 with two workers (`loadtest-2026-12-17-1939`, `panels-2026-12-17-1940`) | 12 of 12 within 51 s, all 8 targets met. 19 of 19 dashboard queries had data, with times in line with the load test's. 1.75 cents |
+
+**Failures and surprises**
+
+- **The first burst showed two wrong times on the dashboard** (`panels-2026-12-17-1935`). Skipped work, which has no time, was counted only in the top bucket, so the "investigating" median read an hour. Skips and tries turned away by Bedrock were counted as outcomes. Fixed, tested, and the burst run again (1.25 cents for the first).
+- **After a redeploy, the hourly cost read 1.86 cents instead of 3.0.** A new pod is a new series, and the panel looked only at the newest one. It now takes the total less the lowest total in the hour.
+- **The stand-in for Bedrock saw twice the requests the counters did:** 78 against 39. Each try also asks the embedding model, which isn't counted as a model request.
+- **Tries turned away by Bedrock use up places under the hourly cap:** 13 in the drill. Noted for step 5.
+- **The relay alert can't see work in a batch whose send hangs** on AWS, since that work is marked as sent first (decision 31). Short SQS timeouts noted for step 11.
+
 ## 2026-12-17: Phase 4, step 3: the worker split out
 
 The investigations moved out of the agent's pod into worker pods of their own. Everything else stayed in the agent's pod.

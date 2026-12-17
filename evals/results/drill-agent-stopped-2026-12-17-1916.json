@@ -1,0 +1,35 @@
+{
+  "kind": "drill",
+  "drill": "agent-stopped",
+  "about": "The agent isn't running, so nothing receives alerts.",
+  "cluster": "kind-ai-sre",
+  "started": "2026-12-17 19:16:00.999567+00:00",
+  "faults": {
+    "stopped": "2026-12-17 19:16:01.057051+00:00"
+  },
+  "restored": "2026-12-17 19:18:36.175052+00:00",
+  "finished": "2026-12-17 19:19:01.555145+00:00",
+  "alerts": {
+    "AgentNotReporting": {
+      "summary": "The agent's pod isn't answering, or can't reach its database: alerts may not be received",
+      "fault_at": "2026-12-17 19:16:01.057051+00:00",
+      "condition_from": "2026-12-17 19:16:01.057051+00:00",
+      "active_at": "2026-12-17 19:16:18.907256+00:00",
+      "fired_at": "2026-12-17 19:18:28.916200+00:00",
+      "resolved_at": "2026-12-17 19:18:58.916333+00:00",
+      "seconds_after_fault": 147.9,
+      "seconds_after_condition": 147.9,
+      "seconds_to_clear": 22.7
+    }
+  },
+  "also_fired": [],
+  "incidents_about_agent": [],
+  "drill_investigations": {},
+  "turned_away_by_stand_in": null,
+  "errors_putting_back": [],
+  "targets": {
+    "AgentNotReporting reached people within 5 minutes of its condition": true,
+    "AgentNotReporting cleared once things were put back": true,
+    "no alert about the agent became an incident": true
+  }
+}

@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -37,6 +37,7 @@ This page explains the problem with a worked example, what stands in the way in 
 15. [Extending Phase 4 for real systems](#15-extending-phase-4-for-real-systems)
 16. [Step 2: safe with many workers](#16-step-2-safe-with-many-workers)
 17. [Step 3: the worker split out](#17-step-3-the-worker-split-out)
+18. [Step 4: watching the agent itself](#18-step-4-watching-the-agent-itself)
 
 ## 1. The problem in one example
 
@@ -336,7 +337,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 1 | **Measure today.** Record model calls and throttled calls per investigation. Make the 10 copies of the app. Write the `loadtest` tool. Raise the cap to 100 (choice 3). Run the burst with today's one worker on the Mac | Today's numbers are recorded: time to clear 40 alerts, model calls per investigation. The worker limit is confirmed or changed | **Done 17 Dec** (section 13): 40 of 40 answered within 3.8 min by one worker; 1 to 3 model requests each; room for 4 to 5 workers |
 | 2 | **Safe with many workers.** Advisory-lock claims, clean-up that leaves live work alone, decisions claimed once, a locked cap check, throttling that loses nothing, finishing work on stop | Database tests with racing workers pass. On the Mac, the burst runs on 3 fixed workers with one killed halfway: 0 lost, 0 doubled | **Done 17 Dec** (section 16): 40 of 40 answered within 86 s by 3 workers, with one killed and one stopped mid-burst; 0 lost, 0 doubled |
 | 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | **Done 17 Dec** (section 17): the bad release found, fixed and verified, each part in its own pod; a crashed worker's work taken back by the agent's pod. `/metrics` moved to step 4 |
-| 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | |
+| 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | **Done 17 Dec** (section 18): 6 alerts, one more than planned, each set off in a drill and at people within 30 s to 2.5 min of its condition; none became an incident. A burst of 12 showed on every panel |
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | |
 | 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | |
 | 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | |
@@ -994,3 +995,247 @@ With each protection removed in turn, the tests written for the housekeeping and
 5. **`/metrics` moved to step 4,** where Prometheus reads it and it can be tested with the dashboard.
 
 **Costs:** 1.9 cents of model calls, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 22 cents.
+
+## 18. Step 4: watching the agent itself
+
+Until step 4, the only way to see how the agent was coping was to ask its database. And if part of it stopped, say the workers, alerts would pile up quietly, with nobody told. Step 4 adds three things:
+- **Numbers.** The agent publishes how much work is waiting, how long it takes, how many model requests it makes and what they cost, for Prometheus to read every 10 seconds.
+- **A dashboard for alert bursts** in Grafana, drawn from those numbers.
+- **Six alerts about the agent itself.** They go to people, never to the agent.
+
+**In short: each of the six alerts was set off on purpose in a drill on the Mac. Each reached the people's inbox between 30 seconds and 2.5 minutes after its condition was met, against a target of 5 minutes, and cleared once things were put back. None became an incident.** A burst of 12 alerts showed on the dashboard as it happened, every panel with data, and the dashboard's times agreed with the load test's own. The drills cost nothing. The two bursts cost 3 cents.
+
+### What was built
+
+```mermaid
+flowchart LR
+    pg[("Postgres<br/>the record of all work")]
+    subgraph agentpod["sre-agent pod"]
+        metrics["/metrics<br/>counted from Postgres<br/>each time it's read"]
+        webhook["webhook: alerts in"]
+    end
+    ksm["kube-state-metrics<br/>pods ready, per deployment"]
+    prom["Prometheus<br/>reads every 10 s,<br/>checks its rules every 10 s"]
+    graf["Grafana<br/>AI SRE: alert bursts"]
+    am["Alertmanager"]
+    people["People<br/>on the Mac: a stand-in inbox"]
+
+    pg --> metrics -->|"every 10 s"| prom
+    ksm --> prom
+    prom --> graf
+    prom -->|"alerts about the shop,<br/>and about the agent"| am
+    am -->|"namespace = shop"| webhook
+    am -->|"namespace = sre"| people
+```
+
+| Part | File | What it does |
+| --- | --- | --- |
+| The numbers | `sre_agent/metrics.py`, served at `/metrics` by `sre_agent/server.py` | Counts everything from Postgres each time Prometheus asks |
+| Reading them | `deploy/local/agent/monitor.yaml` | Tells Prometheus to read the agent's `/metrics` every 10 seconds |
+| The alerts about the agent | `deploy/local/agent/agent-alerts.yaml` | Six rules, each labelled `namespace: sre` |
+| Where alerts go | `deploy/local/monitoring-values.yaml` | Alerts about the shop go to the agent, alerts about the agent go to people |
+| The people, on the Mac | `deploy/local/inbox.yaml` | A small stand-in inbox that keeps what Alertmanager sends it |
+| The dashboard | `deploy/local/agent/dashboard.yaml` | "AI SRE: alert bursts", which Grafana loads by itself |
+| The drills | `loadtest/drills.py` | `uv run loadtest drill <name>` and `uv run loadtest panels` |
+
+`make agent` deploys all of it.
+
+#### The numbers, and why they're counted from the database
+
+Postgres already records every investigation: when it was queued, when a worker took it, when it ended, how it ended, and its model requests and tokens. So the agent's pod doesn't keep counters of its own. Each time Prometheus asks, it counts them from the database. That has three benefits:
+- **Every program agrees.** With four workers, or a worker that just crashed, the numbers are the same, because they all come from one place. Nothing resets when a pod restarts.
+- **The workers need no page of their own.** KEDA (step 5) scales them on one of these numbers, `sre_work_ready` (decision 36), and reads it from Prometheus.
+- **Nothing to lose.** A worker killed mid-investigation can't take a counter with it.
+
+The price is a few database queries every 10 seconds. Measured: **19 to 52 ms per read**, for 89 numbers.
+
+| Number | What it says | Used by |
+| --- | --- | --- |
+| `sre_work_ready` | Work a worker could start now: investigations waiting that the hourly cap lets start, plus those running, plus decisions waiting to be carried on | KEDA from step 5; the dashboard |
+| `sre_investigations{status}` | How many investigations are in each state now: queued, running, awaiting approval and so on | The dashboard |
+| `sre_oldest_waiting_seconds` | How long the oldest waiting investigation has waited | `AgentWorkWaiting`; the dashboard |
+| `sre_held_back`, `sre_hourly_cap` | Work waiting only because the hourly cap of 100 is reached, and the cap itself | The dashboard |
+| `sre_decisions_waiting` | People's decisions that no worker has carried on yet | Part of `sre_work_ready` |
+| `sre_investigations_finished_total{result}` | Investigations ended, by result: answered, failed, skipped (the alert cleared first) or throttled (turned away by Bedrock and queued again) | The dashboard |
+| `sre_model_requests_total`, `sre_model_throttled_requests_total` | Requests to the language model, retries included, and those Bedrock turned away | `AgentModelThrottled`; the dashboard |
+| `sre_model_tokens_total{kind}`, `sre_model_cost_dollars_total` | Tokens in and out, and what they cost at the prices in the settings | The dashboard |
+| `sre_wait_seconds`, `sre_investigation_seconds`, `sre_alert_to_outcome_seconds` | Times, in buckets from 1 s to an hour: waiting for a worker, investigating, and from the alert starting to its answer | The dashboard's medians and 95th percentiles |
+| `sre_oldest_unsent_seconds` | Only with SQS: how long the oldest waiting work has gone without its SQS message | `AgentRelayBehind` |
+
+All of them count only work that alerts started, as the targets do, never investigations run by hand. They cover the whole history, so the first reading of the cost was $0.57: everything since Phase 2.
+
+#### The six alerts about the agent
+
+| Alert | Fires when | Severity | What it tells people |
+| --- | --- | --- | --- |
+| `AgentWorkWaiting` | An investigation has waited more than 5 minutes | critical | Alerts aren't being looked at. Either the workers are stopped or too few, or the hourly cap is holding work back (the dashboard's "held back" says which) |
+| `AgentNoWorker` | No worker pod has been ready for 2 minutes | critical | Nothing is investigating |
+| `AgentModelThrottled` | Bedrock has turned requests away in every 2-minute window for 5 minutes | warning | The account is over its limit of 100 requests a minute. Work isn't lost, but it's slow |
+| `AgentRelayBehind` | On AWS: waiting work has gone more than a minute without its SQS message, for a minute | warning | The workers find the work only at their once-a-minute check of the database, so everything is slower |
+| `AgentFixerDown` | No fixer pod has been ready for 2 minutes | warning | Approved fixes wait |
+| `AgentNotReporting` | Prometheus hasn't been able to read the agent's numbers for 2 minutes | critical | The agent's pod is down or can't reach its database, so alerts may not be received |
+
+The plan listed five (section 15, A4). The sixth, `AgentNotReporting`, was added because three of the five are about numbers the agent's own pod publishes. If that pod stops, those numbers vanish, and the rules built on them go quiet instead of firing. A stopped agent needs an alert that doesn't depend on it, so this one watches whether Prometheus can read the agent at all.
+
+Three rules wait 2 minutes before firing (`for: 2m`). A worker that restarts, or a new release of the agent, whose pod is replaced rather than doubled, shouldn't call anyone.
+
+#### Where the alerts go
+
+| An alert labelled | Goes to |
+| --- | --- |
+| `namespace="shop"` | The agent's webhook, as before |
+| `namespace="sre"`: every alert about the agent | People. On the Mac, the stand-in inbox, which keeps what it's sent and lists it at `/alerts`. For real use, a chat channel, a pager or email |
+| Anything else | Nowhere |
+
+**Why not to the agent?** An agent asked to investigate its own failure would be asked to work while broken. If its workers are stopped, nothing would investigate the alert saying so. So alerts about the agent go around it. There's a second guard too: the agent takes alerts only about the namespace it looks after, `shop`. A test sends it an alert about itself, and no incident is opened.
+
+What the inbox received during the drills, from its log:
+
+```
+19:15:18 firing   AgentFixerDown       The fixer isn't running, so approved fixes wait
+19:15:48 resolved AgentFixerDown
+19:18:28 firing   AgentNotReporting    The agent's pod isn't answering, or can't reach its database: alerts may not be received
+19:18:58 resolved AgentNotReporting
+19:21:28 firing   AgentNoWorker        No worker is running, so no alert is being investigated
+19:21:48 firing   AgentRelayBehind     Queued work has gone 2m 1s without its SQS message
+19:24:48 firing   AgentWorkWaiting     An alert's investigation has waited 5m 1s for a worker
+19:25:18 resolved AgentWorkWaiting, AgentRelayBehind
+19:25:28 resolved AgentNoWorker
+19:28:08 firing   AgentNoWorker        No worker is running, so no alert is being investigated
+19:31:28 firing   AgentModelThrottled  Bedrock has been turning the agent's model requests away for 5 minutes: the account is over its limit
+19:32:38 resolved AgentNoWorker
+19:33:58 resolved AgentModelThrottled
+```
+
+#### The dashboard: "AI SRE: alert bursts"
+
+`make grafana` opens Grafana. The dashboard is under Dashboards, and it refreshes every 10 seconds.
+
+```
+┌──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┐
+│   Workers    │  Work ready  │    Oldest    │  Held back   │  Model cost, │ Alerts about │
+│   running    │              │   waiting    │ by the cap   │  last hour   │  the agent   │
+├──────────────┴──────────────┴──────────────┼──────────────┴──────────────┴──────────────┤
+│ Work waiting and running                   │ Time from alert to outcome                 │
+│ (waiting, running, held back, workers)     │ (median and 95th percentile)               │
+├────────────────────────────────────────────┼────────────────────────────────────────────┤
+│ Where the time goes (medians)              │ Investigations ended a minute              │
+│ (waiting for a worker, investigating)      │ (answered, failed, skipped, throttled)     │
+├────────────────────────────────────────────┼────────────────────────────────────────────┤
+│ Model requests a minute, against the limit │ Requests Bedrock turned away, a minute     │
+│ (with a red line at 100)                   │                                            │
+├────────────────────────────────────────────┼────────────────────────────────────────────┤
+│ Model cost, dollars an hour                │ Investigations by status now               │
+└────────────────────────────────────────────┴────────────────────────────────────────────┘
+```
+
+Every copy of the agent reports the same totals, because they come from one database. So the panels take the largest copy's figure, never the sum, which would count everything twice once the agent has two copies at step 8.
+
+### The drills
+
+A drill breaks one thing on purpose and waits until the alerts about it reach the inbox. Then it puts everything back, waits until those alerts clear, and checks the database for incidents opened for an alert about the agent. There must be none.
+
+```
+uv run loadtest drill fixer-stopped       the fixer scaled to nothing
+uv run loadtest drill agent-stopped       the agent scaled to nothing
+uv run loadtest drill work-stopped        the workers scaled to nothing, the relay pointed at an SQS queue
+                                          it can't reach, then one alert sent about the shop
+uv run loadtest drill bedrock-throttled   a worker on the Mac investigates three alerts, and a stand-in
+                                          for Bedrock turns every request away
+```
+
+None of them calls the real Bedrock. The alerts a drill sends about the shop end before the workers come back, so their investigations are skipped, not run. Each drill saves a report in `evals/results`.
+
+**How the 5 minutes are counted.** Some conditions take time by their own definition. Work can't have waited more than 5 minutes until 5 minutes have passed. So the target counts from the moment a condition can first be true:
+- for the stopped deployments, the moment they were stopped;
+- for work waiting or unsent, 5 minutes or 1 minute after the alert was sent;
+- for Bedrock turning requests away, 5 minutes after the alerts were sent.
+
+| Drill | Alert | Reached people, after the fault | After its condition | Cleared, after things were put back | Report |
+| --- | --- | --- | --- | --- | --- |
+| fixer-stopped | `AgentFixerDown` | 146 s | **146 s** | 26 s | `drill-fixer-stopped-2026-12-17-1912` |
+| agent-stopped | `AgentNotReporting` | 148 s | **148 s** | 23 s | `drill-agent-stopped-2026-12-17-1916` |
+| work-stopped | `AgentNoWorker` | 138 s | **138 s** | 16 s | `drill-work-stopped-2026-12-17-1919` |
+| | `AgentRelayBehind` | 150 s | **90 s** | 6 s | |
+| | `AgentWorkWaiting` | 330 s | **30 s** | 6 s | |
+| bedrock-throttled | `AgentModelThrottled` | 340 s | **40 s** | 113 s | `drill-bedrock-throttled-2026-12-17-1925` |
+
+**All 6 within 5 minutes of their condition, all cleared, and no incident opened.** In the last drill, `AgentNoWorker` fired too, as it should: the cluster's workers were stopped so that no alert could reach the real Bedrock.
+
+**Where the time goes.** After its condition is true, an alert takes at most about 30 seconds plus its own wait:
+- up to 10 s for Prometheus to read the new numbers;
+- up to 10 s for its next check of the rules;
+- the rule's own wait (`for`), if it has one;
+- 10 s while Alertmanager waits for more alerts to send with it.
+
+So the three rules that wait 2 minutes reach people in about 2.5 minutes.
+
+#### A worked example: no worker, and the relay broken
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 19:19:11.0 | The drill scaled `sre-worker` to nothing |
+| 19:19:18.9 | Prometheus saw no worker ready. `AgentNoWorker` started its 2-minute wait |
+| 19:19:19.5 | After the agent restarted with an SQS queue it can't reach (there are no AWS credentials on the Mac), the drill sent a `HighErrorRate` alert about `shop-01` to Alertmanager |
+| 19:19:29.5 | The agent received it, after Alertmanager's 10-second wait, and queued investigation 302. Its relay tried to send the SQS message and failed |
+| 19:20:38.9 | The work had gone a minute without its message. `AgentRelayBehind` started its 1-minute wait |
+| 19:21:28.9 | **`AgentNoWorker` reached the inbox** |
+| 19:21:48.9 | **`AgentRelayBehind` reached the inbox:** "Queued work has gone 2m 1s without its SQS message" |
+| 19:24:38.9 | The work had waited 5 minutes. `AgentWorkWaiting` has no wait of its own |
+| 19:24:48.9 | **`AgentWorkWaiting` reached the inbox:** "An alert's investigation has waited 5m 1s for a worker" |
+| 19:24:53 to 19:25:12 | Put back. The drill ended the shop alert and waited until the agent had closed its incident. It took the queue away from the agent and started the worker |
+| 19:25:07.7 | The worker skipped investigation 302, because its alert had cleared. No model call |
+| 19:25:18.9 | `AgentWorkWaiting` and `AgentRelayBehind` cleared |
+| 19:25:28.9 | `AgentNoWorker` cleared |
+
+#### Bedrock turning everything away, without Bedrock
+
+Bedrock can't be made to refuse on request, and making it refuse for real would mean sending 100 requests a minute. So the drill runs the worker's own code on the Mac, with its Bedrock requests sent to a small stand-in on the same machine. The stand-in answers every request the way Bedrock does when the account is over its limit: status 429, `ThrottlingException`. The real Bedrock key is kept out of that program. Only the model's address changes: the worker, its retries, its counting and the database are all the real ones.
+
+- The worker took each of the three alerts' investigations, and was turned away each time. Each try sent 3 requests, the first and 2 retries, all counted. It put the work back in the queue and waited 20 s, as step 2 built it to.
+- In 5 minutes and 42 seconds: **13 tries, 39 model requests, all 39 counted as turned away.** The stand-in saw 78, because each try also sent one embedding request (with 2 retries) to find similar past incidents (finding 4).
+- `AgentModelThrottled` went pending at 19:26:18.9, as soon as the first refusals were counted. It reached the inbox at 19:31:28.9, after its 5 minutes.
+- After the drill ended the alerts, the 3 investigations still waiting were skipped. Cleared 113 s after things were put back, since the rule looks at the last 2 minutes.
+
+### The burst on the dashboard
+
+The same burst as step 3, with two workers: 12 alerts over 20 seconds on three copies of the app.
+
+```
+kubectl --context kind-ai-sre -n sre scale deployment/sre-worker --replicas=2
+uv run loadtest burst --copies 3 --seconds 20
+uv run loadtest panels --minutes 4
+```
+
+`loadtest panels` asks Prometheus every query on the dashboard, over the last few minutes, and says which ones have something to draw. **19 of 19 had data** (`panels-2026-12-17-1940`). The dashboard against the load test's own measurement (`loadtest-2026-12-17-1939`):
+
+| | The load test | The dashboard |
+| --- | --- | --- |
+| Workers | 2 | 2 |
+| Alerts answered | 12 of 12 within 51 s, none lost or twice. All 8 targets met | 12 answered |
+| Median, alert to answer | 25.1 s | 35 s at its highest |
+| 95th percentile, alert to answer | 34.0 s | 44 s at its highest |
+| Median time investigating | 4.65 s | 5 s |
+| Median wait for a worker | 2.5 s | 5 s |
+| Most work ready at once | not measured | 4: 2 waiting, 2 running |
+| Model requests a minute | 20 at the peak, estimated from each investigation's times | 9.3, averaged over 2 minutes |
+| Cost | 1.75 cents | "Model cost, last hour": 3.0 cents, for both bursts (1.25 + 1.75), once finding 3 was fixed |
+
+The dashboard's times are estimates from the buckets the times fall into (30 to 45 s, for example), so they read a little high. They're for watching a burst as it happens. The load test's report has the exact times.
+
+### What step 4 found
+
+1. **Every alert about the agent reaches people in its own wait plus up to about 30 seconds.** The three rules that wait 2 minutes, so that a restart doesn't call anyone, take about 2.5 minutes. All are well within the 5-minute target.
+2. **Two of the dashboard's times were wrong at first, and the first burst showed it** (`panels-2026-12-17-1935`, after the drills):
+   - The "investigating" median read an hour. Work that was skipped never started, so it had no time, and it was counted only in the "more than an hour" bucket.
+   - Skipped work and tries turned away by Bedrock were counted as outcomes, which pushed "time from alert to outcome" to 450 s.
+
+   Fixed. A time can now only be counted if it exists, and only answers count as outcomes, as the load test counts them. Tests now cover both, and they fail with the old code. The rerun burst then agreed with the load test.
+3. **A restarted agent is a new series to Prometheus.** After a redeploy, "model cost, last hour" showed 1.86 cents instead of the true 3.0, because it looked only at the newest pod. It now takes the total now less the lowest total in the hour: 3.0 cents. Rates after a restart can read low for up to 2 minutes.
+4. **Embedding requests aren't counted as model requests.** Each investigation sends one, before its first model request, to find similar past incidents. Their tokens and cost are counted, but the request counts and the throttling alert cover the language model only. That's the model whose limit of 100 a minute sets how many workers can run (section 3). The embedding model has a limit of its own, and nothing has come near it.
+5. **The waiting clock restarts with each try.** Work turned away by Bedrock is queued again as a new try, so "oldest waiting" counts from the latest try, not from the alert. Work turned away again and again never looks old. `AgentModelThrottled` covers that case, and "time from alert to outcome" counts from the alert.
+6. **On AWS, the relay alert has a blind spot while a send hangs.** The relay marks work as sent just before sending (decision 31). If SQS refuses, the mark is taken off at once, as in the drill. But if a send hangs until it times out, the work in that batch looks sent meanwhile. Work arriving during the hang still shows. Short timeouts on the SQS client are noted for step 11.
+7. **Tries turned away by Bedrock count against the hourly cap.** The cap counts investigations started in the last hour, however they ended. In the throttling drill, 13 tries used 13 of the 100 places. A long spell of throttling could use up the cap without answering anything. Noted for step 5, where KEDA's scaling also has to respect the limit.
+8. **With the agent down, only `AgentNotReporting` fires.** Its other numbers vanish with it. That's why the sixth rule was added.
+
+**Costs:** nothing for the drills. 3.0 cents for the two bursts, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 25 cents.

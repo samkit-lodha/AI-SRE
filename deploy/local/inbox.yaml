@@ -1,0 +1,119 @@
+# A stand-in for the people who get alerts about the agent itself: a small web server that keeps what
+# Alertmanager sends it, logs each alert, and lists them at /alerts. The drills read it
+# (`uv run loadtest drill`). For real use, Alertmanager would send these to a chat channel, a pager or
+# email instead (monitoring-values.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alert-inbox
+  namespace: monitoring
+data:
+  inbox.py: |
+    import json
+    import threading
+    from datetime import UTC, datetime
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    KEEP = 1000
+    received, lock = [], threading.Lock()
+
+
+    class Inbox(BaseHTTPRequestHandler):
+        def do_POST(self):
+            message = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            at = datetime.now(UTC).isoformat()
+            with lock:
+                for alert in message.get("alerts", []):
+                    kept = {
+                        "received": at,
+                        "status": alert.get("status"),
+                        "labels": alert.get("labels", {}),
+                        "summary": alert.get("annotations", {}).get("summary"),
+                        "startsAt": alert.get("startsAt"),
+                        "endsAt": alert.get("endsAt"),
+                    }
+                    received.append(kept)
+                    print(at, kept["status"], kept["labels"].get("alertname"), kept["summary"], flush=True)
+                del received[:-KEEP]
+            self.send_response(200)
+            self.end_headers()
+
+        def do_GET(self):
+            with lock:
+                body = json.dumps(received if self.path == "/alerts" else {"status": "ok"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+
+    ThreadingHTTPServer(("", 8080), Inbox).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-inbox
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alert-inbox
+  template:
+    metadata:
+      labels:
+        app: alert-inbox
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inbox
+          # Any image with Python will do. The agent's is already on every node.
+          image: sre-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: [python, /inbox/inbox.py]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          volumeMounts:
+            - name: inbox
+              mountPath: /inbox
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: inbox
+          configMap:
+            name: alert-inbox
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-inbox
+  namespace: monitoring
+spec:
+  selector:
+    app: alert-inbox
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

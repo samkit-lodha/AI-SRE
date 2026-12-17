@@ -188,6 +188,8 @@ Prometheus collects the app's numbers every few seconds. Four **alert rules** de
 
 When a rule fires, Alertmanager sends the alert to the agent's web address inside the cluster, with a secret token, and sends it again when the problem clears.
 
+> **Since Phase 4, step 4, the agent is watched too.** It publishes its own numbers, such as work waiting, time to answer and model cost, and Grafana shows them on a dashboard called "AI SRE: alert bursts". Six more rules watch the agent itself, for example "no worker is running" or "an alert's investigation has waited more than 5 minutes". Those alerts go to people, never to the agent: an agent asked to investigate its own failure would be asked to work while broken. Each was set off on purpose in a drill. [Handling alert storms](scale.md), section 18, has the details.
+
 ---
 
 ## 4. Breaking things on purpose

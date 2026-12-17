@@ -1,0 +1,35 @@
+{
+  "kind": "drill",
+  "drill": "fixer-stopped",
+  "about": "The fixer isn't running.",
+  "cluster": "kind-ai-sre",
+  "started": "2026-12-17 19:12:53.224935+00:00",
+  "faults": {
+    "stopped": "2026-12-17 19:12:53.296486+00:00"
+  },
+  "restored": "2026-12-17 19:15:23.064185+00:00",
+  "finished": "2026-12-17 19:15:53.526967+00:00",
+  "alerts": {
+    "AgentFixerDown": {
+      "summary": "The fixer isn't running, so approved fixes wait",
+      "fault_at": "2026-12-17 19:12:53.296486+00:00",
+      "condition_from": "2026-12-17 19:12:53.296486+00:00",
+      "active_at": "2026-12-17 19:13:08.907256+00:00",
+      "fired_at": "2026-12-17 19:15:18.928059+00:00",
+      "resolved_at": "2026-12-17 19:15:48.923747+00:00",
+      "seconds_after_fault": 145.6,
+      "seconds_after_condition": 145.6,
+      "seconds_to_clear": 25.9
+    }
+  },
+  "also_fired": [],
+  "incidents_about_agent": [],
+  "drill_investigations": {},
+  "turned_away_by_stand_in": null,
+  "errors_putting_back": [],
+  "targets": {
+    "AgentFixerDown reached people within 5 minutes of its condition": true,
+    "AgentFixerDown cleared once things were put back": true,
+    "no alert about the agent became an incident": true
+  }
+}

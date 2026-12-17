@@ -16,6 +16,10 @@ Locally this needs `make connect`. On EKS, as for the test suite: SRE_KUBE_CONTE
 A burst can also stop a worker while it runs an investigation, to show that nothing is lost:
     --crash-worker-at 30    kill it at once, as a crash would (kind only)
     --stop-worker-at 50     ask it to stop, as Kubernetes does when it scales down or replaces a pod
+
+    uv run loadtest drill   break something on purpose, and check that the alerts about the agent
+                            itself reach people (drills.py)
+    uv run loadtest panels  check that every query of the dashboard has data
 """
 
 import argparse
@@ -685,6 +689,9 @@ def main() -> None:
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")
     gone.set_defaults(run=clean)
+    from loadtest import drills  # here, as drills.py uses this module
+
+    drills.add_commands(commands)
     args = parser.parse_args()
     args.run(args)
 
