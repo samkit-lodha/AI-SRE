@@ -17,6 +17,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    # Lets the commands on the Mac use an `aws login` sign-in (on EKS, docs/aws.md). Not in the image.
+    "botocore[crt]>=1.45.0",
     "pytest>=9.2",
     "ruff>=0.17",
 ]

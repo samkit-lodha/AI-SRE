@@ -2,7 +2,8 @@
 # Deploy the programs onto the EKS cluster that `make aws-up` made. `make aws-deploy` runs this after
 # installing monitoring, whose resource types the app's alert rules need. Safe to run again.
 #
-#   1. Settings: the database's address and certificate, and the queue, from Terraform's outputs.
+#   1. Settings: the database's address and certificate, and the queue, from Terraform's outputs, and the
+#      Bedrock key from .env.
 #   2. The database: a one-off job, signed in as the administrator, migrates and sets each user's rights.
 #   3. The app, its traffic and alerts, the agent and the fixer, from the registry's images.
 set -euo pipefail
@@ -22,11 +23,11 @@ trap cleanup EXIT
 
 account=$(aws sts get-caller-identity --profile "$profile" --query Account --output text)
 registry="$account.dkr.ecr.$region.amazonaws.com"
-# The agent's image is tagged with the last commit that changed what goes into it (push-images.sh).
-tag=$(git log -1 --format=%h --abbrev=12 -- sre_agent deploy/agent pyproject.toml uv.lock)
+# The agent's image for the files as they are now: the commit's, or a test image (agent-tag.sh).
+tag=$(deploy/aws/agent-tag.sh)
 if ! aws ecr describe-images --profile "$profile" --region "$region" --repository-name ai-sre/sre-agent \
   --image-ids imageTag="$tag" >/dev/null 2>&1; then
-  echo "The registry has no agent image for commit $tag. Commit any changes, then run make aws-images."
+  echo "The registry has no agent image $tag, for the agent's files as they are now. Run make aws-images."
   exit 1
 fi
 address=$(tf output -raw database_address)
@@ -45,6 +46,14 @@ k -n sre create configmap aws-platform \
   --from-literal=fixer_database_url="postgresql://sre_fixer@$address:5432/sre?$tls" \
   --from-literal=queue_url="$queue_url" \
   --dry-run=client -o yaml | k apply -f -
+
+# While Bedrock is blocked in this account, the agent calls its models with a key from the old account
+# (decision 33), copied from .env as `make agent-key` does locally. Never shown.
+grep -q '^AWS_BEARER_TOKEN_BEDROCK=.' .env 2>/dev/null ||
+  { echo "Add the Bedrock key to .env first (docs/aws.md). Nothing else was deployed."; exit 1; }
+grep -E '^AWS_(BEARER_TOKEN_BEDROCK|REGION)=' .env |
+  k -n sre create secret generic bedrock --from-env-file=/dev/stdin --dry-run=client -o yaml |
+  k apply --server-side --force-conflicts -f -
 
 echo "== The database: migrations, then each user's rights"
 k -n sre create configmap database-setup \

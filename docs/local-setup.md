@@ -25,21 +25,23 @@ Copy `.env.example` to `.env`, then add a Bedrock API key. Git ignores `.env`. `
 
 Investigations send the sample app's logs, metrics and deployment details to Bedrock. Each one costs about a fifth of a cent.
 
-**Making the key** (about 5 minutes, signed in to the AWS account described in [Running on AWS](aws.md#3-signing-in)):
+**Which account.** The project uses two AWS accounts (see [Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)). AWS keeps Bedrock blocked on the new one, where the platform runs, so the key comes from the old one, which you reach with `aws login --profile ai-sre-old`. The same key serves the agent on the Mac and on EKS (decision 33).
 
-1. In the AWS console, in Sydney, open **Amazon Bedrock → API keys → Long-term API keys → Generate long-term API keys**. Choose **90 days**, generate it, and copy it into `.env` after `AWS_BEARER_TOKEN_BEDROCK=`. AWS shows it only once.
+**Making the key** (about 5 minutes, signed in to the old account):
+
+1. In the AWS console, in Sydney, open **Amazon Bedrock → API keys → Long-term API keys → Generate long-term API keys**. Choose **30 days**, generate it, and copy it into `.env` after `AWS_BEARER_TOKEN_BEDROCK=`. AWS shows it only once.
 2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's two models, in Sydney:
 
    ```sh
-   user=MantleApiKey-xxxxxxxx   # the key's IAM user: see IAM → Users, or `aws iam list-users --profile ai-sre`
-   aws iam put-user-policy --profile ai-sre --user-name "$user" \
+   user=MantleApiKey-xxxxxxxx   # the key's IAM user: the newest in `aws iam list-users --profile ai-sre-old`
+   aws iam put-user-policy --profile ai-sre-old --user-name "$user" \
      --policy-name invoke-agent-models --policy-document file://deploy/aws/bedrock-key-policy.json
-   aws iam detach-user-policy --profile ai-sre --user-name "$user" \
+   aws iam detach-user-policy --profile ai-sre-old --user-name "$user" \
      --policy-arn arn:aws:iam::aws:policy/AmazonBedrockLimitedAccess
    ```
 
    If you change `SRE_MODEL_ID` or `SRE_EMBEDDING_MODEL_ID`, change the policy file to match. Calls to any other model are refused.
-3. Make a new key the same way before this one expires.
+3. Make a new key the same way before this one expires, then run `make agent-key agent` here and `make aws-deploy` for EKS. The key made on 17 December 2026 expires on 16 January 2027.
 
 A brand-new AWS account may refuse every model with "ValidationException: Operation not allowed", even for an administrator. Check with:
 

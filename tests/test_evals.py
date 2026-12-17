@@ -53,6 +53,9 @@ def test_saying_traffic_overwhelmed_the_service_names_the_mechanism():
     assert all(grade(CASES["traffic-surge"], "diagnosed", answer).values())
 
 
+ECR = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/shop"
+
+
 def rollback(change: str) -> dict:
     return {"action": "rollback", "change": f"Roll shop back from revision 9 to revision 8: {change}"}
 
@@ -67,6 +70,10 @@ def rollback(change: str) -> dict:
         ("bad-deploy", None, False),
         ("bad-config", rollback("configMapRef.name shop-config-v2 -> shop-config-v1"), True),
         ("bad-config", rollback("image shop:1.0.0 -> shop:1.1.0"), False),
+        # On EKS, images are named with their registry.
+        ("bad-deploy", rollback(f"spec.containers.shop.image {ECR}:1.1.0 -> {ECR}:1.0.0"), True),
+        ("bad-config", rollback(f"image {ECR}:1.0.0 -> {ECR}:1.1.0"), False),
+        ("bad-deploy", rollback(f"image {ECR}:1.1.0 -> {ECR}:1.0.01"), False),  # not the same release
         ("oom", {"action": "set_memory_limit", "memory_limit": "256Mi", "change": "Raise"}, True),
         ("oom", {"action": "set_memory_limit", "memory_limit": "128Mi", "change": "Raise"}, False),
         ("oom", rollback("limits.memory 96Mi -> 256Mi"), True),

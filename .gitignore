@@ -5,6 +5,8 @@
 *.pem
 *.key
 kubeconfig*
+# Written by make aws-connect: settings for EKS and the database's certificate bundle
+.eks/
 .claude/settings.local.json
 
 # Python

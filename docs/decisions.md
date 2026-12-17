@@ -28,14 +28,16 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 22 | Terraform for everything on AWS, with its state in S3 | Accepted |
 | 23 | Signing in with `aws login`, in an account the owner fully controls, on the Paid plan | Accepted |
 | 24 | One network and one cluster, created for a session and deleted after | Accepted |
-| 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted |
-| 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted |
+| 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted, superseded in part by 33 |
+| 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted, superseded in part by 34 |
 | 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
-| 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted |
+| 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted, superseded in part by 33 |
 | 29 | SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue | Accepted, superseded in part by 31 |
 | 30 | Deploying to EKS: the local Kubernetes files with an overlay, migrations by a setup job, and the least database rights for each program | Accepted |
 | 31 | The relay marks work as sent before sending | Accepted |
 | 32 | Decisions made in the cluster, under the name Kubernetes vouches for | Accepted |
+| 33 | A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one | Accepted |
+| 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -385,6 +387,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 
 ## 25. A Bedrock key for local runs that can call only the agent's two models, for 90 days
 
+- **Superseded in part by decision 33:** while Bedrock is blocked in the new account, the key the agent uses is made in the old one, with the same narrow rights.
 - **Date:** 2026-12-16
 - **Chosen:**
   - **The key.** A long-term Bedrock API key, made in the Bedrock console and set to expire after 90 days. AWS creates an IAM user for it.
@@ -401,10 +404,11 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - The key has to be renewed every 90 days; this one expires on 16 March 2027.
   - If the agent's model changes, the policy must change with it. A call to any other model is refused, which was checked with gpt-oss-20b.
-  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 14).
+  - Testing that the two allowed models answer waits until AWS enables Bedrock on the new account (`docs/aws.md`, section 16).
 
 ## 26. Images in ECR, kept between sessions, with tags that can't be moved
 
+- **Superseded in part by decision 34:** uncommitted changes to the agent are built as test images instead of being refused.
 - **Date:** 2026-12-16
 - **Chosen:**
   - **ECR in the same account and region**, with one repository per image: `ai-sre/shop` (which the load generator also runs) and `ai-sre/sre-agent` (the agent and the fixer).
@@ -462,6 +466,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 
 ## 28. An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords
 
+- **Superseded in part by decision 33:** while Bedrock is blocked in this account, the agent on EKS calls its models with a key from the old account, kept in a Secret.
 - **Date:** 2026-12-17
 - **Chosen:**
   - **One AWS role per program**, linked to its Kubernetes service account by EKS Pod Identity:
@@ -581,5 +586,64 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A pause or an unpause written straight into the database isn't checked against the cluster. A pause only stops fixes, and lifting one approves nothing, so this is accepted.
   - Cluster administrators may decide too, and so may anyone allowed to impersonate users. On EKS, that is the administrator alone.
   - Everyone who may read proposals in `sre` sees each proposed fix: the approvers, the agent and the administrators.
-  - On EKS, `sre pending` can't list fixes that still need a person after being applied, because the database isn't reachable from a laptop. It says so.
+  - On EKS, `sre pending` can't list fixes that still need a person after being applied, because the database isn't reachable from a laptop. It says so. *(Decision 34's `make aws-connect` makes it reachable.)*
   - Two decisions made in the same second are carried out in name order, which may not be the order they were made.
+
+## 33. A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 28, which kept Bedrock keys off EKS, and decision 25, whose key in the new account can't call anything while Bedrock is blocked there.
+- **Context:** AWS keeps Bedrock blocked on the new account (B), and support declined to unblock it (decision 23). The old account (A) can call models, but its earlier key was deleted on 17 December. Step 8 needs the agent on EKS to reach a model.
+- **Chosen:**
+  - **A long-term Bedrock API key made in account A's console,** set to expire after 30 days.
+  - **Its rights narrowed as in decision 25:** the IAM user AWS creates for the key gets `deploy/aws/bedrock-key-policy.json` instead of AWS's broad Bedrock policy. That allows `bedrock:InvokeModel` on gpt-oss-120b and Titan Text Embeddings V2 in Sydney, plus `bedrock:CallWithBearerToken`, which any key needs.
+  - **Kept in `.env` on the Mac** (ignored by git, readable only by its owner). `make aws-deploy` copies it into the `bedrock` Secret in the `sre` namespace, the way `make agent-key` does locally, and never shows it. Only the agent's pod reads that Secret.
+  - **Everything else keeps the agent's own identity in B:** its database sign-in and the queue. The key is used only for Bedrock.
+  - **The same key serves the agent on the Mac,** with `make agent-key`.
+  - **When AWS opens Bedrock in B,** the key goes: the agent's role there already allows the two models (decision 28).
+- **Rejected:**
+  - **A role in A that only the agent's role in B may take on.** This was built and tested on 17 December: a role in A allowed to call only the two models, trusted only by B's agent role, with all three policies passing IAM Access Analyzer. The agent's credentials renewed themselves, and the code was tested. A refused it every time:
+
+    | Who tried | A's answer |
+    | --- | --- |
+    | B's administrator (not allowed by the role, as intended) | `not authorized to perform: sts:AssumeRole` |
+    | The agent's pod on EKS, whose session tags EKS passes on | `not authorized to perform: sts:TagSession` |
+    | B's agent role without session tags (a one-minute test) | `not authorized to perform: sts:AssumeRole` |
+    | B's agent role with one session tag (the same test) | `not authorized to perform: sts:TagSession` |
+
+    Both accounts' policies allowed the call, so the refusal comes from the rules of the AWS-run organization A belongs to (decision 23). A can't read or change those rules, so the role and its code were deleted.
+  - **Turning off the session tags EKS adds,** to get past the `sts:TagSession` refusal. The test without tags was refused too.
+  - **Pod Identity's cross-account option** (`target_role_arn`). A refuses B's callers anyway, and the pod would have had only A's credentials, while its database and queue are in B.
+  - **Short-term Bedrock keys,** which last at most 12 hours. They would have to be made again for every session, from a sign-in to A.
+  - **Waiting for AWS to open Bedrock in B.** Step 8 needs a model now.
+  - **Moving the platform to A.** A has no root user, its IAM users can't sign in to the console, and its organization's rules are out of our hands (decision 23).
+- **Why:** it's the only way left to give the agent on EKS a model now. It keeps the key as harmless as a key can be: two cheap models in one region, for 30 days.
+- **Cost:**
+  - **A stored secret, which decision 28 had avoided.** Until it expires, anyone holding it can call the two models from anywhere, billed to A. It sits in `.env` on the Mac and in a Secret on EKS. Cluster administrators can read the Secret.
+  - **It has to be replaced every 30 days.** After a new key goes in `.env`, `make aws-deploy` (EKS) or `make agent-key` (the Mac) passes it on.
+  - **Model calls are billed to account A.** About 0.2 US cents per investigation.
+  - **Two accounts to keep track of.** A is needed only to make or replace the key.
+
+## 34. Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 26, where `make aws-images` refused to build while the agent's files had uncommitted changes.
+- **Chosen:**
+  - **One setting, `SRE_KUBE_CONTEXT`, points every command at a cluster:** the `faults` and `evals` commands as well as `sre`. It is the local cluster by default. The fault tool accepts only `kind-ai-sre` or `eks-ai-sre`, and refuses anything else before running a command.
+  - **The fault tool names the shop's releases as each cluster knows them.** Locally the image is `shop:1.1.0`; on EKS it's the registry's `.../ai-sre/shop:1.1.0`. The tool reads the registry's address from the running shop, so the account's number isn't written in the repository. The test suite's grading accepts either name.
+  - **`make aws-connect` connects the Mac to the platform,** as `make connect` does to the local cluster:
+    - Prometheus and Alertmanager are forwarded to the same local ports.
+    - The database is forwarded to `localhost:5432` through a small pod in the cluster, because RDS has no public address. The pod runs the agent's image, has no Kubernetes or AWS rights, and is deleted when the command stops.
+    - It writes `.eks/env`, which a terminal loads with `source .eks/env`. The commands then sign in to the database as `sre_agent`, with an IAM token made from the person's own AWS sign-in, and check the database's certificate against its real name.
+  - **Test images of uncommitted agent code.** While the agent's files have changes that aren't committed, `make aws-images` builds them under the tag `<last commit>-test-<content>`. The content part is a hash of exactly those files as they are, so the tag still says what's inside and any further change gets a new one. `make aws-deploy` works out the same tag (`deploy/aws/agent-tag.sh`). Once committed, the normal commit tag applies again. The shop still needs its files committed, because its tags are release numbers.
+- **Rejected:**
+  - **Separate fault and test commands for EKS.** The faults and the grading are the same; only where they go differs.
+  - **A public address for the database,** or a bastion server. Either would open RDS to the internet, or add a server to run and pay for.
+  - **`kubectl port-forward` straight to RDS.** It only forwards to pods and services, not to an outside address.
+  - **Committing before every test on EKS.** The project owner wants each step committed once it has passed its live test, not before.
+  - **Moveable tags such as `dev` for test images.** Two nodes could run different code under the same tag (decision 26's reason).
+- **Why:** step 8 has to run the same failures and the same graded tests on EKS as on the Mac, with the same commands and the same safety rules, and without committing untested code.
+- **Cost:**
+  - The commands sign in to the database as the agent's user, with its rights, not as a separate user for people.
+  - Test images use up the registry's 10 kept places, and older ones are deleted by the clean-up rule.
+  - A test tag names a commit plus changes that exist only on one machine until they are committed.

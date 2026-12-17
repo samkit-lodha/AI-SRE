@@ -6,7 +6,7 @@ CHART_VERSION := 96.2.1
 
 .DEFAULT_GOAL := help
 .PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
-	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-down
+	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-connect aws-down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -151,6 +151,9 @@ aws-deploy: aws-init ## Deploy monitoring, the app, the agent and the fixer onto
 	$(MAKE) --no-print-directory monitoring CONTEXT=$(EKS_CONTEXT)
 	AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) EKS_CONTEXT=$(EKS_CONTEXT) \
 		deploy/aws/deploy.sh
+
+aws-connect: ## Forward EKS's database, Prometheus and Alertmanager here, until Ctrl+C; then `source .eks/env`
+	@AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) deploy/aws/connect.sh
 
 aws-down: aws-init ## Delete everything `make aws-up` made (asks first). The state bucket and the registry stay.
 	$(TF) destroy $(TF_VARS)

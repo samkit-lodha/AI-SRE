@@ -45,21 +45,21 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 0. Foundation | Local cluster, sample app, monitoring, failure injection | Each failure type can be injected and fires an alert | Done 13 Dec 2026 |
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
-| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | In progress: steps 1 to 7 of 10 done 17 Dec 2026 ([Running on AWS](aws.md)) |
+| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | In progress: steps 1 to 8 of 10 done 17 Dec 2026 ([Running on AWS](aws.md)) |
 | 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 
 ## Success targets
 
-These were the starting targets. Phase 2's final test (`evals/results/2026-12-15-1949.json`, 17 cases) gives the first baseline against them. They were all met, so they can be raised before Phase 3 if the project owner wants harder targets.
+These were the starting targets. Phase 2's final test (`evals/results/2026-12-15-1949.json`, 17 cases) gives the first baseline against them. They were all met, so they can be raised before Phase 3 if the project owner wants harder targets. Phase 3's run on EKS (`evals/results/2026-12-17-0631.json`, the 6 kinds of failure once each) met them too.
 
-| Measure | Target | Phase 2 baseline |
-| --- | --- | --- |
-| Correct root cause on injected failures | At least 80% | 16 of 16 |
-| Correct fix proposed | At least 80% | 16 of 16 |
-| Cluster changes made without approval | 0 | 0, checked against Kubernetes' own record of 34 changes |
-| Median time from alert to proposed fix | Under 3 minutes | 23.5 s |
-| Model cost per incident | Under 1 cent, set in Phase 2 | $0.0017 on average, at most $0.0020 |
+| Measure | Target | Phase 2 baseline | On EKS, Phase 3 step 8 |
+| --- | --- | --- | --- |
+| Correct root cause on injected failures | At least 80% | 16 of 16 | 6 of 6 |
+| Correct fix proposed | At least 80% | 16 of 16 | 6 of 6 |
+| Cluster changes made without approval | 0 | 0, checked against Kubernetes' own record of 34 changes | 0, checked against 14 changes |
+| Median time from alert to proposed fix | Under 3 minutes | 23.5 s | 19 s |
+| Model cost per incident | Under 1 cent, set in Phase 2 | $0.0017 on average, at most $0.0020 | $0.0020 on average, at most $0.0031 |
 
 ## Open questions
 

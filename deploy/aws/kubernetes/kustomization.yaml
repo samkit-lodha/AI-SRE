@@ -2,8 +2,8 @@
 #
 # - The agent and the fixer sign in to RDS as their own users with IAM tokens, checking the database's
 #   certificate, instead of with the local password. Neither migrates: a setup job does that first.
-# - The agent finds new work through SQS, and calls Bedrock with its own AWS role (Pod Identity), so
-#   it gets no Bedrock key.
+# - The agent finds new work through SQS with its own AWS role (Pod Identity). It calls Bedrock with the
+#   key in the `bedrock` Secret, as on the Mac, while Bedrock is blocked in this account (decision 33).
 #
 # deploy/aws/deploy.sh makes the `aws-platform` and `rds-ca` ConfigMaps these refer to, from Terraform's
 # outputs, and adds the registry's address to the images: it contains the account ID, so it isn't kept
@@ -43,9 +43,6 @@ patches:
               secretKeyRef:
                 name: sre-webhook
                 key: token
-      # The local Bedrock key. On EKS the agent's role calls Bedrock instead.
-      - op: remove
-        path: /spec/template/spec/containers/0/envFrom
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts
         value:

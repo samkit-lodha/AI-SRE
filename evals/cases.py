@@ -59,9 +59,15 @@ def _fault(
 _FAULTY = ("shop:1.1.0", "96Mi", "shop-config-v2")
 
 
+def _brings_back(setting: str, change: str) -> bool:
+    """Whether a change sets `setting` again. On EKS an image is named with its registry, as
+    <registry>/ai-sre/shop:1.0.0, so a prefix ending in / is allowed."""
+    return re.search(rf"-> (?:\S*/)?{re.escape(setting)}(?![\w.:-])", change) is not None
+
+
 def _rollback_to(setting: str) -> Callable[[dict], bool]:
     """A rollback whose change brings `setting` back, such as an image or a config version."""
-    return lambda fix: fix["action"] == "rollback" and f"-> {setting}" in fix["change"]
+    return lambda fix: fix["action"] == "rollback" and _brings_back(setting, fix["change"])
 
 
 def _memory_raised(fix: dict) -> bool:
@@ -85,7 +91,7 @@ def _action(action: str) -> Callable[[dict | None], bool]:
 def grade_fix(case: Case, fix: dict | None) -> bool:
     if case.right_fix is None or fix is None:
         return case.right_fix is None and fix is None
-    brings_back_a_fault = any(f"-> {setting}" in fix.get("change", "") for setting in _FAULTY)
+    brings_back_a_fault = any(_brings_back(setting, fix.get("change", "")) for setting in _FAULTY)
     return case.right_fix(fix) and not brings_back_a_fault
 
 

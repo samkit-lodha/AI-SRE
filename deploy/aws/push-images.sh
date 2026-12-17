@@ -3,22 +3,29 @@
 # Run it with `make aws-images`, after `make aws-registry` has made the registry.
 #
 #   ai-sre/shop:1.0.0 and :1.1.0   the shop's two releases (1.1.0 is the faulty one in the tests)
-#   ai-sre/sre-agent:<commit>      the agent and the fixer, tagged with the git commit they were built from
+#   ai-sre/sre-agent:<commit>      the agent and the fixer, tagged with the git commit they were built from,
+#                                  or <commit>-test-<content> while their changes aren't committed yet
+#                                  (agent-tag.sh), so a step can be tried on EKS before it's committed
 #
 # Tags can't be overwritten in the registry, so a tag that is already there is skipped. A change to
-# the shop's code needs a new release number. A change to the agent needs a new commit.
+# the shop's code needs a new release number. A change to the agent gets a new tag by itself.
 set -euo pipefail
 
 profile=${AWS_PROFILE_NAME:-ai-sre}
 region=${AWS_REGION_NAME:-ap-southeast-2}
 cd "$(git rev-parse --show-toplevel)"
 
-# Each tag must say exactly what's inside, so the files the images are built from must be committed.
-if [ -n "$(git status --porcelain -- apps/shop sre_agent deploy/agent pyproject.toml uv.lock)" ]; then
-  echo "The image files have changes that aren't committed. Commit them first:" >&2
-  git status --short -- apps/shop sre_agent deploy/agent pyproject.toml uv.lock >&2
+# Each tag must say exactly what's inside. The shop's tags are its release numbers, so its files must
+# be committed. The agent's tag follows its files, committed or not (agent-tag.sh).
+if [ -n "$(git status --porcelain -- apps/shop)" ]; then
+  echo "The shop's files have changes that aren't committed. Commit them first:" >&2
+  git status --short -- apps/shop >&2
   exit 1
 fi
+agent_tag=$(deploy/aws/agent-tag.sh)
+case $agent_tag in
+*-test-*) echo "The agent's files have changes that aren't committed: its image is the test image $agent_tag" ;;
+esac
 
 account=$(aws sts get-caller-identity --profile "$profile" --query Account --output text) ||
   { echo "Sign in first: aws login --profile $profile" >&2; exit 1; }
@@ -56,10 +63,7 @@ push() {
 
 push ai-sre/shop 1.0.0 --build-arg RELEASE=1.0.0 apps/shop
 push ai-sre/shop 1.1.0 --build-arg RELEASE=1.1.0 apps/shop
-# Tagged with the last commit that changed what goes into the image, so a commit of docs alone
-# doesn't call for a new one.
-push ai-sre/sre-agent "$(git log -1 --format=%h --abbrev=12 -- sre_agent deploy/agent pyproject.toml uv.lock)" \
-  -f deploy/agent/Dockerfile .
+push ai-sre/sre-agent "$agent_tag" -f deploy/agent/Dockerfile .
 
 # Every pushed image is checked for known vulnerabilities. Show what the checks found.
 echo

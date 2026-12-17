@@ -1,23 +1,34 @@
-"""Inject known failures into the local cluster, and check that each one raises its alert."""
+"""Inject known failures into the project's cluster, and check that each one raises its alert.
+
+The local cluster by default. With SRE_KUBE_CONTEXT=eks-ai-sre, the one on EKS (docs/aws.md)."""
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import time
+from functools import cache
 from pathlib import Path
 
-from faults.catalog import FAULTS, RED_HERRING_FLAG, Fault
+from faults.catalog import FAULTS, RED_HERRING_FLAG, SHOP, Fault
 
-# Every command names this context, so nothing here can touch another cluster.
-CONTEXT = "kind-ai-sre"
+# Every command names one of the project's two clusters, so nothing here can touch another.
+CLUSTERS = ("kind-ai-sre", "eks-ai-sre")
+CONTEXT = os.environ.get("SRE_KUBE_CONTEXT", CLUSTERS[0])
 MANIFESTS = Path(__file__).resolve().parent.parent / "deploy" / "local" / "shop"
+# A release of the shop's image as the catalog and the local files name it, such as shop:1.1.0. Not one
+# already named with a registry, such as .../ai-sre/shop:1.1.0.
+RELEASE = re.compile(r"(?<![\w./-])shop:(\d+\.\d+\.\d+)\b")
 ALERTMANAGER = (
     "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-alertmanager:9093/proxy/api/v2/alerts"
 )
 
 
 def kubectl(*args: str, stdin: str | None = None) -> str:
+    if CONTEXT not in CLUSTERS:
+        raise SystemExit(f"SRE_KUBE_CONTEXT is {CONTEXT!r}. Faults go only to {' or '.join(CLUSTERS)}.")
     command = ["kubectl", "--context", CONTEXT, *args]
     result = subprocess.run(command, input=stdin, capture_output=True, text=True)
     if result.returncode != 0:
@@ -30,23 +41,46 @@ def firing_alerts() -> set[str]:
     return {alert["labels"]["alertname"] for alert in alerts if alert["labels"].get("namespace") == "shop"}
 
 
+@cache
+def shop_repository() -> str:
+    """Where this cluster gets the shop's images: `shop` locally, where kind loads them, or the
+    registry on EKS. Read from the running shop, so the registry's address, which contains the
+    account's number, isn't kept in the repository."""
+    image = kubectl(
+        "get", "deployment/shop", *SHOP, "-o", "jsonpath={.spec.template.spec.containers[0].image}"
+    )
+    return image.rsplit(":", 1)[0]
+
+
+def localise(text: str) -> str:
+    """Name the shop's releases as this cluster knows them: shop:1.1.0 is <registry>/ai-sre/shop:1.1.0
+    on EKS, and stays shop:1.1.0 locally."""
+    if not RELEASE.search(text):
+        return text
+    return RELEASE.sub(lambda release: f"{shop_repository()}:{release.group(1)}", text)
+
+
 def inject(fault: Fault) -> None:
     if fault.manifest:
-        kubectl("apply", "-f", "-", stdin=fault.manifest)
+        kubectl("apply", "-f", "-", stdin=localise(fault.manifest))
     for command in fault.commands:
-        kubectl(*command)
+        kubectl(*(localise(arg) for arg in command))
+
+
+def apply_file(name: str) -> None:
+    kubectl("apply", "-f", "-", stdin=localise((MANIFESTS / name).read_text()))
 
 
 def reset() -> None:
     """Restore the healthy baseline, whatever was injected or changed since. Traffic goes back first:
     scaling the app down to its usual 2 pods while a surge is still running sets off a latency alert."""
-    kubectl("apply", "-f", str(MANIFESTS / "loadgen.yaml"))
+    apply_file("loadgen.yaml")
     kubectl("rollout", "status", "deployment/loadgen", "-n", "traffic", "--timeout=180s")
     kubectl("delete", "deployment", "poison", "-n", "traffic", "--ignore-not-found")
     # `apply` keeps variables it didn't set, so the red herring's flag is removed by name. Nothing
     # changes if it isn't there.
     kubectl("set", "env", "deployment/shop", "-c", "shop", f"{RED_HERRING_FLAG}-", "-n", "shop")
-    kubectl("apply", "-f", str(MANIFESTS / "shop.yaml"))
+    apply_file("shop.yaml")
     kubectl("rollout", "status", "deployment/shop", "-n", "shop", "--timeout=180s")
     kubectl("delete", "configmap", "shop-config-v2", "-n", "shop", "--ignore-not-found")
 

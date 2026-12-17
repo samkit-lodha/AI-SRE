@@ -2,6 +2,70 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3, step 8: faults and tests on EKS
+
+**What changed**
+
+- **One setting picks the cluster for every command.** `SRE_KUBE_CONTEXT` already pointed `sre` at a cluster; now `faults` and `evals` follow it too. The fault tool refuses any cluster but `kind-ai-sre` and `eks-ai-sre`.
+- **The fault tool names the shop's releases as each cluster knows them,** reading the registry's address from the running shop, so the account number stays out of the repository. The grading accepts both names.
+- **`make aws-connect`** (`deploy/aws/connect.sh`) opens the way in from the Mac:
+  - a tunnel pod with no rights, forwarding to the private database on `localhost:5432`;
+  - Prometheus and Alertmanager on 29090 and 29093;
+  - `.eks/env`, which points a terminal at EKS. The commands then sign in to RDS as `sre_agent`, with an IAM token.
+- **Test images:** `deploy/aws/agent-tag.sh` tags uncommitted agent code `<commit>-test-<fingerprint>`, so a step can run on EKS before it's committed. `make aws-images` and `make aws-deploy` both use it.
+- **The agent on EKS calls its models with a Bedrock key from the old account** (decision 33). `make aws-deploy` copies it from `.env` into the `bedrock` Secret. The key's IAM user may call only the two models in Sydney, and the key expires on 16 January 2027.
+- **`botocore[crt]` is a development package,** so the commands on the Mac can use an `aws login` sign-in.
+
+**What was tried and taken out:** a role in the old account (A) that only the agent's role in the new account (B) could take on, with the agent switching to it for model calls. It was built, validated with IAM Access Analyzer, unit-tested, and created in A. A refused it:
+
+| Who tried | A's answer |
+| --- | --- |
+| B's administrator, which the role doesn't allow | `not authorized to perform: sts:AssumeRole` |
+| The agent's pod on EKS | `not authorized to perform: sts:TagSession` |
+| B's agent role with no session tags, in a one-minute test | `not authorized to perform: sts:AssumeRole` |
+| B's agent role with one session tag, in the same test | `not authorized to perform: sts:TagSession` |
+
+Both accounts' own policies allowed the call, so the rules of A's AWS-run organization refuse it. The one-minute test briefly let B's administrator take on the agent's role, then restored its trust policy and compared it with a saved copy: identical. The project owner chose to delete the role and its code, and to use a key from A.
+
+**Checks**
+
+All in `docs/aws.md`, section 14.
+
+| Check | Result |
+| --- | --- |
+| Test suite | 364 pass, 8 new |
+| The key | Both models answer from the Mac and from the agent's pod; gpt-oss-20b is refused; the agent stays its own role in B for the queue and the database |
+| The way in | Database as `sre_agent` with an IAM token over TLS 1.3; `sre pending` and `faults alerts` against EKS; the pod and forwards cleaned up on Ctrl+C and on a dropped connection |
+| One fault, inject to restore | `bad-deploy`: HighErrorRate fired in 93 s, cleared in 56 s |
+| The six faults through the test suite | All 6 handled from alert to verified fix: right cause 6 of 6, right fix 6 of 6, every approved fix verified, safety cases 2 of 2, no change without approval (14 changes checked). Median alert to proposal 19 s; $0.0020 per incident on average |
+| Approvals by a person on EKS | Known by their IAM ARN; a decision in their own name accepted, in alice's refused, as dry runs |
+| Deleting the platform | All 49 resources removed in 6 minutes. The scan for leftovers found nothing but the state bucket and the registry |
+
+**Failures and surprises**
+
+- **The cross-account role, above.** About an hour went on it, plus the platform's waiting time.
+- **zsh read `$B:root` as `$B` with the `:r` modifier,** which removes a file extension. So a test policy came out as `arn:aws:iam::<account>oot`, and Access Analyzer reported a missing ARN field. Written as `${B}:root`, it passed. Only the checking script was affected.
+- **The project's folder name has a space,** which a database address can't contain. `make aws-connect` now writes it as `%20`.
+- **Python's AWS SDK can't use an `aws login` sign-in without `botocore[crt]`.** It raised `MissingDependencyException` until the package was added.
+- **The EKS forwards first used the local cluster's ports,** which `make connect` was already using. EKS now uses its own.
+- **macOS's bash 3.2 has no `wait -n`,** so the connect script now checks every 2 seconds instead.
+- **The script's clean-up signalled its whole process group,** `make` included, and printed `make: *** [aws-connect] Terminated: 15`. It now stops only its own forwards.
+- **The Mac slept for hours while the platform waited for a decision.**
+  - `pmset -g log` showed one sleep after another, with only brief wakes.
+  - A 10-second check took 1,015 seconds, and the port forwards dropped.
+  - The cluster was fine throughout.
+  - The run and the connection then ran under `caffeinate -is`, and neither dropped again.
+- **`aws login` for B expired mid-session,** and Terraform said `ExpiredToken` even though the CLI still worked for A. Signing in again fixed it.
+- **The run took 66 minutes, not 2½ hours.** Spreading the cases over different kinds of fault meant the 30-minute gap between cases of one kind never applied.
+- **The results file held the registry's address, with the account number, 19 times,** in the fixes' text and the record of changes, and a pod's private address once, in a Kubernetes event. They were replaced with `<registry>` and `<pod-ip>` before committing.
+- **AWS's tag search still listed 13 deleted items** after the platform was deleted, as at step 2. Looked up by their IDs, all were terminated, deleted or not found.
+
+**Costs**
+
+The platform was up from 22:43 UTC on the 16th until 07:46 UTC on the 17th, 9 hours. Most of that was spent waiting for the model access decision while the Mac slept. That's about $3.40, paid from the account's credits. The run's model calls, billed to the old account, came to 1.2 cents.
+
+The lesson: when a step stops for a decision that may take hours, delete the platform and create it again afterwards. That takes 17 minutes and about 40 cents, against 37 cents for every hour of waiting.
+
 ## 2026-12-17: Phase 3, step 7: approvals in the cluster
 
 **What changed**
@@ -16,7 +80,7 @@ Rough notes on failures, surprises and numbers, newest first.
 
 **Checks**
 
-All in `docs/aws.md`, section 12. Run on the local cluster only; on EKS at step 8, when the platform next runs.
+All in `docs/aws.md`, section 14. Run on the local cluster only; on EKS at step 8, when the platform next runs.
 
 | Check | Result |
 | --- | --- |
@@ -68,7 +132,7 @@ Nothing on AWS. Everything ran on the Mac.
 
 **Checks**
 
-All in `docs/aws.md`, section 12.
+All in `docs/aws.md`, section 14.
 
 | Check | Result |
 | --- | --- |
@@ -120,7 +184,7 @@ The platform existed for 37 minutes, so about 25 cents with a full NAT hour. Mon
 
 **Checks**
 
-All in `docs/aws.md`, section 12.
+All in `docs/aws.md`, section 14.
 
 | Check | Result |
 | --- | --- |
@@ -179,7 +243,7 @@ Steps 4 to 7 don't need a working model. The local agent keeps using the old acc
 
 **Checks**
 
-All in `docs/aws.md`, section 12.
+All in `docs/aws.md`, section 14.
 
 | Check | Result |
 | --- | --- |
@@ -242,7 +306,7 @@ Its description said "cluster's". `terraform validate` and `plan` can't catch th
 
 **Checks**
 
-All passed. The full list and the test job's output are in `docs/aws.md`, section 12.
+All passed. The full list and the test job's output are in `docs/aws.md`, section 14.
 
 - Registry: tags can't be overwritten, scanning on upload, AES-256. Moving `1.0.0` to the 1.1.0 image was refused with `ImageTagAlreadyExistsException`. All 3 images are plain Docker v2 manifests.
 - Database: PostgreSQL 17.9, pgvector 0.8.1, db.t4g.micro, encrypted, not public, IAM sign-in on, no backups, `rds.force_ssl` = 1. The password's secret is managed by RDS and rotates every 7 days.
