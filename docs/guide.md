@@ -839,7 +839,7 @@ stateDiagram-v2
 - **Waiting doesn't block.** While a fix waits for a person, the investigation's state is saved in the database and the worker carries on with other alerts. When the decision comes, it picks up exactly where it stopped. This was tested by restarting the agent while a proposal was waiting: the new copy carried on 0.6 seconds after the approval.
 - **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as their alert clears. Queued work whose alert has cleared is skipped.
 - **Each fix is handled once.** The fixer writes a row for a fix before sending anything, and the database allows only one per approval.
-- **Crashes don't lose work.** An investigation interrupted by a crash is found on restart and retried once.
+- **Crashes don't lose work.** An investigation interrupted by a crash is found and retried once: by the same worker when it starts again, or within a minute by any other worker. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So clean-up can tell abandoned work from work another worker is still running. This made it safe to run several workers at once (Phase 4, step 2; [Handling alert storms](scale.md), section 16).
 - **The queue is the database.** A proper queue service (SQS) and automatic scaling arrive with AWS in Phases 3 and 4. Decision 12 explains the choice.
 
 ---

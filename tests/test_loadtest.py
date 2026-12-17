@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from loadtest import copies
-from loadtest.run import KINDS, critical_left_waiting, percentile, plan, summarize, unfinished
+from loadtest.run import KINDS, busy_worker, critical_left_waiting, percentile, plan, summarize, unfinished
 from sre_agent.alerts import parse
 from sre_agent.settings import Settings
 
@@ -74,6 +74,7 @@ def row(key, incident, investigation, status, severity="critical", queued=0, sta
         "started_at": T0 + timedelta(seconds=started) if started is not None else None,
         "finished_at": T0 + timedelta(seconds=finished) if finished is not None else None,
         "error": None,
+        "worker": None,
         "model_requests": 4,
         "throttled_requests": 0,
         "input_tokens": 6000,
@@ -141,3 +142,59 @@ def test_an_alert_is_unfinished_until_its_incident_has_an_outcome():
     ]
     assert unfinished(rows, keys) == 3
     assert unfinished(rows[:1], ["A"]) == 0
+
+
+def test_work_turned_away_by_bedrock_is_neither_an_answer_nor_lost():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    keys = [p.key for p in burst]
+    rows = [
+        row(keys[0], 1, 1, "throttled", finished=3, error="ModelBusy: ThrottlingException"),
+        row(keys[0], 1, 5, "inconclusive", queued=3, started=25, finished=30),
+        *(row(key, n, n, "inconclusive") for n, key in enumerate(keys[1:], 2)),
+    ]
+    alerts, summary = summarize(burst, {key: T0 for key in keys}, rows, {}, [], Settings())
+    first = next(a for a in alerts if a["key"] == keys[0])
+    assert (first["attempts"], first["answers"], first["lost"]) == (2, 1, False)
+    assert summary["queued_again_after_throttling"] == 1 and summary["failed_by_throttling"] == 0
+    assert summary["lost"] == [] and summary["investigated_twice"] == []
+
+
+def test_the_report_says_what_became_of_each_interrupted_investigation():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    keys = [p.key for p in burst]
+    rows = [
+        # Crashed: failed by another worker's clean-up, then answered on the second try.
+        row(keys[0], 1, 1, "failed", worker="agent-a", error="The worker stopped before finishing"),
+        row(keys[0], 1, 5, "inconclusive", worker="agent-b"),
+        # Stopped: its worker finished it before going.
+        row(keys[1], 2, 2, "inconclusive", worker="agent-c"),
+        row(keys[2], 3, 3, "inconclusive", worker="agent-b"),
+        row(keys[3], 4, 4, "inconclusive", worker="agent-b"),
+    ]
+    disruptions = [
+        {"kind": "crash", "seconds": 20, "worker": "agent-a", "investigation": 1},
+        {"kind": "stop", "seconds": 40, "worker": "agent-c", "investigation": 2},
+    ]
+    sent = {key: T0 for key in keys}
+    _, summary = summarize(burst, sent, rows, {}, [], Settings(), disruptions, ["crash", "stop"])
+    assert [(i["as_expected"], i["retried_as"]) for i in summary["interrupted"]] == [(True, [5]), (True, [])]
+    assert summary["workers_seen"] == ["agent-a", "agent-b", "agent-c"]
+    assert summary["targets"]["a crashed worker's investigation is failed and tried again"]
+    assert summary["targets"]["a stopped worker finishes its investigation first"]
+    assert not summary["lost"] and not summary["investigated_twice"]
+
+    # A stopped worker that didn't finish its investigation, and a crash that never happened, both fail.
+    rows[2] |= {"status": "failed", "error": "The worker stopped before finishing"}
+    _, summary = summarize(burst, sent, rows, {}, [], Settings(), disruptions[1:], ["crash", "stop"])
+    assert not summary["targets"]["a crashed worker's investigation is failed and tried again"]
+    assert not summary["targets"]["a stopped worker finishes its investigation first"]
+
+
+def test_a_disruption_picks_the_worker_whose_investigation_started_last():
+    rows = [
+        row("A", 1, 1, "running", started=1, finished=None, worker="agent-a"),
+        row("B", 2, 2, "running", started=4, finished=None, worker="agent-b"),
+        row("C", 3, 3, "inconclusive", started=6, worker="agent-c"),
+    ]
+    assert busy_worker(rows)["worker"] == "agent-b"
+    assert busy_worker(rows[2:]) is None

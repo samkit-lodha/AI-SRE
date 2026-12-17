@@ -124,16 +124,6 @@ def test_the_hourly_limit_leaves_work_in_the_queue(connection):
     assert statuses(connection) == ["running", "running", "queued"]
 
 
-def test_unfinished_work_is_retried_once_then_given_up(connection):
-    store.receive(connection, parse(payload()))
-    store.take_job(connection, "m", 20)
-    assert store.recover(connection) == 1
-    assert statuses(connection) == ["failed", "queued"]
-    store.take_job(connection, "m", 20)
-    store.recover(connection)
-    assert statuses(connection) == ["failed", "failed"]
-
-
 class Model:
     """Counts requests as the real model does. `per_investigation` is what each investigation sends,
     and how many of those are throttled."""

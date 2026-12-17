@@ -15,7 +15,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
-| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35 |
+| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35; its one worker superseded by 38 |
 | 13 | gpt-oss-120b as the first model | Accepted |
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
@@ -41,6 +41,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
 | 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, to be built in Phase 4, step 5 |
 | 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
+| 38 | Many workers made safe with Postgres locks that end with the worker's connection | Accepted, built in Phase 4, step 2 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -149,6 +150,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:** one investigation at a time, and only one copy of the agent can run.
 - **Status, 2026-12-17:** on AWS, superseded by decision 29: an SQS message rings the doorbell for each investigation saved in Postgres. On the Mac the worker still checks Postgres every 2 seconds. Either way, one investigation runs at a time; more workers come with KEDA in Phase 4.
 - **Superseded in part by 35:** the hourly limit is 100 investigations, not 20.
+- **Superseded in part by 38:** many workers can run side by side, and throttled work goes back in the queue without counting as a try.
 
 ## 13. gpt-oss-120b as the first model
 
@@ -712,3 +714,28 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Phase 4 roughly doubles in length, and Phase 5 moves later.
   - Two things only AWS would show stay untested: the workers signing in to a second EKS cluster with their AWS role, and RDS switching to a standby. The close-out guide lists them as things to test before running for real.
   - More records follow as each part is built: grouping by service, which changes the incident of decision 14; one active copy chosen by a Postgres lock; each cluster's fixer working from its own cluster.
+
+## 38. Many workers made safe with Postgres locks that end with the worker's connection
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 12, where only one copy of the agent could run, and every failed try counted, throttling included. It also settles the last cost of decision 29.
+- **Chosen** (built in Phase 4, step 2; `docs/scale.md`, section 16):
+  - **A worker holds a lock for the investigation it runs.** It takes a Postgres advisory lock named after the investigation, on its own database connection, in the same step that marks the work as running. Postgres lets go of the lock when that connection ends, however the worker stopped. The locks use a two-number name whose first number belongs to this project, so they never meet the lock migrations take.
+  - **Clean-up fails only work whose lock is free.** Every worker runs it every minute, not only at start-up. It tries each running investigation's lock: if it gets it, the worker is gone, so the investigation is failed and, if it may, queued once more. Work whose lock is held is left alone, however long it runs.
+  - **Workers take work one at a time,** under a short lock they share, held only while one picks its next investigation. So two workers can't both take the last place under the hourly cap.
+  - **A decision stays locked while a worker carries it out,** and the others skip it, so an approval can't be carried out twice.
+  - **Throttling isn't a failure.** The model client retries in boto3's "adaptive" mode, which slows down when Bedrock says the account is over its limit. If Bedrock still refuses, the investigation is marked `throttled` and goes back in the queue without using up a try, at most 10 times per incident. The worker waits 20 s before it takes more.
+  - **A worker that is told to stop finishes first.** It takes nothing new and finishes the investigation it has. Kubernetes waits up to 240 s: the 180 s an investigation may take, plus time to record it and close.
+  - **Each investigation records its worker,** the pod's name, so a test or a person can see who ran what.
+- **Rejected:**
+  - **A "last seen" time that each worker updates, with work taken back after a timeout.** A worker that stalls, or a clock that drifts, looks dead too early or too late, and choosing the timeout is a guess. A lock ends exactly when the connection does.
+  - **Each worker cleaning up only work under its own name.** Work from a worker that never comes back, after its pod was deleted or moved, would stay "running" for ever.
+  - **Holding the investigation's row lock for the whole investigation.** That keeps one database transaction open for minutes, which holds back Postgres's clean-up of old rows and blocks other writes to the row.
+  - **Counting throttling as a failed try.** In a burst, Bedrock turns calls away for reasons that have nothing to do with the alert, and the alert would be given up: lost.
+- **Why:** Phase 4 runs several workers, and KEDA adds and removes them while a burst goes on. A worker must be able to crash, be stopped or be moved without losing work, without its work being run twice, and without failing work that others are still running.
+- **Measured, step 2:** three workers answered the burst of 40 alerts within 84 to 86 s, against 3.4 to 3.8 minutes for one. A worker killed mid-burst lost nothing: its investigation was failed and queued again 1.5 s after the worker came back. A worker told to stop finished its investigation 2.4 s later, and only then closed. 0 lost, 0 run twice (`evals/results/loadtest-2026-12-17-1627.json` and `-1632.json`).
+- **Cost:**
+  - Each running investigation needs its worker's connection for as long as it runs. If that connection breaks for a moment, the investigation is treated as abandoned: it is failed and tried once more.
+  - Stopping a worker, and so a rollout, can take up to 4 minutes.
+  - Taking work is one worker at a time. Each pick is a few short queries, so with 4 workers they rarely wait for each other.
+  - Clean-up runs only between investigations. A worker busy for 3 minutes leaves it to the others, or to itself once it's free.

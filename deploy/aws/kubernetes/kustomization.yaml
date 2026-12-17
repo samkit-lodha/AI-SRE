@@ -38,6 +38,10 @@ patches:
             value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
           - name: SRE_ALERTMANAGER_URL
             value: http://monitoring-kube-prometheus-alertmanager.monitoring:9093
+          - name: SRE_WORKER_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
           - name: SRE_WEBHOOK_TOKEN
             valueFrom:
               secretKeyRef:

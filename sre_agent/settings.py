@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Caps model spending if alerts come in a flood. The rest wait in the queue. At about 0.2 US cents an
     # investigation, 100 an hour costs at most about 20 cents an hour (decision 35).
     max_investigations_per_hour: int = 100
+    # The name this worker records on the investigations it takes: its pod's name, given by Kubernetes
+    # (agent.yaml). It shows which worker ran what, and lets the load test stop the one that is busy.
+    worker_name: str | None = None
 
     # Alertmanager must send this as a bearer token. The service won't start without it.
     # `make webhook-token` creates one in the cluster; it's never needed on this machine.

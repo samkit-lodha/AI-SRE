@@ -4,6 +4,7 @@ every model, and an embedding model, which turns text into numbers that can be c
 import json
 import os
 from dataclasses import dataclass
+from typing import NoReturn
 
 import boto3
 from botocore.config import Config
@@ -17,6 +18,17 @@ THROTTLED = {"ThrottlingException", "TooManyRequestsException"}
 
 class ModelError(Exception):
     """The model could not be called."""
+
+
+class ModelBusy(ModelError):
+    """Bedrock kept turning the request away for being over the account's limit, retries included. The
+    work isn't wrong, only early: it should go back in the queue (docs/scale.md)."""
+
+
+def _raise(error: BotoCoreError | ClientError) -> NoReturn:
+    if isinstance(error, ClientError) and error.response.get("Error", {}).get("Code") in THROTTLED:
+        raise ModelBusy(str(error)) from error
+    raise ModelError(str(error)) from error
 
 
 @dataclass(frozen=True)
@@ -38,7 +50,9 @@ def _bedrock(read_timeout: int):
         config=Config(
             connect_timeout=10,
             read_timeout=read_timeout,
-            retries={"mode": "standard", "total_max_attempts": 3},
+            # Adaptive: as well as retrying, the client slows its own requests down once Bedrock says
+            # the account is over its limit, instead of adding to the crowd.
+            retries={"mode": "adaptive", "total_max_attempts": 3},
         ),
     )
 
@@ -77,7 +91,7 @@ class BedrockModel:
                 inferenceConfig={"maxTokens": MAX_OUTPUT_TOKENS, "temperature": 0},
             )
         except (BotoCoreError, ClientError) as error:
-            raise ModelError(str(error)) from error
+            _raise(error)
         return Reply(
             message=response["output"]["message"],
             stop_reason=response["stopReason"],
@@ -108,7 +122,7 @@ class TitanEmbedder:
             response = self._client.invoke_model(modelId=self.model_id, body=json.dumps(body))
             answer = json.loads(response["body"].read())
         except (BotoCoreError, ClientError) as error:
-            raise ModelError(str(error)) from error
+            _raise(error)
         return Embedding(answer["embedding"], answer["inputTextTokenCount"])
 
 

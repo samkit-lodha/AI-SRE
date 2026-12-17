@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from sre_agent.model import BedrockModel, ModelError
+from sre_agent.model import BedrockModel, ModelBusy
 
 THROTTLED = (429, {"x-amzn-ErrorType": "ThrottlingException"}, {"message": "Too many requests"})
 ANSWER = (
@@ -83,6 +83,6 @@ def test_a_request_turned_away_every_time_counts_each_try(bedrock):
     replies, _ = bedrock
     replies += [THROTTLED] * 3
     model = BedrockModel("openai.gpt-oss-120b-1:0")
-    with pytest.raises(ModelError, match="ThrottlingException"):
+    with pytest.raises(ModelBusy, match="ThrottlingException"):  # goes back in the queue
         ask(model)
     assert (model.requests, model.throttled) == (3, 3)

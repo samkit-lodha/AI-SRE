@@ -12,6 +12,10 @@ firing and clears the rest, so an alert sent straight to the agent would be clea
 
 Locally this needs `make connect`. On EKS, as for the test suite: SRE_KUBE_CONTEXT=eks-ai-sre, with
 `make aws-connect` running and `source .eks/env` (docs/aws.md).
+
+A burst can also stop a worker while it runs an investigation, to show that nothing is lost:
+    --crash-worker-at 30    kill it at once, as a crash would (kind only)
+    --stop-worker-at 50     ask it to stop, as Kubernetes does when it scales down or replaces a pod
 """
 
 import argparse
@@ -19,6 +23,7 @@ import json
 import math
 import random
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -42,10 +47,16 @@ PROMETHEUS_NAME = "monitoring/monitoring-kube-prometheus-prometheus"
 # gets most alerts several times. Each must still become one incident.
 REPEAT_AFTER = 10
 POLL_SECONDS = 3
+# Alerts are ended this long ago. Alertmanager keeps an alert's later end time unless the new one has
+# already passed by its own clock, so an end time of "now" can lose by a few milliseconds and leave the
+# alert firing until its first end time. The agent records its own time when an alert ends.
+ENDED_AGO = timedelta(seconds=10)
 WORKERS = ("sre-agent", "sre-worker")
 # A worker takes work in one transaction and the webhook queues it in another, each timed at its start,
 # so this much overlap isn't counted as a critical alert left waiting.
 SLACK = timedelta(seconds=1)
+# What a worker's investigation shows once Bedrock turned it away and it went back in the queue.
+REQUEUED = "throttled"
 
 
 @dataclass(frozen=True)
@@ -165,13 +176,13 @@ class Sender(threading.Thread):
 
 def end(settings: Settings, burst: list[Planned], sent: dict[str, datetime]) -> None:
     """End the burst's alerts, as Prometheus does once a condition clears."""
-    ended = now()
+    ended = now() - ENDED_AGO
     post(settings, [alert(p, sent[p.key], ended) for p in burst if p.key in sent])
 
 
 ROWS = (
     "SELECT i.id AS incident, i.key, i.severity, i.received_at,"
-    " v.id AS investigation, v.status, v.created_at, v.started_at, v.finished_at, v.error,"
+    " v.id AS investigation, v.status, v.worker, v.created_at, v.started_at, v.finished_at, v.error,"
     " v.model_requests, v.throttled_requests, v.input_tokens, v.output_tokens, v.embedding_tokens"
     " FROM incidents i LEFT JOIN investigations v ON v.incident_id = i.id AND v.triggered_by = 'alert'"
     " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY i.id, v.id"
@@ -205,6 +216,80 @@ def workers() -> dict[str, int]:
         for d in found
         if d["metadata"]["name"] in WORKERS
     }
+
+
+def busy_worker(rows: list[dict]) -> dict | None:
+    """The investigation of the burst that started last of those running now, and so the worker running
+    it. The latest, so that a stop or a crash lands early in it, not as it ends."""
+    running = [r for r in rows if r["status"] == "running" and r["worker"]]
+    return max(running, key=lambda r: r["started_at"], default=None)
+
+
+def crash(pod: str) -> None:
+    """Kill a worker at once, as a crash would: its process gets no warning and cleans nothing up.
+    Kubernetes then starts it again in the same pod. kind only: the signal is sent from the node, which
+    is a Docker container of the same name."""
+    found = json.loads(kubectl("get", "pod", pod, "-n", "sre", "-o", "json"))
+    node, container = found["spec"]["nodeName"], found["spec"]["containers"][0]["name"]
+    script = (
+        f"id=$(crictl ps -q --name '^{container}$' --label io.kubernetes.pod.name={pod})"
+        ' && kill -9 "$(crictl inspect --output go-template --template "{{.info.pid}}" "$id")"'
+    )
+    subprocess.run(["docker", "exec", node, "sh", "-c", script], check=True, capture_output=True, text=True)
+
+
+def stop(pod: str) -> None:
+    """Ask a worker to stop, as Kubernetes does when it scales down or replaces a pod."""
+    kubectl("delete", "pod", pod, "-n", "sre", "--wait=false")
+
+
+DISRUPTIONS = {"crash": crash, "stop": stop}
+# The target each kind of disruption is checked against.
+EXPECTED = {
+    "crash": "a crashed worker's investigation is failed and tried again",
+    "stop": "a stopped worker finishes its investigation first",
+}
+
+
+def disrupt(kind: str, rows: list[dict], at: float) -> dict | None:
+    """Crash or stop the worker of an investigation that is running. None if none is running."""
+    running = busy_worker(rows)
+    if running is None:
+        return None
+    DISRUPTIONS[kind](running["worker"])
+    return {
+        "kind": kind,
+        "seconds": at,
+        "worker": running["worker"],
+        "investigation": running["investigation"],
+    }
+
+
+def interrupted(disruptions: list[dict], rows: list[dict]) -> list[dict]:
+    """What became of each interrupted investigation. A crashed worker's investigation should be failed
+    and tried again; a stopped worker's should be finished by that worker before it goes."""
+    by_id = {r["investigation"]: r for r in rows if r["investigation"] is not None}
+    found = []
+    for disruption in disruptions:
+        row = by_id.get(disruption["investigation"], {})
+        retried = [
+            r for r in rows if r["key"] == row.get("key") and r["investigation"] > disruption["investigation"]
+        ]
+        found.append(
+            disruption
+            | {
+                "key": row.get("key"),
+                "status": row.get("status"),
+                "error": row.get("error"),
+                "retried_as": [r["investigation"] for r in retried],
+                "as_expected": (
+                    row.get("status") == "failed" and bool(retried)
+                    if disruption["kind"] == "crash"
+                    else row.get("status") not in (None, "queued", "running", "failed")
+                ),
+            }
+        )
+    return found
 
 
 def worker_count(ready: dict[str, int]) -> int:
@@ -291,6 +376,8 @@ def summarize(
     changed: dict[str, list[int]],
     timeline: list[dict],
     settings: Settings,
+    disruptions: list[dict] = (),
+    requested: list[str] = (),
 ) -> tuple[list[dict], dict]:
     """One line per alert of the burst, and the totals checked against the targets of docs/scale.md."""
     by_key = defaultdict(list)
@@ -304,7 +391,8 @@ def summarize(
         final = attempts[-1] if attempts else None
         done = final is not None and final["status"] not in ("queued", "running")
         status = final["status"] if final else "no investigation"
-        answered = [r for r in attempts if r["status"] not in ("queued", "running", "failed", "skipped")]
+        unanswered = ("queued", "running", "failed", "skipped", REQUEUED)
+        answered = [r for r in attempts if r["status"] not in unanswered]
         alerts.append(
             {
                 "key": planned.key,
@@ -314,7 +402,7 @@ def summarize(
                 "attempts": len(attempts),
                 "answers": len(answered),
                 "status": status,
-                "lost": not done or status in ("failed", "skipped", "no investigation"),
+                "lost": not done or status in ("failed", "skipped", REQUEUED, "no investigation"),
                 "error": final["error"] if final else None,
                 "seconds_alert_to_agent": seconds(
                     found[0]["received_at"] if found else None, sent.get(planned.key)
@@ -344,7 +432,12 @@ def summarize(
     for a in alerts:
         statuses[a["status"]] += 1
     waiting = critical_left_waiting(rows)
-    throttle_failures = sum("Throttling" in (r["error"] or "") for r in rows if r["status"] == "failed")
+    throttle_failures = sum(
+        any(word in (r["error"] or "") for word in ("Throttling", "ModelBusy"))
+        for r in rows
+        if r["status"] == "failed"
+    )
+    disrupted = interrupted(list(disruptions), rows)
     counts = [worker_count(moment["workers"]) for moment in timeline]
     summary = {
         "alerts": len(burst),
@@ -371,7 +464,10 @@ def summarize(
         },
         "estimated_peak_model_requests_a_minute": peak_requests_a_minute(rows),
         "throttled_requests": sum(a["throttled_requests"] for a in alerts),
+        "queued_again_after_throttling": sum(r["status"] == REQUEUED for r in rows),
         "failed_by_throttling": throttle_failures,
+        "workers_seen": sorted({r["worker"] for r in rows if r["worker"]}),
+        "interrupted": disrupted,
         "critical_left_waiting": waiting,
         "most_workers": max(counts, default=None),
         "deployments_changed": changed,
@@ -391,6 +487,10 @@ def summarize(
         "model cost per alert under 1 cent": summary["cost_per_alert"] is not None
         and summary["cost_per_alert"] < 0.01,
     }
+    for item in disrupted:
+        summary["targets"][EXPECTED[item["kind"]]] = item["as_expected"]
+    for kind in set(requested) - {d["kind"] for d in disrupted}:
+        summary["targets"][EXPECTED[kind]] = False  # no worker was busy when it was due
     return alerts, summary
 
 
@@ -466,6 +566,11 @@ def burst(args: argparse.Namespace) -> None:
         sender = Sender(settings, planned, fire)
         sender.start()
         timeline, shown = [], 0.0
+        due = {
+            kind: at for kind, at in (("crash", args.crash_worker_at), ("stop", args.stop_worker_at)) if at
+        }
+        report["plan"]["disruptions"] = dict(due)
+        disruptions = []
         deadline = time.monotonic() + args.timeout_minutes * 60
         while True:
             rows = read(connection, after, keys)
@@ -474,6 +579,15 @@ def burst(args: argparse.Namespace) -> None:
             moment["queued"] = sum(r["status"] == "queued" for r in rows)
             moment["running"] = sum(r["status"] == "running" for r in rows)
             timeline.append(moment)
+            for kind, at in list(due.items()):
+                if moment["seconds"] >= at and (done := disrupt(kind, rows, moment["seconds"])):
+                    disruptions.append(done)
+                    del due[kind]
+                    print(
+                        f"  {moment['seconds']:>6.0f} s  {kind}: {done['worker']}, busy with"
+                        f" investigation {done['investigation']}",
+                        flush=True,
+                    )
             if time.monotonic() - shown >= 15 or not left:
                 shown = time.monotonic()
                 print(
@@ -495,7 +609,9 @@ def burst(args: argparse.Namespace) -> None:
             for name, generation in after_generations.items()
             if before.get(name) != generation
         }
-        alerts, summary = summarize(planned, sent, rows, changed, timeline, settings)
+        alerts, summary = summarize(
+            planned, sent, rows, changed, timeline, settings, disruptions, list(report["plan"]["disruptions"])
+        )
         later = notifications(settings)
         summary["webhook_notifications"] = (
             later - notified if later is not None and notified is not None else None
@@ -519,7 +635,7 @@ def clean(args: argparse.Namespace) -> None:
         and any(copies.NAME.fullmatch(a["labels"].get(label, "")) for label in ("service", "container"))
     ]
     if mine:
-        ended = now().isoformat()
+        ended = (now() - ENDED_AGO).isoformat()
         post(
             settings,
             [
@@ -557,6 +673,15 @@ def main() -> None:
     )
     sent.add_argument("--seed", type=int, default=4, help="for the order of the alerts")
     sent.add_argument("--note", default="", help="saved with the report, such as what was being tried")
+    sent.add_argument(
+        "--crash-worker-at", type=float, metavar="SECONDS", help="kill a busy worker at once (kind only)"
+    )
+    sent.add_argument(
+        "--stop-worker-at",
+        type=float,
+        metavar="SECONDS",
+        help="ask a busy worker to stop, as Kubernetes does",
+    )
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")
     gone.set_defaults(run=clean)

@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -35,6 +35,7 @@ This page explains the problem with a worked example, what stands in the way in 
 13. [Step 1: measuring today](#13-step-1-measuring-today)
 14. [Running it for real](#14-running-it-for-real)
 15. [Extending Phase 4 for real systems](#15-extending-phase-4-for-real-systems)
+16. [Step 2: safe with many workers](#16-step-2-safe-with-many-workers)
 
 ## 1. The problem in one example
 
@@ -75,10 +76,11 @@ These times are estimates from the measured speed of one investigation. Measurin
 | Model use per investigation | About 6,700 tokens in, 1,100 out, about $0.0019 | The local database; step 9 |
 | Model calls per investigation | Not recorded before Phase 4, estimated at 3 to 5. **Measured at step 1:** 1 to 3 for a false alarm, median 1, mean 1.3 to 1.6. A real fault likely takes 2 to 3: its token count matches the 2-request false alarms, and it adds the short proposal call | Step 1's two bursts; the local database |
 | A burst of 40 false alarms, one worker, cap 100 | **Measured at step 1:** all answered 3.4 to 3.8 minutes after the first alert. Median from alert to answer 86 to 101 s. About 17 to 19 model requests in the busiest minute | `evals/results/loadtest-2026-12-17-1432.json` and `-1438.json` |
+| The same burst, three workers | **Measured at step 2,** with one worker killed and another stopped mid-burst: all answered 84 to 86 s after the first alert. Median from alert to answer 19 to 25 s. About 47 model requests in the busiest minute, about 16 for each worker | `evals/results/loadtest-2026-12-17-1627.json` and `-1632.json` |
 | Workers | One, as a thread inside the `sre-agent` pod. The webhook, relay, decisions and verifier threads share that pod | `sre_agent/server.py` |
 | Spending cap | 20 investigations started by alerts in any hour | `max_investigations_per_hour` in `sre_agent/settings.py` |
 | Longest investigation allowed | 180 s and 12 tool calls, then it must give its best answer | `sre_agent/settings.py` |
-| When a model call fails | 3 tries close together, then the investigation fails. It is queued once more, then given up | `sre_agent/model.py`, `MAX_ATTEMPTS` in `sre_agent/store.py` |
+| When a model call fails | 3 tries close together, then the investigation fails. It is queued once more, then given up. **Since step 2,** when Bedrock refuses a call as over the limit, the tries slow down, and if it still refuses, the investigation goes back in the queue without using up its second try | `sre_agent/model.py`, `MAX_ATTEMPTS` in `sre_agent/store.py` |
 | **gpt-oss-120b limits, old account, Sydney** | **100 requests a minute**, 100 million tokens a minute. Neither can be raised | Service Quotas, read 17 Dec |
 | Titan embeddings limits | 60 requests a minute, 300,000 tokens a minute. Can't be raised | Service Quotas, read 17 Dec |
 | Kubernetes | 1.37 on EKS and on the Mac | `deploy/aws/platform/variables.tf`, `kubectl version` |
@@ -105,7 +107,7 @@ Reading the code shows eight things that make "just run more workers" unsafe or 
 | 7 | The spending cap is 20 an hour | `settings.py` | Any burst over 20 waits up to an hour (section 1) |
 | 8 | Two alerts with one cause become two incidents | An incident is one alert name on one service | A bad deploy sets off both `HighErrorRate` and `HighLatency`: two investigations and two proposals for one rollback. The fixer refuses the second, since it allows one change to a service every 10 minutes, so it's safe but wasteful |
 
-Items 1 to 7 are fixed in Phase 4. Item 8 was to be measured first, then decided (section 9, choice 5). With the extension, it's fixed too, at step 7 (section 15).
+Items 1 to 7 are fixed in Phase 4: items 2 to 6 were fixed at step 2 (section 16), and item 7 at step 1. Item 8 was to be measured first, then decided (section 9, choice 5). With the extension, it's fixed too, at step 7 (section 15).
 
 ## 4. The design
 
@@ -331,7 +333,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | Step | What | Done when | Status |
 | --- | --- | --- | --- |
 | 1 | **Measure today.** Record model calls and throttled calls per investigation. Make the 10 copies of the app. Write the `loadtest` tool. Raise the cap to 100 (choice 3). Run the burst with today's one worker on the Mac | Today's numbers are recorded: time to clear 40 alerts, model calls per investigation. The worker limit is confirmed or changed | **Done 17 Dec** (section 13): 40 of 40 answered within 3.8 min by one worker; 1 to 3 model requests each; room for 4 to 5 workers |
-| 2 | **Safe with many workers.** Advisory-lock claims, clean-up that leaves live work alone, decisions claimed once, a locked cap check, throttling that loses nothing, finishing work on stop | Database tests with racing workers pass. On the Mac, the burst runs on 3 fixed workers with one killed halfway: 0 lost, 0 doubled | |
+| 2 | **Safe with many workers.** Advisory-lock claims, clean-up that leaves live work alone, decisions claimed once, a locked cap check, throttling that loses nothing, finishing work on stop | Database tests with racing workers pass. On the Mac, the burst runs on 3 fixed workers with one killed halfway: 0 lost, 0 doubled | **Done 17 Dec** (section 16): 40 of 40 answered within 86 s by 3 workers, with one killed and one stopped mid-burst; 0 lost, 0 doubled |
 | 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | |
 | 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | |
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | |
@@ -785,3 +787,102 @@ Recorded in decision 37 and in the scope (`docs/scope.md`). More decision record
 - each cluster's fixer working from its own cluster.
 
 Two changes will be asked for again when their steps come: letting the Bedrock key call gpt-oss-20b (step 9, in the old account), and giving Colima 10 GiB (step 10).
+
+## 16. Step 2: safe with many workers
+
+Step 2 made it safe to run several workers at once. The worker doesn't have a deployment of its own yet (that's step 3), so for the test the whole agent pod ran as three copies, each with its own worker. Afterwards it went back to one.
+
+**In short: nothing was lost when a worker crashed or was stopped mid-burst, and three workers were 2.5 times as fast as one.** They answered all 40 alerts within 84 to 86 seconds of the first, against 3.4 to 3.8 minutes for one worker at step 1. In the middle of the two bursts, one worker was killed outright and two were told to stop. No alert was lost or investigated twice, and every target in section 6 that applies was met.
+
+### What was built
+
+| Problem in section 3 | What now | Where |
+| --- | --- | --- |
+| **2.** Clean-up after a restart assumed one worker | While a worker runs an investigation, its database connection holds a lock named after that investigation. Postgres lets go of the lock when the connection ends, however the worker stopped. So clean-up fails only running work whose lock it can take, and leaves live work alone. Every worker runs it every minute, not only at start-up | `store.take_job`, `store.recover`, `server.housekeeping` |
+| **3.** Two workers could act on one decision | A decision stays locked while a worker carries it out, and the others skip it | `store.next_decision`, `server.carry_on_once` |
+| **4.** The hourly cap was checked without a lock | Workers take work one at a time, under a short lock they share, so two can't both take the last place under the cap | `store.take_job` |
+| **5.** Stopping a worker cut its investigation off | Told to stop, a worker takes nothing new and finishes the investigation it has. Kubernetes waits up to 240 s | `server.serve`, the shutdown in `server.create_app`, `agent.yaml` |
+| **6.** Throttling counted as a failure | The model client retries in "adaptive" mode, which slows it down when Bedrock says the account is over its limit. If Bedrock still refuses, the investigation is marked `throttled` and goes back in the queue without using up an attempt, at most 10 times per incident. The worker then waits 20 s | `sre_agent/model.py`, `store.fail`, `server.work_once` |
+| New | Each investigation records which worker took it: its pod's name | migration `012_many_workers.sql` |
+| New | The load test can crash or stop a busy worker, and reports what became of its investigation | `loadtest/run.py` |
+
+**How the locks tell live work from abandoned work.** Think of a library where each book being read has the reader's card in it, and the card vanishes by itself if the reader leaves the building. A book marked "being read" with no card in it has no reader, so a librarian can put it back on the shelf. A book with a card is left alone, however long it takes.
+
+```mermaid
+sequenceDiagram
+    participant W1 as Worker 1
+    participant W2 as Worker 2
+    participant D as Postgres
+
+    W1->>D: take investigation 211, hold its lock
+    W2->>D: take investigation 212, hold its lock
+    Note over W2: worker 2 is killed
+    D->>D: its connection ends, so the lock on 212 is let go
+    W1->>D: clean-up: which running investigations can I lock?
+    D-->>W1: only 212 (211 is mine, and still running)
+    W1->>D: 212 failed, queue it again as 219
+    W1->>D: take 219
+```
+
+The locks are Postgres "advisory" locks in their two-number form. The first number is this project's own, so they never meet the lock that migrations take, which a test checks.
+
+### The test
+
+Each run sent the burst of section 1, 40 false alarms in a minute, to three workers:
+- **Run 1:** one busy worker killed outright at 27 s, as a crash would; another told to stop at 46 s, as Kubernetes does when it scales down.
+- **Run 2:** at 30 s, the worker whose investigation had started last was told to stop, so the stop landed early in its work.
+
+```
+uv run loadtest burst --crash-worker-at 25 --stop-worker-at 45
+uv run loadtest burst --stop-worker-at 30
+```
+
+| | Step 1: one worker (`loadtest-2026-12-17-1438`) | Step 2, run 1 (`loadtest-2026-12-17-1627`) | Step 2, run 2 (`loadtest-2026-12-17-1632`) |
+| --- | --- | --- | --- |
+| Workers | 1 | 3. One killed at 27 s, one stopped at 46 s | 3. One stopped at 30 s |
+| Lost, investigated twice | 0, 0 | 0, 0 | 0, 0 |
+| First alert until the last answer | 3.4 min | **86 s** | **84 s** |
+| Alert to answer: median, 95th percentile | 86 s, 157 s | **25 s**, 49 s | **19 s**, 40 s |
+| Time waiting in the queue, median | 59 s | 7.7 s | 4.6 s |
+| Most investigations waiting or running at once | 28 | 14 | 12 |
+| One investigation, median | 4.5 s | 4.7 s | 4.8 s |
+| Model requests in the busiest minute, estimated | 17 | 47 | 47 |
+| Refused by Bedrock as over the limit | 0 | 0 | 0 |
+| Cost | 4.3 cents | 4.8 cents | 5.0 cents |
+| Targets in section 6 that apply | met, as first set | **all 10 met** | **all 9 met** |
+
+```mermaid
+xychart-beta
+    title "Investigations waiting or running: one worker (step 1) and three (step 2, run 2)"
+    x-axis "seconds after the first alert" [0, 15, 30, 46, 61, 76, 92, 107, 122, 138, 153, 165, 180, 196, 205]
+    y-axis "investigations" 0 --> 30
+    line [0, 8, 8, 19, 24, 27, 23, 20, 18, 15, 12, 10, 6, 2, 0]
+    line [0, 7, 3, 12, 9, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+```
+
+The higher line is one worker: the queue grows for the whole minute that alerts arrive. The lower line is three workers: the queue never passes 12, and is empty 84 seconds in.
+
+**What became of the interrupted investigations:**
+- **The crash.** Worker `…rl46w` was killed at 16:27:49, 7 seconds into investigation 212, an out-of-memory alert on `shop-04`. Kubernetes started the program again in the same pod. Clean-up runs first thing, so 1.5 seconds later it found 212 running with no lock: it marked it failed, queued it again as 219, and took that itself. 219 had its answer at 16:27:57, 8 seconds after the crash. Had the pod not come back, another worker's clean-up would have found 212 within a minute.
+- **The stop.** Worker `…d7gst` was told to stop at 16:32:48.9, 2.5 seconds into investigation 259. Its log:
+
+  ```
+  16:32:46.38  investigation=259 started alert=HighLatency
+  16:32:48.88  Shutting down
+  16:32:48.98  stopping: the worker finishes its investigation first
+  16:32:51.30  investigation=259 outcome=inconclusive seconds=5
+  16:32:51.30  stopped
+  ```
+
+  In run 1, the stop had landed about a third of a second before the investigation ended anyway, which proved little. So the tool now stops the worker whose investigation started last, and run 2 was made to show it.
+
+### What step 2 found
+
+1. **Three workers already meet both of the harder time targets on this burst:** 84 to 86 seconds against 2.5 minutes, and a median of 19 to 25 seconds against 1 minute. Four, under KEDA, will have more room. Real faults, which take longer, test it harder at step 6.
+2. **A crash costs a retry, not an alert.** The crashed worker's investigation was failed and queued again 1.5 seconds after the crash, as soon as the worker had started again.
+3. **Three workers sent about 47 model requests in their busiest minute,** about 16 each. Four would send about 63, under the limit of 100. Bedrock refused nothing, so the throttling path was tested by the database tests only, not live.
+4. **The tests catch the old faults.** With each protection removed in turn, the test written for it failed: without the shared lock, the hourly cap was overrun in 5 runs out of 5; with the old clean-up, live work was failed; without the lock on decisions, one was carried out twice.
+5. **Alertmanager could ignore the end of a burst.** The second run first refused to start: the first run's 40 alerts were still firing. Alertmanager keeps the later of two end times for an alert, unless the new one has already passed by its own clock. The tool ended alerts at "now", which lost that race by a few milliseconds; step 1's runs had been lucky. Alerts are now ended 10 seconds in the past.
+6. **Only the worker is safe as many copies so far.** Running three copies of the whole agent pod also ran the webhook, the verifier and the posting of proposals three times. With false alarms and no fixes, nothing went wrong. The worker gets its own deployment at step 3, and the other parts get two safe copies at step 8.
+
+**Costs:** 9.7 cents of model calls for the two runs, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 21 cents.

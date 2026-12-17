@@ -2,6 +2,46 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4, step 2: safe with many workers
+
+Workers can now run side by side. The worker doesn't have a deployment of its own until step 3, so the test ran three copies of the whole agent pod, then went back to one.
+
+**What changed**
+
+- **A worker holds a Postgres lock for the investigation it runs,** on its own connection, taken in the same step that marks the work as running. Postgres lets go of it when the connection ends, however the worker stopped. Clean-up fails only running work whose lock it can take, and every worker runs it every minute (decision 38).
+- **Workers take work one at a time,** under a short shared lock, so the hourly cap can't be overrun.
+- **A decision stays locked while it's carried out,** and other workers skip it.
+- **Throttling isn't a failure.** The model client retries in boto3's "adaptive" mode. If Bedrock still refuses, the investigation is marked `throttled` and queued again without using up a try, at most 10 times per incident. The worker then waits 20 s.
+- **A worker told to stop finishes its investigation first.** Kubernetes now waits up to 240 s, on the Mac and on EKS.
+- **Each investigation records its worker,** the pod's name, through a migration (`012_many_workers.sql`) and the Kubernetes Downward API.
+- **The load test can crash or stop a busy worker** in the middle of a burst (`--crash-worker-at`, `--stop-worker-at`), and reports what became of its investigation.
+- **Docs:** `docs/scale.md` (section 16 on this step), decision 38, the guide's line on crashes.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 393 pass, 17 more than step 1. New: six workers racing for 30 investigations take each once; racing for the last places under a cap of 7 start exactly 7; a crashed worker's work is taken back and a live worker's is left alone; ten racing decisions are each carried out once; throttled work is queued again without using a try; a stopped worker finishes and takes no more; the service waits for its worker before it stops; a failed claim lets go of its lock |
+| The tests catch the old faults | Each protection was removed in turn, and the tests run again. Without the shared lock, the cap was overrun in 5 runs of 5. With the old clean-up, live work was failed. Without the lock on decisions, one was carried out twice, in 3 runs of 3 |
+| `ruff check`, `ruff format --check` | Clean |
+| The EKS files | `kubectl kustomize` shows the worker's name and the 240 s wait in the rendered agent |
+| `make agent` on the Mac | The migration ran as the agent started. Scaled to 3 copies, then back to 1 |
+| Burst with a crash and a stop (`loadtest-2026-12-17-1627`) | 40 of 40 answered, none twice, in 86 s. Median alert to answer 25 s. The killed worker's investigation was failed and queued again 1.5 s after the worker came back, and answered 8 s after the crash. All 10 targets met. 4.8 cents |
+| Burst with a stop early in an investigation (`loadtest-2026-12-17-1632`) | 40 of 40 in 84 s, median 19 s. The stopped worker finished its investigation 2.4 s after the signal, then closed. All 9 targets met. 5.0 cents |
+
+**Failures and surprises**
+
+- **Three workers already meet the harder time targets** on this burst: within 86 s of the first alert against 2.5 minutes, and a median of 19 to 25 s against 1 minute. Bursts of real faults, at step 6, test this harder.
+- **The second burst first refused to start: the first one's 40 alerts were still firing.** Alertmanager keeps the later of two end times for an alert, unless the new one has already passed by its own clock. The tool ended alerts at "now", and lost that race by milliseconds. Step 1's runs had been lucky. Alerts are now ended 10 s in the past, and the 35 left over were ended by hand.
+- **The first stop proved little.** It landed about a third of a second before its investigation would have ended anyway. The tool now stops the worker whose investigation started last, and the second run showed the wait clearly.
+- **Releasing a lock inside a failed database transaction doesn't work,** because Postgres refuses every command until the transaction is rolled back. A failed claim now lets go of its lock after the rollback, unless the connection itself is broken. A test covers both cases.
+- **Following the three pods' logs at once failed** with "too many open files" in the kind node. Taking a copy of each log every few seconds worked.
+- **Bedrock refused nothing.** Three workers sent about 47 requests in the busiest minute, under the limit of 100. So the throttling path is tested by the database tests only, not live.
+
+**Costs**
+
+9.7 cents of model calls for the two runs, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 21 cents.
+
 ## 2026-12-17: Phase 4 extended toward real systems
 
 After step 1, Phase 4 was extended toward running for real systems, and approved the same day with two conditions from the project owner. The plan grows from 9 steps to 12. Costs stay as first approved, because the project isn't tested on real systems.

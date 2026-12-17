@@ -4,7 +4,8 @@ metadata:
   name: sre-agent
   namespace: sre
 spec:
-  # One worker only: at startup it takes back any investigation left unfinished.
+  # One copy until Phase 4 splits the worker out (docs/scale.md). The worker is safe as many copies since
+  # step 2, but the verifier and the posting of proposals in this pod still assume one.
   replicas: 1
   strategy:
     type: Recreate
@@ -17,6 +18,8 @@ spec:
         app: sre-agent
     spec:
       serviceAccountName: investigator
+      # Told to stop, the worker finishes the investigation it has: at most 180 s, plus the proposal call.
+      terminationGracePeriodSeconds: 240
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -32,6 +35,11 @@ spec:
               value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
             - name: SRE_ALERTMANAGER_URL
               value: http://monitoring-kube-prometheus-alertmanager.monitoring:9093
+            # Recorded on each investigation the worker takes.
+            - name: SRE_WORKER_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: SRE_WEBHOOK_TOKEN
               valueFrom:
                 secretKeyRef:

@@ -13,8 +13,19 @@ from sre_agent.agent import Investigation, ToolCall
 from sre_agent.alerts import Alert
 
 MAX_ATTEMPTS = 2
+# An investigation that Bedrock turns away for being over the account's limit is queued again without
+# using up an attempt, this many times for one incident. After that it counts as a failure, so work
+# can't circle forever if the limit is never lifted.
+MAX_THROTTLED = 10
 # How long a person has to decide on a proposed fix.
 DECISION_MINUTES = 30
+
+# Postgres advisory locks, in the two-number form. The first number is this project's own, so they never
+# meet the migration lock in db.py, which uses the one-number form, or anyone else's.
+#   (INVESTIGATIONS, id): held by the connection of the worker running investigation `id`.
+#   (INVESTIGATIONS, 0): held for a moment while a worker takes work, so the hourly limit holds.
+# Investigation ids start at 1, so they never take the second.
+INVESTIGATIONS = "hashtext('sre_agent.investigations')"
 
 
 @dataclass(frozen=True)
@@ -119,31 +130,60 @@ def _queue(connection: Connection, incident_id: int) -> None:
     )
 
 
-def take_job(connection: Connection, model: str, max_per_hour: int) -> Job | None:
+def take_job(connection: Connection, model: str, max_per_hour: int, worker: str | None = None) -> Job | None:
     """Claim the next queued investigation, critical alerts first, unless the hourly limit on model
-    spending is reached. Work whose alerts have already cleared is skipped, not investigated."""
+    spending is reached. Work whose alerts have already cleared is skipped, not investigated.
+
+    Many workers may call this at once. They take turns under a short lock, so two of them can't both
+    take the last place under the hourly limit. The connection then holds the investigation's own lock
+    until `release`, or until the connection ends: that is how `recover` tells work still running from
+    work whose worker is gone. Call `release` once the investigation is finished or failed."""
     connection.execute(
         "UPDATE investigations SET status = 'skipped', finished_at = now(),"
         " error = 'The alert cleared before the investigation started'"
         " WHERE status = 'queued'"
         " AND incident_id IN (SELECT id FROM incidents WHERE resolved_at IS NOT NULL)"
     )
-    row = connection.execute(
-        "UPDATE investigations SET status = 'running', started_at = now(), model = %s"
-        " WHERE id = (SELECT v.id FROM investigations v JOIN incidents i ON i.id = v.incident_id"
-        "             WHERE v.status = 'queued'"
-        "             ORDER BY i.severity = 'critical' DESC, v.id LIMIT 1 FOR UPDATE OF v SKIP LOCKED)"
-        " AND (SELECT count(*) FROM investigations"
-        "      WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour') < %s"
-        " RETURNING id, incident_id",
-        (model, max_per_hour),
-    ).fetchone()
-    if row is None:
-        return None
-    alert = connection.execute(
-        "SELECT fingerprint, labels, annotations, started_at FROM incidents WHERE id = %s", (row[1],)
-    ).fetchone()
-    return Job(row[0], Alert(*alert))
+    locked = None
+    try:
+        with connection.transaction():
+            connection.execute(f"SELECT pg_advisory_xact_lock({INVESTIGATIONS}, 0)")
+            # A statement of its own, so the count sees every claim committed while this one waited.
+            row = connection.execute(
+                "SELECT v.id, v.incident_id FROM investigations v JOIN incidents i ON i.id = v.incident_id"
+                " WHERE v.status = 'queued'"
+                " AND (SELECT count(*) FROM investigations"
+                "      WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour') < %s"
+                " ORDER BY i.severity = 'critical' DESC, v.id LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
+                (max_per_hour,),
+            ).fetchone()
+            if row is None:
+                return None
+            investigation_id, incident_id = row
+            # Taken before the investigation shows as running, so `recover` can never find it running
+            # and unlocked.
+            connection.execute(f"SELECT pg_advisory_lock({INVESTIGATIONS}, %s)", (investigation_id,))
+            locked = investigation_id
+            connection.execute(
+                "UPDATE investigations SET status = 'running', started_at = now(), model = %s, worker = %s"
+                " WHERE id = %s",
+                (model, worker, investigation_id),
+            )
+            alert = connection.execute(
+                "SELECT fingerprint, labels, annotations, started_at FROM incidents WHERE id = %s",
+                (incident_id,),
+            ).fetchone()
+    except Exception:
+        # A lock taken in a transaction outlasts it, even if it rolls back.
+        if locked is not None and not connection.broken:
+            release(connection, locked)
+        raise
+    return Job(investigation_id, Alert(*alert))
+
+
+def release(connection: Connection, investigation_id: int) -> None:
+    """Let go of the investigation's lock, once it is finished or failed."""
+    connection.execute(f"SELECT pg_advisory_unlock({INVESTIGATIONS}, %s)", (investigation_id,))
 
 
 def claim_unsent(connection: Connection, limit: int) -> list[int]:
@@ -358,10 +398,13 @@ class Decision:
 
 
 def next_decision(connection: Connection) -> Decision | None:
-    """The oldest decision that its investigation hasn't carried on with yet."""
+    """The oldest decision that its investigation hasn't carried on with yet, and that no other worker
+    is carrying out. Call it in a transaction, and mark the decision `carried_on` in the same one: the
+    row stays locked until then, so each decision is carried out once."""
     row = connection.execute(
         "SELECT investigation_id, decision, decided_by, reason FROM approvals"
         " WHERE decision IS NOT NULL AND resumed_at IS NULL ORDER BY decided_at, investigation_id LIMIT 1"
+        " FOR UPDATE SKIP LOCKED"
     ).fetchone()
     return Decision(*row) if row else None
 
@@ -391,31 +434,61 @@ def record_requests(connection: Connection, investigation_id: int, requests: int
     )
 
 
-def fail(connection: Connection, investigation_id: int, error: str) -> None:
-    """Record a failure. One started by an alert is queued again until it runs out of attempts."""
+def fail(connection: Connection, investigation_id: int, error: str, throttled: bool = False) -> bool:
+    """Record that a running investigation failed. One started by an alert is queued again until it runs
+    out of attempts. One that failed only because Bedrock was over the account's limit (`throttled`) is
+    queued again without using up an attempt, up to MAX_THROTTLED times for the incident.
+
+    Returns False, and changes nothing, if the investigation wasn't running: another worker's `recover`
+    got there first, or the investigation finished after all."""
     with connection.transaction():
-        incident_id, triggered_by = connection.execute(
-            "UPDATE investigations SET status = 'failed', error = %s, finished_at = now() WHERE id = %s"
-            " RETURNING incident_id, triggered_by",
-            (error[:1000], investigation_id),
+        row = connection.execute(
+            "SELECT incident_id, triggered_by FROM investigations WHERE id = %s AND status = 'running'"
+            " FOR UPDATE",
+            (investigation_id,),
         ).fetchone()
-        if triggered_by == "alert":
-            attempts = connection.execute(
-                "SELECT count(*) FROM investigations WHERE incident_id = %s AND triggered_by = 'alert'",
-                (incident_id,),
-            ).fetchone()[0]
-            if attempts < MAX_ATTEMPTS:
-                _queue(connection, incident_id)
+        if row is None:
+            return False
+        incident_id, triggered_by = row
+        throttles, attempts = connection.execute(
+            "SELECT count(*) FILTER (WHERE status = 'throttled'),"
+            " count(*) FILTER (WHERE status <> 'throttled')"
+            " FROM investigations WHERE incident_id = %s AND triggered_by = 'alert'",
+            (incident_id,),
+        ).fetchone()
+        status = "throttled" if throttled and throttles < MAX_THROTTLED else "failed"
+        connection.execute(
+            "UPDATE investigations SET status = %s, error = %s, finished_at = now() WHERE id = %s",
+            (status, error[:1000], investigation_id),
+        )
+        # `attempts` counts this one, which was still running.
+        if triggered_by == "alert" and (status == "throttled" or attempts < MAX_ATTEMPTS):
+            _queue(connection, incident_id)
+    return True
 
 
 def recover(connection: Connection) -> int:
-    """Fail investigations that a stopped worker left unfinished. Only safe with a single worker."""
+    """Fail investigations whose worker stopped before finishing them, and queue them again if they have
+    attempts left. Returns how many.
+
+    Safe with many workers, and run by each of them every minute. A worker's connection holds the lock
+    of the investigation it runs, and Postgres lets go of it when the connection ends, however the worker
+    stopped. So an investigation whose lock can be taken has no worker. Call this between investigations,
+    on a connection that holds none: a connection can always take a lock it already holds."""
+    recovered = 0
     rows = connection.execute(
-        "SELECT id FROM investigations WHERE status = 'running' AND triggered_by = 'alert'"
+        "SELECT id FROM investigations WHERE status = 'running' AND triggered_by = 'alert' ORDER BY id"
     ).fetchall()
     for (investigation_id,) in rows:
-        fail(connection, investigation_id, "The worker stopped before finishing")
-    return len(rows)
+        if not connection.execute(
+            f"SELECT pg_try_advisory_lock({INVESTIGATIONS}, %s)", (investigation_id,)
+        ).fetchone()[0]:
+            continue  # its worker is still at it
+        try:
+            recovered += fail(connection, investigation_id, "The worker stopped before finishing")
+        finally:
+            release(connection, investigation_id)
+    return recovered
 
 
 _SUMMARY = (
