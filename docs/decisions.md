@@ -31,17 +31,18 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 25 | A Bedrock key for local runs that can call only the agent's two models, for 90 days | Accepted, superseded in part by 33 |
 | 26 | Images in ECR, kept between sessions, with tags that can't be moved | Accepted, superseded in part by 34 |
 | 27 | PostgreSQL on RDS: private, password managed by RDS, created and deleted with the platform | Accepted |
-| 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted, superseded in part by 33 |
+| 28 | An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | Accepted, superseded in part by 33 and 39 |
 | 29 | SQS on AWS as a doorbell for work saved in Postgres (an outbox), with a dead-letter queue | Accepted, superseded in part by 31 |
 | 30 | Deploying to EKS: the local Kubernetes files with an overlay, migrations by a setup job, and the least database rights for each program | Accepted |
 | 31 | The relay marks work as sent before sending | Accepted |
 | 32 | Decisions made in the cluster, under the name Kubernetes vouches for | Accepted |
-| 33 | A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one | Accepted |
+| 33 | A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one | Accepted; superseded in part by 39 (the key goes to the workers alone) |
 | 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
 | 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
 | 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, to be built in Phase 4, step 5 |
 | 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
 | 38 | Many workers made safe with Postgres locks that end with the worker's connection | Accepted, built in Phase 4, step 2 |
+| 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS, to be applied at step 11 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -482,6 +483,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 ## 28. An AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords
 
 - **Superseded in part by decision 33:** while Bedrock is blocked in this account, the agent on EKS calls its models with a key from the old account, kept in a Secret.
+- **Superseded in part by decision 39:** the workers get a role of their own, with the models and receiving from the queue; the agent's role keeps its database sign-in and may only send to the queue.
 - **Date:** 2026-12-17
 - **Chosen:**
   - **One AWS role per program**, linked to its Kubernetes service account by EKS Pod Identity:
@@ -607,6 +609,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 ## 33. A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one
 
 - **Date:** 2026-12-17
+- **Superseded in part by decision 39:** only the workers' pods get the key's Secret, not the agent's always-on pod.
 - **Supersedes in part:** decision 28, which kept Bedrock keys off EKS, and decision 25, whose key in the new account can't call anything while Bedrock is blocked there.
 - **Context:** AWS keeps Bedrock blocked on the new account (B), and support declined to unblock it (decision 23). The old account (A) can call models, but its earlier key was deleted on 17 December. Step 8 needs the agent on EKS to reach a model.
 - **Chosen:**
@@ -739,3 +742,26 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Stopping a worker, and so a rollout, can take up to 4 minutes.
   - Taking work is one worker at a time. Each pick is a few short queries, so with 4 workers they rarely wait for each other.
   - Clean-up runs only between investigations. A worker busy for 3 minutes leaves it to the others, or to itself once it's free.
+
+## 39. The worker in a deployment of its own, with its own identity, and the only one holding the model key
+
+- **Date:** 2026-12-17
+- **Supersedes in part:** decision 28, where the agent's one role called the models and both sent to and received from the queue, and decision 33, where the agent's pod read the Bedrock key's Secret.
+- **Chosen** (built in Phase 4, step 3; `docs/scale.md`, section 17):
+  - **Two deployments from one image.** `sre-agent`, one pod, receives alerts, relays new work to the queue, records decisions and posts proposals, verifies fixes, and does the once-a-minute housekeeping (`sre_agent/server.py`). `sre-worker`, one pod or more, investigates and carries on decided investigations (`sre_agent/worker.py`). The worker's only page is `/healthz`, for Kubernetes, and no Service points to it.
+  - **Housekeeping only in the agent's pod,** on a database connection of its own. That connection never runs an investigation, so it holds no investigation's lock, and taking back abandoned work is safe at any moment.
+  - **A Kubernetes identity for the workers, `sre/worker`.** It reads the app exactly as the agent can, through the same role, and nothing more: no proposals, no decisions, no Secrets.
+  - **An AWS role for the workers, `ai-sre-worker`:** signing in to the database as `sre_agent`, receiving and deleting from the queue, and the two models. The agent's role keeps its database sign-in and may only send to the queue. Written now, applied and checked on EKS at step 11.
+  - **The Bedrock key's Secret goes to the workers alone,** on the Mac and on EKS.
+- **Rejected:**
+  - **One program with settings that turn its parts on and off.** The same image runs either way; two entry points make each pod's job clear from its file, and a test can show the agent's pod never makes a model client.
+  - **The workers keeping the agent's identity.** No Terraform change, but the pods that read untrusted text and call the model would also be able to post proposals and answer decisions.
+  - **Housekeeping in every worker,** as at step 2. How often it ran would depend on how many workers KEDA keeps, a busy worker can't run it, and on a worker's own connection it must wait until the worker is between investigations.
+  - **A worker without a web server.** Kubernetes' health checks and the wait for an investigation to finish on stop would need code of their own; uvicorn already gives both.
+- **Why:** the worker is the part that scales and the part that handles untrusted text and the model. On its own, KEDA can scale it without copying the rest, and each part gets only the rights it uses. The always-on pod, which takes requests from the network, no longer holds a key.
+- **Measured, step 3:** on the Mac, the bad release went from alert to verified fix with each step in its own pod: 29.9 s from alert to proposal, $0.0018 (`evals/results/2026-12-17-1701.json`). In a burst of 12 with two workers, a crashed worker's investigation was taken back by the agent's housekeeping 5 s after the crash, and a stopped worker finished its investigation first. 0 lost, 0 twice (`evals/results/loadtest-2026-12-17-1706.json`).
+- **Cost:**
+  - Two pods instead of one when idle, each asking for 0.05 CPU and 192 MiB.
+  - A crashed worker's investigation is taken back within a minute, by the agent's housekeeping, not as soon as the worker restarts: 1.5 s at step 2.
+  - While the agent's pod is down, nothing is taken back, alerts aren't received, and decisions aren't recorded. The workers carry on with the work already queued. Step 8 gives the agent's pod a second copy.
+  - The AWS side is untested until step 11, and its policies are checked with IAM Access Analyzer before it's applied.

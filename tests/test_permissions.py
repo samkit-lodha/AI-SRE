@@ -1,5 +1,5 @@
 """What each identity may do, asked of the local cluster itself after `make agent`: the fixer, the
-agent that investigates, and people who decide on fixes. Then what the admission policy and the
+agent's pod, its workers, and people who decide on fixes. Then what the admission policy and the
 Decision's own rules let through. Skipped if the cluster isn't reachable."""
 
 import json
@@ -13,6 +13,7 @@ from sre_agent import decisions
 CONTEXT = "kind-ai-sre"
 FIXER = "fixer"
 INVESTIGATOR = "investigator"
+WORKER = "worker"
 RBAC = "rbac.authorization.k8s.io"
 AI_SRE = decisions.GROUP
 APPROVERS = "ai-sre-approvers"
@@ -102,6 +103,39 @@ def test_the_investigator_may_change_nothing(verb, resource, namespace, group):
     assert not allowed(INVESTIGATOR, verb, resource, namespace, group)
 
 
+# What an investigation reads, and the verifier too: the app's pods, their logs and events, its
+# deployments and their earlier versions.
+READS = [
+    ("get", "pods", "shop", ""),
+    ("list", "pods", "shop", ""),
+    ("get", "pods/log", "shop", ""),
+    ("list", "events", "shop", ""),
+    ("get", "deployments", "shop", "apps"),
+    ("list", "replicasets", "shop", "apps"),
+]
+
+
+@pytest.mark.parametrize("account", [INVESTIGATOR, WORKER])
+@pytest.mark.parametrize(("verb", "resource", "namespace", "group"), READS)
+def test_the_agent_s_pod_and_the_workers_may_read_the_app(account, verb, resource, namespace, group):
+    assert allowed(account, verb, resource, namespace, group)
+
+
+# The workers can change nothing either, nor read where the programs themselves run: their own Bedrock key
+# is given to them by Kubernetes, not read.
+WORKER_MAY_NOT = [
+    *INVESTIGATOR_MAY_NOT,
+    ("get", "secrets", "sre", ""),
+    ("list", "pods", "sre", ""),
+    ("patch", "deployments", "sre", "apps"),
+]
+
+
+@pytest.mark.parametrize(("verb", "resource", "namespace", "group"), WORKER_MAY_NOT)
+def test_the_workers_may_change_nothing(verb, resource, namespace, group):
+    assert not allowed(WORKER, verb, resource, namespace, group)
+
+
 # Decisions and proposals (decision 32). A person in the approvers' group may make decisions and read
 # proposals, and nothing more; the agent records decisions and posts proposals but can't make a
 # decision; the fixer may only read decisions.
@@ -159,6 +193,14 @@ def test_the_investigator_records_decisions_and_posts_proposals(verb, resource):
 @pytest.mark.parametrize(("verb", "resource"), INVESTIGATOR_MAY_NOT_DECIDE)
 def test_the_investigator_may_not_make_or_change_a_decision(verb, resource):
     assert not allowed(INVESTIGATOR, verb, resource, "sre", AI_SRE)
+
+
+@pytest.mark.parametrize(
+    ("verb", "resource"), [*INVESTIGATOR_MAY, *INVESTIGATOR_MAY_NOT_DECIDE, ("list", "proposals")]
+)
+def test_the_workers_may_not_post_proposals_or_touch_decisions(verb, resource):
+    """The agent's pod does both. A worker's findings reach people only through the database."""
+    assert not allowed(WORKER, verb, resource, "sre", AI_SRE)
 
 
 def test_the_fixer_may_read_decisions_only():

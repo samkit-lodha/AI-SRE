@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from sre_agent import server, store
+from sre_agent import server, store, worker
 from sre_agent.agent import Investigation
 from sre_agent.alerts import parse
 from sre_agent.diagnosis import Diagnosis
@@ -170,9 +170,9 @@ FIX = {"action": "scale", "service": "shop", "replicas": 4}
 def test_the_worker_saves_results_and_survives_errors(connection, settings):
     agent = FakeAgent(RuntimeError("boom"), Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1))
     store.receive(connection, parse(payload()))
-    assert server.work_once(connection, agent, settings) is True
-    assert server.work_once(connection, agent, settings) is True
-    assert server.work_once(connection, agent, settings) is False
+    assert worker.work_once(connection, agent, settings) is True
+    assert worker.work_once(connection, agent, settings) is True
+    assert worker.work_once(connection, agent, settings) is False
     assert statuses(connection) == ["failed", "inconclusive"]
 
 
@@ -181,8 +181,8 @@ def test_each_investigation_records_its_model_requests_even_if_it_fails(connecti
         RuntimeError("throttled"), Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1), requests=(4, 1)
     )
     store.receive(connection, parse(payload()))
-    server.work_once(connection, agent, settings)
-    server.work_once(connection, agent, settings)
+    worker.work_once(connection, agent, settings)
+    worker.work_once(connection, agent, settings)
     rows = connection.execute(
         "SELECT status, model_requests, throttled_requests FROM investigations ORDER BY id"
     ).fetchall()
@@ -282,7 +282,7 @@ def test_each_decision_is_carried_out_once_oldest_first(connection):
     store.decide(connection, second, approved=True, by="sam")
     store.decide(connection, first, approved=False, by="kim")
     agent = FakeAgent()
-    assert [server.carry_on_once(connection, agent) for _ in range(3)] == [True, True, False]
+    assert [worker.carry_on_once(connection, agent) for _ in range(3)] == [True, True, False]
     assert agent.resumed == [
         (f"investigation-{second}", {"decision": "approved", "by": "sam", "reason": None}),
         (f"investigation-{first}", {"decision": "rejected", "by": "kim", "reason": None}),
@@ -293,8 +293,8 @@ def test_a_decision_that_cant_be_carried_out_is_recorded_and_not_retried(connect
     investigation = awaiting(connection)
     store.decide(connection, investigation, approved=True, by="sam")
     agent = FakeAgent(LookupError("no saved state"))
-    assert server.carry_on_once(connection, agent) is True
-    assert server.carry_on_once(connection, agent) is False
+    assert worker.carry_on_once(connection, agent) is True
+    assert worker.carry_on_once(connection, agent) is False
     assert statuses(connection) == ["failed"]
 
 
@@ -303,7 +303,7 @@ def signed(settings) -> dict:
 
 
 def test_webhook(connection, settings, monkeypatch):
-    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     messages = [
@@ -322,7 +322,7 @@ def test_webhook(connection, settings, monkeypatch):
 
 @pytest.mark.parametrize("wrong", ["missing", "wrong", "without Bearer"])
 def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monkeypatch, wrong):
-    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     headers = {
@@ -336,7 +336,7 @@ def test_the_webhook_refuses_alerts_without_the_token(connection, settings, monk
 
 
 def test_on_aws_the_service_leaves_migrations_to_the_setup_job(settings, monkeypatch):
-    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.db, "migrate", lambda settings: pytest.fail("the service migrated"))

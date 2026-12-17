@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # investigation, 100 an hour costs at most about 20 cents an hour (decision 35).
     max_investigations_per_hour: int = 100
     # The name this worker records on the investigations it takes: its pod's name, given by Kubernetes
-    # (agent.yaml). It shows which worker ran what, and lets the load test stop the one that is busy.
+    # (worker.yaml). It shows which worker ran what, and lets the load test stop the one that is busy.
     worker_name: str | None = None
 
     # Alertmanager must send this as a bearer token. The service won't start without it.

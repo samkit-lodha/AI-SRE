@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -36,6 +36,7 @@ This page explains the problem with a worked example, what stands in the way in 
 14. [Running it for real](#14-running-it-for-real)
 15. [Extending Phase 4 for real systems](#15-extending-phase-4-for-real-systems)
 16. [Step 2: safe with many workers](#16-step-2-safe-with-many-workers)
+17. [Step 3: the worker split out](#17-step-3-the-worker-split-out)
 
 ## 1. The problem in one example
 
@@ -334,7 +335,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | --- | --- | --- | --- |
 | 1 | **Measure today.** Record model calls and throttled calls per investigation. Make the 10 copies of the app. Write the `loadtest` tool. Raise the cap to 100 (choice 3). Run the burst with today's one worker on the Mac | Today's numbers are recorded: time to clear 40 alerts, model calls per investigation. The worker limit is confirmed or changed | **Done 17 Dec** (section 13): 40 of 40 answered within 3.8 min by one worker; 1 to 3 model requests each; room for 4 to 5 workers |
 | 2 | **Safe with many workers.** Advisory-lock claims, clean-up that leaves live work alone, decisions claimed once, a locked cap check, throttling that loses nothing, finishing work on stop | Database tests with racing workers pass. On the Mac, the burst runs on 3 fixed workers with one killed halfway: 0 lost, 0 doubled | **Done 17 Dec** (section 16): 40 of 40 answered within 86 s by 3 workers, with one killed and one stopped mid-burst; 0 lost, 0 doubled |
-| 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | |
+| 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | **Done 17 Dec** (section 17): the bad release found, fixed and verified, each part in its own pod; a crashed worker's work taken back by the agent's pod. `/metrics` moved to step 4 |
 | 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | |
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | |
 | 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | |
@@ -886,3 +887,110 @@ The higher line is one worker: the queue grows for the whole minute that alerts 
 6. **Only the worker is safe as many copies so far.** Running three copies of the whole agent pod also ran the webhook, the verifier and the posting of proposals three times. With false alarms and no fixes, nothing went wrong. The worker gets its own deployment at step 3, and the other parts get two safe copies at step 8.
 
 **Costs:** 9.7 cents of model calls for the two runs, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 21 cents.
+
+## 17. Step 3: the worker split out
+
+Step 3 gave the worker a deployment of its own. Until now, one pod did everything: it received alerts, investigated them, posted proposed fixes, recorded people's decisions and checked fixes. Now the investigations run in separate worker pods, which step 5 will let KEDA add and remove. The always-on pod keeps everything else.
+
+**In short: one real fault went from alert to verified fix through the split programs, each doing only its own part.** A worker crashed in the middle of a burst, and the agent's pod took its investigation back. The pod that takes requests from the network no longer holds the model key, and the workers, which read untrusted text and call the model, can no longer post proposals or answer decisions.
+
+### What was built
+
+```mermaid
+flowchart LR
+    am["Alertmanager"] -->|"alerts, with the token"| agent
+
+    subgraph agent["sre-agent: 1 pod, always on<br/>identity sre/investigator, no model key"]
+        direction TB
+        webhook["webhook: alerts in"]
+        relay["relay: tells the workers (SQS, on AWS)"]
+        dec["decisions: records people's,<br/>posts proposals"]
+        ver["verifier: checks each fix"]
+        house["housekeeping, every minute:<br/>cleared alerts, expired proposals,<br/>work whose worker is gone"]
+    end
+
+    pg[("Postgres<br/>the record of all work")]
+
+    subgraph workers["sre-worker: 1 pod now, 1 to 4 from step 5<br/>identity sre/worker, holds the model key"]
+        direction TB
+        w["worker: investigates,<br/>carries on decided ones"]
+    end
+
+    bedrock["Bedrock"]
+    shop["the app (shop)"]
+
+    agent <--> pg
+    workers <--> pg
+    w --> bedrock
+    w -.->|"reads"| shop
+    ver -.->|"reads"| shop
+```
+
+| | Before | After |
+| --- | --- | --- |
+| Where investigations run | A thread in the `sre-agent` pod | `sre-worker` pods, started from the same image as the worker (`sre_agent/worker.py`) |
+| The rest | The same pod | `sre-agent` keeps the webhook, the relay, decisions, the verifier, and now all the housekeeping (`sre_agent/server.py`) |
+| Taking back work whose worker is gone | Each worker, between its investigations | The agent's housekeeping, every minute, on a connection that never runs an investigation, so it can check every worker's locks at any moment |
+| The Bedrock key | In the `sre-agent` pod | In the worker pods only. The pod that takes requests from the network has none |
+| Kubernetes rights | One identity, `sre/investigator`: read the app, post proposals, record decisions | The agent keeps `sre/investigator`. The workers get `sre/worker`: read the app, and nothing else |
+| AWS rights (on EKS, from step 11) | One role: the models, the database, send to and receive from the queue | The agent: the database, send to the queue. The workers: the database, receive from the queue, the models |
+| Stopping | The whole pod waited up to 240 s for its worker | Only worker pods wait 240 s. The agent's pod stops in seconds |
+
+**Who may do what in the cluster**, as the tests ask Kubernetes itself:
+
+| | The agent's pod (`sre/investigator`) | A worker (`sre/worker`) | The fixer (`sre/fixer`) |
+| --- | --- | --- | --- |
+| Read the app's pods, logs, events and deployments | yes | yes | deployments and their ReplicaSets only |
+| Change the app | no | no | patch deployments only |
+| Post proposals, record and answer decisions | yes | **no** | read decisions only |
+| Read Secrets, or anything where the programs run | no | no | no |
+| Hold the Bedrock key | **no** | yes | no |
+
+### The tests
+
+**1. One real fault, graded** (`evals/results/2026-12-17-1701.json`). The test suite released the bad version of the shop, approved the proposed fix only after its grading found it right, and followed it through the fixer and the verifier:
+
+```
+uv run evals bad-deploy --runs 1
+```
+
+| Time (UTC) | Pod | What it did |
+| --- | --- | --- |
+| 17:03:29.8 | `sre-agent` | received the alert and opened incident 288's |
+| 17:03:31.6 | `sre-worker` | took investigation 288 |
+| 17:03:43.5 | `sre-worker` | found the bad release in 12 s, with 3 similar past incidents as hints, and proposed a rollback |
+| 17:03:48.1 | `sre-agent` | recorded the approval, made in the cluster by the test suite |
+| 17:03:49.5 | `sre-worker` | carried the investigation on with the approval |
+| 17:03:50.1 | `sre-fixer` | rolled the shop back |
+| 17:05:44.0 | `sre-agent` | the verifier: resolved, the errors gone since 17:04:39, 50 s after the fix |
+
+Right cause, right fix, fix verified, no change without approval. 29.9 s from the alert starting to the proposal, against a target of 3 minutes, and $0.0018.
+
+**2. A short burst with two workers, one crashed and one stopped** (`loadtest-2026-12-17-1706`). 12 alerts over 20 seconds on three copies of the app:
+
+```
+kubectl --context kind-ai-sre -n sre scale deployment/sre-worker --replicas=2
+uv run loadtest burst --copies 3 --seconds 20 --crash-worker-at 12 --stop-worker-at 20
+```
+
+- All 12 answered within 50 s of the first alert, median 27 s. None lost, none twice, all 10 targets met. 1.7 cents.
+- **The crash.** One worker was killed at 17:06:48.4, half a second into investigation 290. The agent's housekeeping found the lock gone at 17:06:53.7: it marked 290 failed and queued it again as 297, which another worker answered at 17:07:07. The housekeeping happened to be due five seconds after the crash. It runs once a minute, so this can take up to 60 s.
+- **The stop.** The other worker was told to stop at 17:06:57.7, a third of a second into investigation 293. It finished 293 at 17:07:01.9, 4.2 s later, and only then closed. Kubernetes started a new worker in its place.
+
+**3. The tests.** 427 pass, 34 more than step 2:
+- 30 questions to the local cluster. The workers may read the app as the agent can, and may change nothing, read no Secrets, post no proposals and touch no decisions.
+- The agent's pod starts no worker and never makes a model client.
+- The worker's health page reports a stopped worker, and the worker needs no webhook token.
+- The agent's housekeeping takes back a crashed worker's investigation, round after round, and leaves a live one alone.
+
+With each protection removed in turn, the tests written for the housekeeping and for the agent's model client failed.
+
+### What step 3 found
+
+1. **One alert still goes straight through.** The worker took the work 1.8 s after the alert arrived, within its 2-second check of the database, and investigated it in 12 s. Incident memory works from the worker: finding similar past incidents needs the second model, which the worker reached with its own key.
+2. **Taking back a crashed worker's work now waits for the agent's minute.** That was 5 seconds here, by chance, and can be up to 60. At step 2, the restarted worker had done it in 1.5 s. A worker no longer does it, because on its own connection it would have to wait until it was between investigations, and KEDA would decide how often it ran.
+3. **The agent's pod stops in seconds.** Only the workers have an investigation to finish, so only they wait up to 240 s.
+4. **The workers' AWS role is written, not yet checked.** The Terraform gives the workers a role of their own and narrows the agent's, and `terraform validate` passes. IAM Access Analyzer couldn't be asked: the platform account's sign-in had expired. The policies are checked before step 11 applies them.
+5. **`/metrics` moved to step 4,** where Prometheus reads it and it can be tested with the dashboard.
+
+**Costs:** 1.9 cents of model calls, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 22 cents.

@@ -1,7 +1,7 @@
-# The programs that run on both clusters: the sample app, its traffic and alerts, the agent and the
-# fixer with their identities, and the objects through which people decide on fixes. Locally, `make shop`
-# and `make agent` apply these same files one by one, plus postgres.yaml. On AWS, deploy/aws/kubernetes
-# builds on this list and changes only what differs.
+# The programs that run on both clusters: the sample app, its traffic and alerts, the agent, its workers
+# and the fixer with their identities, and the objects through which people decide on fixes. Locally,
+# `make shop` and `make agent` apply these same files one by one, plus postgres.yaml. On AWS,
+# deploy/aws/kubernetes builds on this list and changes only what differs.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -12,4 +12,5 @@ resources:
   - agent/permissions.yaml
   - agent/approvals.yaml
   - agent/agent.yaml
+  - agent/worker.yaml
   - agent/fixer.yaml

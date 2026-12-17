@@ -471,10 +471,11 @@ def recover(connection: Connection) -> int:
     """Fail investigations whose worker stopped before finishing them, and queue them again if they have
     attempts left. Returns how many.
 
-    Safe with many workers, and run by each of them every minute. A worker's connection holds the lock
-    of the investigation it runs, and Postgres lets go of it when the connection ends, however the worker
-    stopped. So an investigation whose lock can be taken has no worker. Call this between investigations,
-    on a connection that holds none: a connection can always take a lock it already holds."""
+    Safe while any number of workers run. The agent's housekeeping runs it every minute. A worker's
+    connection holds the lock of the investigation it runs, and Postgres lets go of it when the connection
+    ends, however the worker stopped. So an investigation whose lock can be taken has no worker. Call this
+    on a connection that runs no investigation, as the housekeeping's own does: a connection can always
+    take a lock it already holds."""
     recovered = 0
     rows = connection.execute(
         "SELECT id FROM investigations WHERE status = 'running' AND triggered_by = 'alert' ORDER BY id"

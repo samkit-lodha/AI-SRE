@@ -2,6 +2,43 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4, step 3: the worker split out
+
+The investigations moved out of the agent's pod into worker pods of their own. Everything else stayed in the agent's pod.
+
+**What changed**
+
+- **Two programs from one image.** `sre_agent/worker.py` is the worker: it investigates and carries on decided investigations, and its only page is `/healthz`. `sre_agent/server.py` keeps the webhook, the relay, decisions, the verifier, and now all the once-a-minute housekeeping, on a database connection of its own (decision 39).
+- **A deployment for the workers, `sre-worker`** (`deploy/local/agent/worker.yaml`). It sets no replica count, so KEDA can set it from step 5. It waits up to 240 s on stop. The agent's pod no longer needs to.
+- **The Bedrock key goes to the workers alone.** The agent's pod has no AWS variables at all on the Mac.
+- **A Kubernetes identity for the workers, `sre/worker`:** read the app, nothing else. The agent's `sre/investigator` keeps posting proposals and recording decisions.
+- **On AWS, written for step 11:** a role for the workers, `ai-sre-worker`, with the models and receiving from the queue. The agent's role may now only send to the queue. The EKS overlay and `deploy/aws/deploy.sh` know the new deployment.
+- **`make agent`** deploys and waits for the workers too.
+- **Docs:** `docs/scale.md` (section 17), decision 39, notes in the guide and in `docs/aws.md`.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 427 pass, 34 new: 30 questions to the cluster about the workers' rights; the agent's pod starts no worker and makes no model client; the worker's health page; the agent's housekeeping takes back a crashed worker's work and leaves a live one alone |
+| The tests catch the faults | With the housekeeping's take-back removed, and with a model client made in the agent's pod, the tests written for them failed |
+| `ruff check`, `ruff format --check`, `terraform fmt`, `terraform validate` | Clean |
+| The EKS files | `kubectl kustomize` renders the workers with their identity, the key, IAM sign-in to the database and the 240 s wait, and the agent without the key |
+| `make agent` | The workers started as `sre/worker` with the key. The agent started as `sre/investigator` with no AWS variables |
+| One real fault, graded (`2026-12-17-1701`) | The bad release: right cause, right fix, verified resolved. Each step in the pod meant for it. 29.9 s from alert to proposal. $0.0018 |
+| Burst of 12 with two workers (`loadtest-2026-12-17-1706`) | 12 of 12 within 50 s, none lost or twice. A crashed worker's investigation was taken back by the agent's housekeeping 5 s after the crash. A stopped worker finished its investigation 4.2 s after the signal. All 10 targets met. 1.7 cents |
+
+**Failures and surprises**
+
+- **Taking back a crashed worker's work can now take up to a minute,** since only the agent's housekeeping does it. This time it was due 5 s after the crash.
+- **The workers' AWS policies weren't checked with IAM Access Analyzer:** the platform account's sign-in had expired. They are checked before step 11 applies them.
+- **`/metrics` moved to step 4,** where it can be tested with Prometheus and the dashboard.
+- **A test variable named `worker`** hid the new module of the same name. Ruff caught it.
+
+**Costs**
+
+1.9 cents of model calls, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 22 cents.
+
 ## 2026-12-17: Phase 4, step 2: safe with many workers
 
 Workers can now run side by side. The worker doesn't have a deployment of its own until step 3, so the test ran three copies of the whole agent pod, then went back to one.

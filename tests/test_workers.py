@@ -1,6 +1,6 @@
-"""Many workers at once (docs/scale.md, step 2). Each worker has its own database connection, as each pod
-will, and the tests race them against each other on a real database. They are skipped if it isn't
-reachable."""
+"""Many workers at once (docs/scale.md, steps 2 and 3). Each worker has its own database connection, as
+each pod does, and the tests race them against each other on a real database. They are skipped if it
+isn't reachable."""
 
 import threading
 import time
@@ -8,7 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from sre_agent import db, outbox, server, store
+from sre_agent import db, model, outbox, server, store, worker
 from sre_agent.agent import Investigation
 from sre_agent.alerts import parse
 from sre_agent.model import ModelBusy
@@ -94,8 +94,8 @@ def test_racing_workers_keep_to_the_hourly_limit(connection, settings):
 def test_work_whose_worker_is_gone_is_taken_back_and_live_work_is_left_alone(connection, settings):
     queue_alerts(connection, 3)
     live, crashed, cut_off = (db.connect(settings) for _ in range(3))
-    for worker in (live, crashed, cut_off):
-        worker.autocommit = True
+    for each in (live, crashed, cut_off):
+        each.autocommit = True
     running = store.take_job(live, "m", 20)
     store.take_job(crashed, "m", 20)
     store.take_job(cut_off, "m", 20)
@@ -137,7 +137,7 @@ def test_the_worker_lets_go_of_each_investigation_it_finishes_or_fails(connectio
     with db.connect(settings) as other:
         other.autocommit = True
         for _ in range(2):
-            assert server.work_once(connection, agent, settings) is True
+            assert worker.work_once(connection, agent, settings) is True
         for investigation_id, status in connection.execute("SELECT id, status FROM investigations"):
             assert lock_is_free(other, investigation_id), status
 
@@ -156,7 +156,7 @@ def test_racing_workers_carry_out_each_decision_once(connection, settings):
 
     def carry_on_all(worker_connection, number: int) -> list[str]:
         agent = FakeAgent()
-        while server.carry_on_once(worker_connection, agent):
+        while worker.carry_on_once(worker_connection, agent):
             pass
         return [thread for thread, _ in agent.resumed]
 
@@ -189,10 +189,10 @@ def test_work_turned_away_by_bedrock_goes_back_in_the_queue_without_using_an_att
     store.receive(connection, parse(payload()))
     waits = Waits()
     for _ in range(4):
-        assert server.work_once(connection, agent, settings, stopping=waits) is True
+        assert worker.work_once(connection, agent, settings, stopping=waits) is True
     assert statuses(connection) == ["throttled", "throttled", "failed", "inconclusive"]
     # The worker waits after each time Bedrock turned it away, and only then.
-    assert waits.waited == [server.BUSY_SECONDS] * 2
+    assert waits.waited == [worker.BUSY_SECONDS] * 2
 
 
 def test_work_turned_away_too_often_counts_as_failed(connection, settings, monkeypatch):
@@ -201,7 +201,7 @@ def test_work_turned_away_too_often_counts_as_failed(connection, settings, monke
     agent = FakeAgent(busy, busy, busy)
     store.receive(connection, parse(payload()))
     for _ in range(3):
-        server.work_once(connection, agent, settings)
+        worker.work_once(connection, agent, settings)
     assert statuses(connection) == ["throttled", "failed", "failed"]
 
 
@@ -234,15 +234,14 @@ class StopsMidway(FakeAgent):
 def test_a_worker_told_to_stop_finishes_its_investigation_and_takes_no_more(
     connection, settings, monkeypatch
 ):
-    monkeypatch.setattr(server, "sync_alerts", lambda connection, settings: None)  # no Alertmanager here
     queue_alerts(connection, 2)
     stopping = threading.Event()
     agent = StopsMidway(stopping, Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1))
-    server.serve(connection, agent, settings, outbox.NoQueue(), stopping)
+    worker.serve(connection, agent, settings, outbox.NoQueue(), stopping)
     assert statuses(connection) == ["inconclusive", "queued"]
 
 
-def test_the_service_waits_for_the_worker_before_it_stops(settings, monkeypatch):
+def test_the_worker_s_pod_waits_for_its_investigation_before_it_stops(settings, monkeypatch):
     done = threading.Event()
 
     def busy_worker(settings, stopping, queue):
@@ -250,12 +249,71 @@ def test_the_service_waits_for_the_worker_before_it_stops(settings, monkeypatch)
         time.sleep(0.5)  # finishing its investigation
         done.set()
 
-    monkeypatch.setattr(server, "work", busy_worker)
-    monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
-    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
-    with TestClient(server.create_app(settings)):
+    monkeypatch.setattr(worker, "work", busy_worker)
+    with TestClient(worker.create_app(settings)):
         pass
     assert done.is_set()
+
+
+def test_the_worker_s_health_page_says_when_the_worker_has_stopped(settings, monkeypatch):
+    monkeypatch.setattr(worker, "work", lambda settings, stopping, queue: None)  # ends at once
+    with TestClient(worker.create_app(settings)) as client:
+        for _ in range(50):
+            if client.get("/healthz").status_code == 503:
+                break
+            time.sleep(0.05)
+        assert client.get("/healthz").json() == {"detail": "stopped: worker"}
+
+
+def test_the_worker_needs_no_webhook_token(settings, monkeypatch):
+    """Only the agent's pod receives alerts, so only it holds the token Alertmanager shows."""
+    monkeypatch.setattr(worker, "work", lambda settings, stopping, queue: stopping.wait())
+    with TestClient(worker.create_app(settings.model_copy(update={"webhook_token": None}))) as client:
+        assert client.get("/healthz").status_code == 200
+
+
+def test_the_agent_s_pod_runs_no_worker_and_never_makes_a_model_client(settings, monkeypatch):
+    """So it needs no Bedrock key (docs/scale.md, step 3)."""
+
+    def no_model(*args, **kwargs):
+        pytest.fail("the agent's pod made a model client")
+
+    monkeypatch.setattr(model.BedrockModel, "__init__", no_model)
+    monkeypatch.setattr(model.TitanEmbedder, "__init__", no_model)
+    monkeypatch.setattr(worker, "work", lambda *args: pytest.fail("the agent's pod started a worker"))
+    monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
+    with TestClient(server.create_app(settings)) as client:
+        assert client.get("/healthz").status_code == 200
+
+
+def test_the_agent_s_housekeeping_takes_back_work_whose_worker_is_gone(connection, settings, monkeypatch):
+    """The housekeeping runs at once and then every minute, on a connection of its own, so it takes back
+    a crashed worker's investigation while another worker's live one goes on."""
+    monkeypatch.setattr(server, "sync_alerts", lambda connection, settings: None)  # no Alertmanager here
+    monkeypatch.setattr(server, "SYNC_SECONDS", 0.05)
+    queue_alerts(connection, 2)
+    live = db.connect(settings)
+    live.autocommit = True
+    running = store.take_job(live, "m", 20)
+    with db.connect(settings) as crashed:
+        crashed.autocommit = True
+        store.take_job(crashed, "m", 20)
+    stopping = threading.Event()
+    housekeeping = threading.Thread(target=server.keep_house, args=(settings, stopping), daemon=True)
+    housekeeping.start()
+    for _ in range(100):
+        if "failed" in statuses(connection):
+            break
+        time.sleep(0.05)
+    time.sleep(0.2)  # a few more rounds, which must leave the live one alone
+    stopping.set()
+    housekeeping.join(5)
+    assert not housekeeping.is_alive()
+    assert statuses(connection) == ["running", "failed", "queued"]
+    finished(live, running)
+    live.close()
 
 
 @pytest.mark.parametrize("failing", ["UPDATE investigations SET status = 'running'", "SELECT fingerprint"])

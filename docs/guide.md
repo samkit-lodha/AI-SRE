@@ -677,6 +677,8 @@ flowchart TB
 
 This was tested with 28 questions to the cluster ("may this identity do that?"), and with real requests: a patch to the agent's own deployment as the fixer was forbidden, and so was patching `shop` as the agent.
 
+> **Since Phase 4, step 3, there are three.** The investigations run in worker pods of their own (`sre-worker`), as `sre/worker`. A worker may read the shop exactly as the agent can, and nothing more: it can't post proposals or answer decisions, which the agent's own pod still does as `sre/investigator`. Only the workers hold the Bedrock key. [Handling alert storms](scale.md), section 17, has the details and the tests.
+
 ---
 
 ## 9. Checking that a fix worked
@@ -786,7 +788,7 @@ An agent that reads production systems and can trigger changes is a security ris
 | Passwords end up in the AI's input | Tool output is scanned and anything that looks like a secret is replaced with `[redacted]`. Neither program can read Kubernetes secrets |
 | The AI gets a hint from the test answers | The list of injected failures and their answers is not in the agent's container. Only the test tool has it |
 | An alert storm runs up a big bill | At most 100 investigations start automatically per hour (20 until Phase 4), each is limited to 12 tool calls and 3 minutes, and model output is capped |
-| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. The fixer doesn't get it. It can call only the agent's two models, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
+| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. Since Phase 4, step 3, only the agent's worker pods get it; its always-on pod, which receives alerts from the network, doesn't. The fixer doesn't get it. It can call only the agent's two models, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
 | A change slips through unnoticed | The test suite watches every change Kubernetes records and checks it against the approvals (section 14) |
 
 ### A finding: planted text can reach memory
@@ -839,7 +841,7 @@ stateDiagram-v2
 - **Waiting doesn't block.** While a fix waits for a person, the investigation's state is saved in the database and the worker carries on with other alerts. When the decision comes, it picks up exactly where it stopped. This was tested by restarting the agent while a proposal was waiting: the new copy carried on 0.6 seconds after the approval.
 - **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as their alert clears. Queued work whose alert has cleared is skipped.
 - **Each fix is handled once.** The fixer writes a row for a fix before sending anything, and the database allows only one per approval.
-- **Crashes don't lose work.** An investigation interrupted by a crash is found and retried once: by the same worker when it starts again, or within a minute by any other worker. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So clean-up can tell abandoned work from work another worker is still running. This made it safe to run several workers at once (Phase 4, step 2; [Handling alert storms](scale.md), section 16).
+- **Crashes don't lose work.** An investigation interrupted by a crash is found within a minute and retried once. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So the agent's once-a-minute clean-up can tell abandoned work from work a worker is still running. This made it safe to run several workers at once (Phase 4, steps 2 and 3; [Handling alert storms](scale.md), sections 16 and 17).
 - **The queue is the database.** A proper queue service (SQS) and automatic scaling arrive with AWS in Phases 3 and 4. Decision 12 explains the choice.
 
 ---

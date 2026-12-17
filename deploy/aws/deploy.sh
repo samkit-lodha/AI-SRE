@@ -5,7 +5,7 @@
 #   1. Settings: the database's address and certificate, and the queue, from Terraform's outputs, and the
 #      Bedrock key from .env.
 #   2. The database: a one-off job, signed in as the administrator, migrates and sets each user's rights.
-#   3. The app, its traffic and alerts, the agent and the fixer, from the registry's images.
+#   3. The app, its traffic and alerts, the agent, its workers and the fixer, from the registry's images.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -125,7 +125,7 @@ if [ "$(k -n sre get job database-setup -o jsonpath='{.status.succeeded}')" != "
   exit 1
 fi
 
-echo "== The app, its traffic and alerts, the agent and the fixer"
+echo "== The app, its traffic and alerts, the agent, its workers and the fixer"
 # A kustomization that adds the registry's address to the images. It refers to the overlay by a
 # relative path, as kustomize requires.
 build=$(cd "$(mktemp -d)" && pwd -P)
@@ -143,9 +143,10 @@ images:
 EOF
 k kustomize "$build" | k apply -f -
 # Settings in ConfigMaps don't restart pods on their own.
-k -n sre rollout restart deployment/sre-agent deployment/sre-fixer
+k -n sre rollout restart deployment/sre-agent deployment/sre-worker deployment/sre-fixer
 k -n shop rollout status deployment/shop --timeout=300s
 k -n traffic rollout status deployment/loadgen --timeout=300s
 k -n sre rollout status deployment/sre-agent --timeout=300s
+k -n sre rollout status deployment/sre-worker --timeout=300s
 k -n sre rollout status deployment/sre-fixer --timeout=300s
 echo "Deployed. The agent runs $image."

@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi.testclient import TestClient
 from test_queue import INCONCLUSIVE, FakeAgent, payload, statuses
 
-from sre_agent import db, outbox, server, store
+from sre_agent import db, outbox, server, store, worker
 from sre_agent.agent import Investigation
 from sre_agent.alerts import parse
 
@@ -245,7 +245,7 @@ def test_a_message_brings_the_most_urgent_work_not_the_one_it_names(connection, 
     fake = FakeSqs()
     queue = outbox.SqsQueue(URL, fake)
     agent = FakeAgent(DONE)
-    assert server.work_once(connection, agent, settings, queue, outbox.Message("r1", 1)) is True
+    assert worker.work_once(connection, agent, settings, queue, outbox.Message("r1", 1)) is True
     assert statuses(connection) == ["queued", "inconclusive"]
     assert fake.deleted == ["r1"]
 
@@ -253,7 +253,7 @@ def test_a_message_brings_the_most_urgent_work_not_the_one_it_names(connection, 
 def test_a_repeated_message_finds_nothing_and_is_deleted(connection, settings):
     fake = FakeSqs()
     assert (
-        server.work_once(
+        worker.work_once(
             connection, FakeAgent(), settings, outbox.SqsQueue(URL, fake), outbox.Message("r2", 1)
         )
         is False
@@ -266,7 +266,7 @@ def test_the_hourly_limit_deletes_the_message_but_keeps_the_work(connection, set
     fake = FakeSqs()
     limited = settings.model_copy(update={"max_investigations_per_hour": 0})
     assert (
-        server.work_once(
+        worker.work_once(
             connection, FakeAgent(), limited, outbox.SqsQueue(URL, fake), outbox.Message("r1", 1)
         )
         is False
@@ -295,19 +295,18 @@ class ScriptedQueue:
 
 @pytest.fixture
 def run_worker(monkeypatch, settings):
-    """Runs the real worker loop with a fake agent, and no calls to Bedrock or Alertmanager."""
+    """Runs the real worker loop with a fake agent, and no calls to Bedrock."""
 
     def run(agent, *deliveries) -> ScriptedQueue:
-        monkeypatch.setattr(server, "BedrockModel", lambda model_id: agent.model)
-        monkeypatch.setattr(server, "TitanEmbedder", lambda model_id: None)
-        monkeypatch.setattr(server, "open_sources", lambda settings: None)
-        monkeypatch.setattr(server, "FixProposer", lambda model, sources: None)
-        monkeypatch.setattr(server, "Memory", lambda embedder, connection: None)
-        monkeypatch.setattr(server, "Agent", lambda *args, **kwargs: agent)
-        monkeypatch.setattr(server, "sync_alerts", lambda connection, settings: None)
+        monkeypatch.setattr(worker, "BedrockModel", lambda model_id: agent.model)
+        monkeypatch.setattr(worker, "TitanEmbedder", lambda model_id: None)
+        monkeypatch.setattr(worker, "open_sources", lambda settings: None)
+        monkeypatch.setattr(worker, "FixProposer", lambda model, sources: None)
+        monkeypatch.setattr(worker, "Memory", lambda embedder, connection: None)
+        monkeypatch.setattr(worker, "Agent", lambda *args, **kwargs: agent)
         stopping = threading.Event()
         queue = ScriptedQueue(stopping, *deliveries)
-        server.work(settings, stopping, queue)
+        worker.work(settings, stopping, queue)
         return queue
 
     return run
@@ -329,7 +328,7 @@ def test_with_sqs_a_message_starts_the_next_investigation_at_once(connection, ru
 
 
 def test_the_service_starts_a_relay_only_with_sqs(connection, settings, monkeypatch):
-    monkeypatch.setattr(server, "work", lambda settings, stopping, queue: stopping.wait())
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
     monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
     relayed = []

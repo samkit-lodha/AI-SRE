@@ -2,8 +2,10 @@
 # Pod Identity. A pod running as one of these Kubernetes service accounts gets temporary credentials
 # for its role from the node's Pod Identity agent. No keys are stored anywhere.
 #
-#   agent (service account sre/investigator)   call the 2 Bedrock models; sign in to the database as sre_agent;
-#                                              send to and receive from the investigations queue
+#   agent (service account sre/investigator)   sign in to the database as sre_agent; send to the
+#                                              investigations queue
+#   worker (service account sre/worker)        sign in to the database as sre_agent; receive from and
+#                                              delete from the investigations queue; call the 2 Bedrock models
 #   fixer (service account sre/fixer)          sign in to the database as sre_fixer; nothing else
 #
 # Every other pod gets no AWS credentials at all: the nodes' metadata service doesn't answer pods
@@ -12,8 +14,9 @@
 locals {
   workload_namespace = "sre"
   workloads = {
-    agent = { service_account = "investigator", database_user = "sre_agent" }
-    fixer = { service_account = "fixer", database_user = "sre_fixer" }
+    agent  = { service_account = "investigator", database_user = "sre_agent" }
+    worker = { service_account = "worker", database_user = "sre_agent" }
+    fixer  = { service_account = "fixer", database_user = "sre_fixer" }
   }
 }
 
@@ -73,26 +76,27 @@ resource "aws_iam_role_policy" "database" {
   policy   = data.aws_iam_policy_document.database[each.key].json
 }
 
-# The agent's language and embedding models, and nothing else on Bedrock. InvokeModel also covers the
-# Converse API, which the agent uses for the language model.
-data "aws_iam_policy_document" "agent_models" {
+# The language and embedding models, and nothing else on Bedrock, for the workers alone: only they
+# investigate. InvokeModel also covers the Converse API, which they use for the language model.
+data "aws_iam_policy_document" "worker_models" {
   statement {
     actions   = ["bedrock:InvokeModel"]
     resources = [for id in var.agent_model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
   }
 }
 
-resource "aws_iam_role_policy" "agent_models" {
+resource "aws_iam_role_policy" "worker_models" {
   name   = "invoke-agent-models"
-  role   = aws_iam_role.workload["agent"].id
-  policy = data.aws_iam_policy_document.agent_models.json
+  role   = aws_iam_role.workload["worker"].id
+  policy = data.aws_iam_policy_document.worker_models.json
 }
 
-# The agent's service both sends to the queue (its relay announces queued investigations) and receives
-# from it (its worker). Nothing else: it can't purge the queue, change it or read the dead letters.
+# The agent only sends to the queue: its relay announces queued investigations. The workers only
+# receive and delete: each message wakes one of them. Neither can purge the queue, change it or read the
+# dead letters.
 data "aws_iam_policy_document" "agent_queue" {
   statement {
-    actions   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage"]
+    actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.investigations.arn]
   }
 }
@@ -101,6 +105,19 @@ resource "aws_iam_role_policy" "agent_queue" {
   name   = "investigations-queue"
   role   = aws_iam_role.workload["agent"].id
   policy = data.aws_iam_policy_document.agent_queue.json
+}
+
+data "aws_iam_policy_document" "worker_queue" {
+  statement {
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+    resources = [aws_sqs_queue.investigations.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "worker_queue" {
+  name   = "investigations-queue"
+  role   = aws_iam_role.workload["worker"].id
+  policy = data.aws_iam_policy_document.worker_queue.json
 }
 
 resource "aws_eks_pod_identity_association" "workload" {

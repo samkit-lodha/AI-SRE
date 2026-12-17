@@ -607,6 +607,8 @@ Every cell was checked from a real pod (section 14).
 
 The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
 
+> **Changed in Phase 4, step 3, to be applied and checked on EKS at step 11.** The investigations moved to worker pods of their own, so there is a third identity: `sre/worker`, with the role `ai-sre-worker`. The models, and receiving from the queue, move to it. The agent keeps its database sign-in and may only send to the queue. Both sign in to the database as `sre_agent`. The Bedrock key's Secret goes to the workers alone ([Handling alert storms](scale.md), section 17).
+
 ### How a pod gets its identity
 
 ```mermaid

@@ -1,0 +1,73 @@
+# The workers: they investigate queued alerts and carry on investigations once a person has decided
+# (sre_agent/worker.py). The same image as the agent, started as the worker. Several can run at once
+# (docs/scale.md, step 2).
+#
+# Only the workers call the models, so only they get the Bedrock key. Their identity, `worker`, may only
+# read the app (permissions.yaml): it can't post proposals or answer decisions, as the agent's pod does.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sre-worker
+  namespace: sre
+spec:
+  # No replica count here, so applying this file never undoes a change in how many run. Kubernetes starts
+  # one, and from step 5 KEDA sets how many (docs/scale.md).
+  selector:
+    matchLabels:
+      app: sre-worker
+  template:
+    metadata:
+      labels:
+        app: sre-worker
+    spec:
+      serviceAccountName: worker
+      # Told to stop, a worker finishes the investigation it has: at most 180 s, plus the proposal call.
+      terminationGracePeriodSeconds: 240
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sre-worker
+          image: sre-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: [uvicorn, --factory, sre_agent.worker:create_app, --host, 0.0.0.0, --port, "8000"]
+          env:
+            - name: SRE_DATABASE_URL
+              value: postgresql://sre:local-only@postgres/sre
+            - name: SRE_PROMETHEUS_URL
+              value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+            # Recorded on each investigation the worker takes.
+            - name: SRE_WORKER_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - secretRef:
+                name: bedrock
+          # Only for Kubernetes' checks: there is no Service, so nothing else calls the worker.
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+            failureThreshold: 4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              memory: 512Mi

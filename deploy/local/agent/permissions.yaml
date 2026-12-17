@@ -1,7 +1,11 @@
-# Two identities, one for each program.
+# An identity for each program.
 #
-# The investigator (the agent) can read workloads, events and logs in the shop namespace, and nothing
-# else: no changes, no Secrets, no ConfigMaps and no other namespaces.
+# The investigator (the agent's own pod, sre-agent) can read workloads, events and logs in the shop
+# namespace, and nothing else: no changes, no Secrets, no ConfigMaps and no other namespaces. It reads
+# them to verify fixes. It also posts proposals and records decisions (approvals.yaml).
+#
+# The worker (the sre-worker pods) runs the investigations, so it may read the same, and nothing more. It
+# can't post proposals or answer decisions: it only reads the app, as its tools do.
 #
 # The fixer can change deployments in the shop namespace, and read their ReplicaSets, which hold the
 # earlier versions a rollback returns to. It can't create or delete anything, read logs, Secrets or
@@ -38,6 +42,27 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: investigator
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: investigator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker
+  namespace: sre
+---
+# The same read-only role as the investigator's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: worker
+  namespace: shop
+subjects:
+  - kind: ServiceAccount
+    name: worker
     namespace: sre
 roleRef:
   apiGroup: rbac.authorization.k8s.io
