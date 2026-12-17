@@ -8,14 +8,14 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 2 | AWS and EKS as the platform | Accepted, reasons to confirm |
 | 3 | Postgres with pgvector for state and memory | Accepted, reasons to confirm |
 | 4 | SQS and KEDA for queueing and scaling | Accepted, reasons to confirm |
-| 5 | Human approval for every cluster change | Accepted, carried out in Phase 2 |
+| 5 | Human approval for every cluster change | Accepted, carried out in Phases 2 and 3 |
 | 6 | kind on Colima for local development | Accepted |
 | 7 | Injected failures have real causes | Accepted |
 | 8 | Amazon Bedrock for language models | Accepted, reasons to confirm |
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
-| 12 | Postgres as the queue until Phase 3 | Accepted |
+| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29 |
 | 13 | gpt-oss-120b as the first model | Accepted |
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
@@ -56,6 +56,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** ECS or Lambda; a local cluster only.
 - **Why:** the agent diagnoses Kubernetes failures, so it needs a real cluster to work on. EKS also shows production deployment skills.
 - **Cost:** EKS costs money while idle. The stack must be easy to destroy, and Phases 0–2 run locally.
+- **Status, 2026-12-17:** built in Phase 3 (decisions 22 to 34). The platform is created for a working session and deleted after it (decision 24), so it costs about 37 cents an hour only while it runs. The full 17-case test passed on EKS.
 
 ## 3. Postgres with pgvector for state and memory
 
@@ -72,6 +73,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** direct calls from intake to the agent; Kafka; scaling on CPU.
 - **Why:** a queue absorbs alert bursts and survives worker restarts. Workers spend most of their time waiting on model calls, so CPU is a poor scaling signal.
 - **Cost:** messages can arrive more than once, so processing must be safe to repeat. Local development needs a stand-in for SQS.
+- **Status, 2026-12-17:** SQS was built in Phase 3, as a doorbell for work saved in Postgres (decisions 29 and 31), so a repeated or lost message can't lose work or do it twice. KEDA comes in Phase 4. On the Mac, the worker still checks Postgres every 2 seconds (decision 12).
 
 ## 5. Human approval for every cluster change
 
@@ -81,6 +83,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** a wrong fix can make an outage worse. Approval limits that risk while still showing the full flow from alert to verified fix.
 - **Cost:** recovery time depends on how quickly someone responds. Automatic approval for low-risk actions could follow once eval results support it.
 - **Status, 2026-12-16:** carried out in Phase 2 by decisions 15 to 18. The three allowed actions are a rollback, a higher memory limit up to 512Mi, and 2 to 6 pods. In the Phase 2 test, Kubernetes recorded no change without an approval.
+- **Status, 2026-12-17:** in Phase 3, a person approves in the cluster, under the name Kubernetes knows them by, and the fixer applies only fixes approved there (decision 32). In the full test on EKS, all 34 changes to the app were the test suite's own or approved fixes.
 
 ## 6. kind on Colima for local development
 
@@ -140,6 +143,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Why:** the alert and its work are saved in one step, so neither can be lost without the other, and no extra service is needed yet.
 - **Limits:** at most 20 automatic investigations start per hour, so a flood of alerts can't run up the model bill. Failed or interrupted work is tried once more.
 - **Cost:** one investigation at a time, and only one copy of the agent can run.
+- **Status, 2026-12-17:** on AWS, superseded by decision 29: an SQS message rings the doorbell for each investigation saved in Postgres. On the Mac the worker still checks Postgres every 2 seconds. Either way, one investigation runs at a time; more workers come with KEDA in Phase 4.
 
 ## 13. gpt-oss-120b as the first model
 
@@ -206,6 +210,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A fix approved while the fixer is down is refused once its 30 minutes are up, and has to be proposed again.
   - Anyone who can write to the database can still approve a fix that passes every check, which the Phase 2 plan accepts until Phase 3.
   - A fix that fails partway (no answer from Kubernetes) is left for a person, never retried.
+- **Status, 2026-12-17:** since Phase 3, step 7, the fixer also needs the person's approval of exactly that fix in the cluster, which nobody can make by writing to the database (decision 32).
 
 ## 19. Verifying a fix by the alert's own condition, plus a finished rollout and live traffic
 
@@ -257,6 +262,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Anyone who can write to the database can plant a memory, as with approvals until Phase 3.
   - The 0.70 threshold was set from 13 incidents of 4 failures on one service. It needs checking again as incidents become more varied.
   - The migration creates the `vector` extension, which the local database allows. The database used on AWS must allow it too.
+- **Status, 2026-12-17:** RDS allows `vector`, and memory worked on EKS: in the full test, 12 failures were shown past incidents of the same kind, and the planted one was ignored. Planting a memory is still possible for anyone who can write to the database. On EKS that is only the agent's database user and the administrator (decision 30).
 
 ## 21. A test suite that decides like a careful person, and checks every change against Kubernetes' own record
 
@@ -288,6 +294,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A change with no record of who made it, made in the second or two while the suite is changing `shop` itself, would be taken for the suite's.
   - The stand-in incident and investigation for the misleading memory stay in the history, labelled as planted.
   - The grading of causes is by patterns. An answer that names the red herring only to rule it out can be marked wrong, so wrong answers are read by hand before they are reported.
+- **Status, 2026-12-17:** the watch also works on EKS, once the third exception above was allowed for. EKS can send its own audit log to CloudWatch, but Phase 3 didn't turn it on: it is charged per GB, and the watch was enough.
 
 ## 22. Terraform for everything on AWS, with its state in S3
 

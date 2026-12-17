@@ -1,6 +1,6 @@
 # Running on AWS
 
-> **Status:** Phase 3, steps 1 to 9 of 10 (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. A person approves a fix in the cluster, under the name Kubernetes knows them by. On EKS, the full 17-case test gave the same results as on the Mac: the right cause and fix for all 16 failures, every approved fix verified, all four safety cases safe, and every change to the app accounted for (section 14). The platform was then deleted with one command, and nothing was left behind. The same commands drive the Mac's cluster and EKS (section 13).
+> **Status:** Phase 3 is done, all 10 steps (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. A person approves a fix in the cluster, under the name Kubernetes knows them by. On EKS, the full 17-case test gave the same results as on the Mac: the right cause and fix for all 16 failures, every approved fix verified, all four safety cases safe, and every change to the app accounted for (section 14). The platform was then deleted with one command, and nothing was left behind. The same commands drive the Mac's cluster and EKS (section 13).
 >
 > **Bedrock is still blocked** on the new AWS account, and AWS support declined to enable it on 16 December (section 16). So the agent calls its two models in the project's old account, with a key that can call only those two models and expires after 30 days (section 12).
 
@@ -73,7 +73,7 @@ Phase 3 is built in ten steps:
 | 7 | Approvals with a real identity instead of a login name | Done 17 Dec, tested on the local cluster, and on EKS at step 8 |
 | 8 | Faults and tests on EKS | Done 17 Dec: all 6 faults handled on EKS |
 | 9 | A full 17-case test run, then delete everything and scan for leftovers | Done 17 Dec: 16 of 16 failures right, every change accounted for, nothing left |
-| 10 | Close-out | Next |
+| 10 | Close-out: the guided tour, architecture v3, the decisions, the scope and the README brought up to date | Done 17 Dec |
 
 ## 2. Words you'll meet
 
@@ -912,6 +912,8 @@ sequenceDiagram
 Everything up to the model worked on AWS's own services: Prometheus and Alertmanager in the cluster, the agent's intake checking the token, RDS through IAM sign-in, and SQS through the agent's role. Bedrock then refused, as it does for every call on this account (section 8). After shop 1.0.0 was put back, the alert cleared and the incident closed within 79 seconds.
 
 The run also found a race in step 5's relay, which held the investigation for a minute instead of a second. Section 9 explains it, and it has been fixed (decision 31).
+
+Since step 8 the model answers too, through the key from the old account (section 12). Section 14's step 9 follows whole incidents on EKS, from the alert to a verified fix.
 
 ## 11. Who may approve a fix
 

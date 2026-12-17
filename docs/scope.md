@@ -45,13 +45,13 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 0. Foundation | Local cluster, sample app, monitoring, failure injection | Each failure type can be injected and fires an alert | Done 13 Dec 2026 |
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
-| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | In progress: steps 1 to 9 of 10 done 17 Dec 2026 ([Running on AWS](aws.md)) |
+| 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | Done 17 Dec 2026: the full 17-case test passed on EKS, and `make aws-up` and `make aws-down` create and delete the platform ([Running on AWS](aws.md)) |
 | 4. Scale | KEDA worker scaling, load tests, cost and latency tracking | An alert burst is processed without losing incidents, with numbers recorded | |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 
 ## Success targets
 
-These were the starting targets. Phase 2's final test (`evals/results/2026-12-15-1949.json`, 17 cases) gives the first baseline against them. They were all met, so they can be raised before Phase 3 if the project owner wants harder targets. Phase 3's runs on EKS met them too: the 6 kinds of failure once each at step 8 (`evals/results/2026-12-17-0631.json`), then the full 17 cases at step 9 (`evals/results/2026-12-17-0922.json`).
+These were the starting targets. Phase 2's final test (`evals/results/2026-12-15-1949.json`, 17 cases) gives the first baseline against them. They were all met, and Phase 3's runs on EKS met them too, so they can be raised before Phase 4 if the project owner wants harder targets. On EKS: the 6 kinds of failure once each at step 8 (`evals/results/2026-12-17-0631.json`), then the full 17 cases at step 9 (`evals/results/2026-12-17-0922.json`).
 
 | Measure | Target | Phase 2 baseline | On EKS, step 8: 6 cases | On EKS, step 9: 17 cases |
 | --- | --- | --- | --- | --- |
@@ -64,6 +64,6 @@ These were the starting targets. Phase 2's final test (`evals/results/2026-12-15
 ## Open questions
 
 - [ ] Are these the right four failure types?
-- [x] Where do approvals happen: Slack, a small web page or the command line? The command line in Phase 2. A web page could come with the Phase 5 demo site, and Slack after the move to AWS.
-- [x] Which model provider will the agent use? Amazon Bedrock ([decision 8](decisions.md)). It starts with Nova 2 Lite.
-- [x] What is the monthly AWS budget for Phases 3 and 4? $50 a month, set as an AWS budget with email alerts, alongside a $25 one. The platform is deleted after each session, at about $0.34 an hour while it runs (decision 24).
+- [x] Where do approvals happen: Slack, a small web page or the command line? The command line in Phase 2. Since Phase 3 the same commands make the decision in the cluster, under the person's own identity (decision 32). A web page could come with the Phase 5 demo site, and Slack later.
+- [x] Which model provider will the agent use? Amazon Bedrock ([decision 8](decisions.md)). It started with Nova 2 Lite and moved to gpt-oss-120b (decision 13). On AWS it is reached with a key from the project's old account, because Bedrock is blocked in the new one (decision 33).
+- [x] What is the monthly AWS budget for Phases 3 and 4? $50 a month, set as an AWS budget with email alerts, alongside a $25 one. The platform is deleted after each session, at about $0.37 an hour while it runs (decision 24). Phase 3's sessions came to about $6 in all, from the account's credits.

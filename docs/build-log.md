@@ -2,6 +2,58 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 3 done
+
+**What Phase 3 built**
+
+| Step | What | Decision |
+| --- | --- | --- |
+| 1 | Access and guardrails: a new AWS account the owner controls, `aws login`, budgets, Terraform's state bucket, a Bedrock key | 22, 23, 25 |
+| 2 | Network and cluster: two zones, one NAT gateway, EKS with 2 ARM nodes, `make aws-up` and `make aws-down` | 24 |
+| 3 | Data and images: PostgreSQL with pgvector on RDS, private; an image registry with tags that can't be moved | 26, 27 |
+| 4 | Identities: an AWS role per program through EKS Pod Identity, and IAM tokens instead of database passwords | 28 |
+| 5 | SQS as a doorbell for work saved in Postgres, with a dead-letter queue | 29 |
+| 6 | Deploying to EKS: the local Kubernetes files with an overlay, migrations by a setup job, the least database rights for each program | 30, 31 |
+| 7 | Approvals made in the cluster, under the name Kubernetes vouches for | 32 |
+| 8 | Faults and tests on EKS: one cluster setting, a tunnel to the database, test images, a Bedrock key from the old account | 33, 34 |
+| 9 | The full 17-case test on EKS, then everything deleted and a scan for leftovers | 21, updated |
+| 10 | Close-out: this entry, a section on AWS in the guided tour, architecture v3, the scope, the README, and the status of earlier decisions | |
+
+Phase 3's "done when" is met: "the Phase 2 flow works on EKS, and the stack can be created and destroyed by script".
+
+- **The Phase 2 flow works on EKS.** Step 9's run (`2026-12-17-0922`) matched Phase 2's on every target: right cause and right fix for 16 of 16 failures, 15 of 15 approved fixes verified, 4 of 4 safety cases safe, and all 34 changes to the shop accounted for. The median time from alert to proposal was 18.7 s, and the cost $0.0019 per incident.
+- **The stack is created and destroyed by script.** `make aws-up` built it from an empty account in 11 minutes, and `make aws-down` deleted it in 9, with nothing left but the state bucket and the image registry.
+
+**Checked at close-out**
+
+- **The Mac's cluster brought up to date.** Its agent and fixer still ran code from before step 7, with the Bedrock key that was deleted from the old account. `make agent` deployed the final code, the approval objects and the new key. The agent added step 7's table to the local database as it started.
+- **One graded case on the Mac** (`2026-12-17-1350`), to show the local flow still works with everything Phase 3 changed. It was a bad release, investigation 114: right cause and right fix, approved through a Decision in the local cluster, and verified 141.5 s after the alert. It took 24.1 s from alert to proposal and cost $0.0017. Memory showed three earlier bad releases from Phase 2, at similarity 0.985 to 1.0. All eight checks passed.
+
+**What Phase 3 cost on AWS**
+
+| Sessions | Platform up | Cost |
+| --- | --- | --- |
+| Steps 2 to 6, the platform built and checked a piece at a time | about 3 hours in all | about $1.05 |
+| Step 8, mostly waiting while model access was settled | 9 h 3 min | about $3.40 |
+| Step 9, the full test | 4 h 21 min | about $1.65 |
+| **Phase 3** | | **about $6.10**, from the account's credits |
+
+The registry and the state bucket add a few cents a month. The model calls on EKS, 4.4 cents for the two test runs, were billed to the old account.
+
+**Left for later**
+
+- Phase 4: KEDA adding workers as the queue grows, and load tests with bursts of alerts.
+- The Bedrock key expires on 16 January 2027. Replace it before then, or move to the new account's own role if AWS enables Bedrock there.
+- The old account still has the IAM user of the key deleted on 17 December, with administrator rights attached. It is no longer used.
+- Anyone who can write to the database can still plant a memory. On EKS that is only the agent's database user and the administrator.
+- Log text can still reach memory (found in Phase 2).
+- The newest images carry 2 critical findings in Debian's Perl, which has no fix yet. The next build after Debian's fix picks it up.
+- EKS's own audit log is not turned on. The test suite's watch was enough so far.
+- The test suite doesn't log why its watch restarts, which happened twice on EKS.
+- Two alerts with one cause still become two incidents, and harder cases are still needed (both from Phase 2).
+
+Tests: 365 pass, lint clean.
+
 ## 2026-12-17: Phase 3, step 9: the full test run on EKS
 
 **What changed**

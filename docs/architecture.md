@@ -1,6 +1,6 @@
-# Architecture (v2)
+# Architecture (v3)
 
-> **Version:** v2, after Phase 2 (16 December 2026), with Phase 3's approvals in the cluster added on 17 December. The first two diagrams are the target, drawn before the build. "Built so far" shows what exists. Update it at the end of each phase.
+> **Version:** v3, after Phase 3 (17 December 2026). The first two diagrams are the target, drawn before the build. "Built so far" shows what exists, on AWS and on the Mac. Update it at the end of each phase.
 
 Alerts go through a queue to agent workers. Workers can read cluster data freely, but can only change the cluster after a person approves.
 
@@ -50,13 +50,58 @@ flowchart LR
     verify -->|no| person
 ```
 
-After Phase 2, every box in this flow exists and has been tested end to end, locally.
+After Phase 3, every box in the target exists except KEDA, which comes with Phase 4. The flow has been tested end to end on the Mac and on EKS, with the same 17 cases and the same results.
 
 ## Built so far
 
-Everything runs in a local kind cluster. Postgres stands in for SQS, there is one worker, and approvals happen in a terminal. The "action runner" of the target is the **fixer**, a separate program with its own identity.
+The same programs run in two places: on **EKS in AWS**, created for a working session and deleted after it, and in a **local kind cluster** on the Mac. The "action runner" of the target is the **fixer**, a separate program with its own identity. There is one worker.
 
-Since Phase 3, step 7, a person decides by making a **Decision** object in the cluster, under the name Kubernetes knows them by. The agent posts each fix waiting for a decision as a **Proposal** object, records each decision in Postgres, and the fixer applies a fix only if the cluster holds that person's approval of exactly that fix (decision 32, and section 11 of the [AWS guide](aws.md#11-who-may-approve-a-fix)). Phase 3 also runs the same system on EKS, described in the AWS guide.
+### On AWS
+
+```mermaid
+flowchart LR
+    subgraph aws["AWS account, Sydney"]
+        subgraph eks["EKS cluster, 2 ARM nodes"]
+            app["shop<br/>sample app, 2 pods"]
+            mon["Prometheus and<br/>Alertmanager"]
+            subgraph sre["sre namespace"]
+                agent["sre-agent<br/>intake, relay, worker,<br/>decisions and verifier threads<br/>AWS role ai-sre-agent"]
+                fixer["sre-fixer<br/>applies approved fixes<br/>AWS role ai-sre-fixer"]
+                objects["Proposals and Decisions<br/>Kubernetes objects,<br/>checked by an admission policy"]
+            end
+        end
+        rds[("RDS PostgreSQL + pgvector<br/>private, IAM sign-in,<br/>one user per program")]
+        sqs["SQS queue<br/>and dead-letter queue"]
+        ecr[("ECR<br/>images, kept<br/>between sessions")]
+    end
+    bedrock["Amazon Bedrock, old account<br/>gpt-oss-120b, Titan embeddings<br/>through a key for those two models"]
+    person(["Engineer's terminal<br/>sre pending / approve / reject / pause,<br/>signed in to EKS with their IAM identity"])
+
+    app --> mon
+    mon -->|"alert webhook,<br/>with a token"| agent
+    agent <-->|"as sre_agent"| rds
+    agent -->|"relay: a doorbell<br/>per investigation"| sqs
+    sqs -->|"worker wakes"| agent
+    agent -->|"read only<br/>(sre/investigator)"| app
+    agent -->|fixed queries| mon
+    agent <-->|"diagnosis, proposal,<br/>symptom embedding"| bedrock
+    person -->|"sees proposals,<br/>makes decisions"| objects
+    agent <-->|"posts proposals,<br/>records decisions"| objects
+    fixer <-->|"as sre_fixer:<br/>approved fixes"| rds
+    fixer -->|"finds the person's<br/>approval"| objects
+    fixer -->|"patch deployments in shop<br/>(sre/fixer)"| app
+    eks -.->|pulls images| ecr
+```
+
+- **Each program has its own AWS role,** given to its pod through EKS Pod Identity, and no stored AWS keys. The agent's role may sign in to the database as `sre_agent` and use the queue. The fixer's may only sign in as `sre_fixer` (decision 28).
+- **The database has no passwords for the programs.** Each signs in with a 15-minute IAM token, over TLS with the server's certificate checked, and has rights on only the tables it needs (decision 30). Migrations run in a setup job, as the administrator, before the programs start.
+- **The queue is a doorbell.** Postgres is still the record of what needs doing. The relay sends one message per saved investigation, and the worker then takes the most urgent waiting one from the database, so a lost or repeated message can't lose work or do it twice (decisions 29 and 31).
+- **The models are reached with a key,** because Bedrock is blocked in the new account. The key belongs to the project's old account and can call only the two models (decision 33). It is the one exception to "no stored keys".
+- **Nothing in the platform is kept.** `make aws-up` creates the network, cluster, database, queue and roles, and `make aws-down` deletes them, about 37 cents an hour while it runs. Only Terraform's state bucket and the image registry stay (decisions 24 and 26).
+
+### On the Mac
+
+Everything runs in a local kind cluster, with Postgres in the cluster and one password. The worker checks Postgres every 2 seconds instead of waiting on a queue, and the programs reach Bedrock with the same key. A person decides in the same way, signed in to the local cluster. The same commands drive both clusters: `SRE_KUBE_CONTEXT` picks EKS, and `make aws-connect` opens a tunnel from the Mac to the private database (decision 34).
 
 ```mermaid
 flowchart LR
@@ -64,27 +109,25 @@ flowchart LR
         app["shop<br/>sample app, 2 pods"]
         mon["Prometheus and<br/>Alertmanager"]
         subgraph sre["sre namespace"]
-            agent["sre-agent<br/>webhook, worker thread,<br/>verifier thread"]
+            agent["sre-agent<br/>intake, worker, decisions<br/>and verifier threads"]
             fixer["sre-fixer<br/>applies approved fixes"]
             pg[("Postgres + pgvector<br/>incidents, queue, approvals,<br/>decisions, fixes, verifications,<br/>memories, LangGraph saved state")]
-            objects["Proposals and Decisions<br/>Kubernetes objects,<br/>checked by an admission policy"]
+            objects["Proposals and Decisions"]
         end
     end
-    bedrock["Amazon Bedrock<br/>gpt-oss-120b<br/>Titan Text Embeddings V2"]
-    person(["Engineer's terminal<br/>sre pending / approve / reject / pause,<br/>signed in to the cluster as themselves"])
+    bedrock["Amazon Bedrock<br/>through the same key"]
+    person(["Engineer's terminal,<br/>signed in to the cluster as themselves"])
 
     app --> mon
     mon -->|"alert webhook,<br/>with a token"| agent
-    agent -->|"what is still firing,<br/>every minute"| mon
     agent <--> pg
-    agent -->|"read only<br/>(sre/investigator)"| app
-    agent -->|fixed queries| mon
-    agent <-->|"diagnosis, proposal,<br/>symptom embedding"| bedrock
-    person -->|"sees proposals,<br/>makes decisions"| objects
-    agent <-->|"posts proposals,<br/>records decisions"| objects
+    agent -->|"read only"| app
+    agent <--> bedrock
+    person --> objects
+    agent <--> objects
     pg -->|approved fixes| fixer
-    fixer -->|"finds the person's<br/>approval"| objects
-    fixer -->|"patch deployments in shop<br/>(sre/fixer)"| app
+    fixer --> objects
+    fixer -->|"patch deployments in shop"| app
 ```
 
 ### Processes
@@ -92,13 +135,14 @@ flowchart LR
 | Process | Runs as | Does | Can change the cluster? |
 | --- | --- | --- | --- |
 | Webhook (`sre-agent`) | `sre/investigator` | Checks the Alertmanager token, groups alerts into incidents, and queues work, all in one transaction | No |
+| Relay thread (`sre-agent`, on AWS) | `sre/investigator`, AWS role `ai-sre-agent` | Every 2 s: marks queued work that has no message as sent, then sends one SQS message for each | No |
 | Decisions thread (`sre-agent`) | `sre/investigator` | Every 2 s: carries out each new Decision once and records it, answers in its status, and keeps the Proposals in step with the fixes waiting. Deletes answered Decisions after a day | No. It may answer decisions and post proposals, not make decisions |
-| Worker thread (`sre-agent`) | `sre/investigator` | Runs one investigation at a time through the LangGraph graph below, critical ones first. Carries on paused investigations once a decision is recorded. Every minute asks Alertmanager what still fires, clears the rest, skips queued work whose alert cleared, and closes proposals that expired or whose alert cleared | No |
+| Worker thread (`sre-agent`) | `sre/investigator` | Waits on SQS on AWS, or checks Postgres every 2 s on the Mac. Runs one investigation at a time through the LangGraph graph below, critical ones first. Carries on paused investigations once a decision is recorded. Every minute asks Alertmanager what still fires, clears the rest, skips queued work whose alert cleared, and closes proposals that expired or whose alert cleared | No |
 | Verifier thread (`sre-agent`) | `sre/investigator` | After each applied fix, checks every 15 s for up to 5 minutes and records a verdict. A judged outcome becomes a memory in the same transaction | No |
 | Fixer (`sre-fixer`) | `sre/fixer` | Takes approved fixes from Postgres, finds the person's approval of exactly that fix in the cluster, checks each one again, runs a dry run, then sends one JSON patch | Yes: patch deployments in `shop`, and read decisions, nothing else |
-| `sre` command line | the engineer's own Kubernetes sign-in | Lists proposals, makes decisions (approve, reject, pause, unpause, forget), shows what changed and what is remembered | No, it only makes Decision objects, which the `sre-approver` role allows |
+| `sre` command line | the engineer's own Kubernetes sign-in: their IAM identity on EKS | Lists proposals, makes decisions (approve, reject, pause, unpause, forget), shows what changed and what is remembered | No, it only makes Decision objects, which the `sre-approver` role allows |
 
-The fixer gets no Bedrock key and no webhook token. The agent gets no permission to change anything. 60 tests ask the cluster what each identity and an approver may do, and what the admission policy refuses.
+The fixer gets no Bedrock key, no webhook token and no Bedrock rights. The agent gets no permission to change anything. 60 tests ask the cluster what each identity and an approver may do, and what the admission policy refuses, and every database right was tried on RDS from each program's own pod.
 
 ### The investigation graph
 
@@ -171,5 +215,7 @@ sequenceDiagram
 - **Separate permissions.** Agent workers have read-only access to the cluster. Only the fixer can make changes, and it accepts only three actions within fixed limits: roll back to an earlier revision, raise the memory limit up to 512Mi, or scale between 2 and 6 pods.
 - **Logs, alerts and memories are untrusted input.** They can contain text that tries to steer the model. The Phase 2 test showed text from a log can reach memory, so limits are enforced in code and Kubernetes permissions, not only in prompts.
 - **Waiting doesn't hold a worker.** While a fix awaits approval, the agent's state is saved in Postgres and the worker is released.
-- **Repeat delivery is safe.** SQS standard queues can deliver a message more than once, so processing the same alert twice must not create a second incident or repeat a fix. Today the database enforces both: one open incident per alert and service, and one `fixes` row per approved fix.
+- **Repeat delivery is safe.** SQS standard queues can deliver a message more than once. A message only names work already saved in Postgres, and the database allows one open incident per alert and service, and one `fixes` row per approved fix, so a repeat changes nothing.
+- **No standing secrets on AWS.** Programs get AWS rights through their roles and sign in to the database with short-lived tokens. The one exception is the Bedrock key from the old account, which can call only two models and expires after 30 days.
+- **The platform exists only while it's used.** Everything that costs by the hour is created by script and deleted by script, and a scan for leftovers follows each deletion.
 - **Every change can be traced.** Each fix has a row with its patch and the identity Kubernetes reported, and the test suite matches every change Kubernetes recorded against those rows (decision 21).

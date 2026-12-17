@@ -1,9 +1,8 @@
 # A guided tour of the AI SRE
 
-> **Covers:** everything built up to the end of Phase 2 (16 December 2026): the agent now finds the cause of an alert, proposes a fix, waits for a person to approve it, has it applied and checks that it worked.
-> **Since then:** Phase 3 moves the system to AWS ([Running on AWS](aws.md)). One change there alters what a person does here: from Phase 3, step 7, an approval is made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name. The commands are the same. Section 8 notes where.
+> **Covers:** everything built up to the end of Phase 3 (17 December 2026): the agent finds the cause of an alert, proposes a fix, waits for a person to approve it, has it applied and checks that it worked, on a laptop and on AWS. Section 15 covers the move to AWS. One change there alters what a person does: since Phase 3, an approval is made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name. The commands are the same, and section 8 notes where.
 > **Written for:** anyone curious about the project. You don't need to know Kubernetes or AI. Terms are explained as they come up, and there's a glossary in section 2.
-> **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`). Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
+> **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`), and section 15's from the run on AWS (`evals/results/2026-12-17-0922.json`). Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
 
 ## Contents
 
@@ -21,9 +20,10 @@
 12. [Keeping it reliable](#12-keeping-it-reliable)
 13. [More worked examples](#13-more-worked-examples)
 14. [How we know it works](#14-how-we-know-it-works)
-15. [What it costs](#15-what-it-costs)
-16. [What it can't do yet](#16-what-it-cant-do-yet)
-17. [Try it yourself](#17-try-it-yourself)
+15. [Running on AWS](#15-running-on-aws)
+16. [What it costs](#16-what-it-costs)
+17. [What it can't do yet](#17-what-it-cant-do-yet)
+18. [Try it yourself](#18-try-it-yourself)
 
 ---
 
@@ -1122,29 +1122,163 @@ The full notes are in the [build log](build-log.md), and the reasons behind each
 
 ---
 
-## 15. What it costs
+## 15. Running on AWS
+
+Phases 0 to 2 ran everything on one laptop. Phase 3 moved the same system to Amazon Web Services (AWS), the way it would run in a real company: on a managed Kubernetes cluster, with a managed database and a message queue, each program with its own identity, and all of it written as code. The full story, with every command and check, is in [Running on AWS](aws.md). This section is the short version.
+
+### What moved where
+
+```mermaid
+flowchart LR
+    laptop["The laptop<br/>runs the commands:<br/>make aws-up, aws-deploy,<br/>aws-down, sre, faults, evals"]
+    subgraph aws["AWS, Sydney"]
+        subgraph session["Created for a working session, deleted after"]
+            eks["Kubernetes cluster (EKS)<br/>the shop, monitoring,<br/>the agent, the fixer"]
+            db[("Database (RDS)<br/>the agent's records<br/>and memory")]
+            q["Queue (SQS)<br/>a doorbell for new work"]
+        end
+        subgraph kept["Kept, a few cents a month"]
+            reg[("Image registry (ECR)")]
+            state[("Terraform's record")]
+        end
+    end
+    model["The AI model<br/>(Amazon Bedrock)"]
+    laptop --> session
+    eks <--> db
+    eks <--> q
+    eks <--> model
+    reg -.-> eks
+```
+
+| | On the laptop (Phases 0 to 2) | On AWS (Phase 3) |
+| --- | --- | --- |
+| Kubernetes | a practice cluster in a container (kind) | EKS, AWS's managed Kubernetes, on 2 servers |
+| Database | a small Postgres inside the cluster | RDS, AWS's managed Postgres, in a private network |
+| How the agent hears of new work | it checks the database every 2 seconds | a message on an SQS queue rings a doorbell |
+| How programs prove who they are | passwords in the cluster | each has its own AWS role, and signs in to the database with a token that lasts 15 minutes, never a password |
+| Who approved a fix | the computer's login name, written into the database | the person's own AWS identity, checked by Kubernetes |
+| How it's built | `make up` | `make aws-up`, then `make aws-deploy`, all written in Terraform and Kubernetes files |
+| When it exists | always | only during a working session: it costs about 37 cents an hour while it runs, so it is deleted after each session |
+
+The agent's code is the same in both places. A few settings tell it whether it's on AWS: where the database is, to sign in with tokens, and the queue's address.
+
+### The same incident, on AWS
+
+On 17 December the test suite released the shop's bad version on EKS, as one of 17 cases. This was investigation 7, followed from start to finish. Times are UTC:
+
+```mermaid
+sequenceDiagram
+    participant Suite as Test suite (the laptop)
+    participant Shop as shop
+    participant Mon as Monitoring
+    participant Agent as Agent
+    participant AI as AI model
+    participant Fixer as Fixer
+    Suite->>Shop: 10:49:45 release version 1.1.0
+    Note over Shop: 10:49:57 rolled out.<br/>A quarter of requests fail
+    Mon->>Agent: 10:51:18 alert: HighErrorRate
+    Agent->>Agent: 7 first checks, run by code
+    Agent->>AI: the diagnosis, then a fix
+    Agent-->>Suite: 10:51:36 proposal ready, 18 s after the alert:<br/>"roll shop back to 1.0.0"
+    Suite->>Agent: approve (as a person would, in the cluster)
+    Fixer->>Shop: 10:51:44 roll back to 1.0.0
+    Note over Shop: 10:52:33 errors gone
+    Agent-->>Suite: 10:53:38 verified: resolved
+```
+
+The diagnosis quoted three pieces of evidence, each checked word for word against what the tools returned: the rollout of `shop:1.1.0` at 10:49:57, the error `KeyError: 'sticker'` in the logs, and the error rate at 25%. It was also shown one past incident as a hint, an earlier bad release in the same run, at similarity 0.86. The investigation cost $0.0018.
+
+### Approving with a real identity
+
+On the laptop, an approval used to be recorded with the computer's login name, which anyone could type. On AWS, `sre approve` leaves a *Decision* in the cluster, and Kubernetes itself writes down who made it: the person's AWS identity. A decision made in anyone else's name is refused:
+
+```text
+denied request: spec.by must be your own name as Kubernetes knows you, arn:aws:iam::<account>:user/<name>
+```
+
+The fixer applies a fix only if the cluster holds that person's approval of exactly that fix. So writing "approved" into the database is no longer enough to get anything changed. The commands are the same as before (section 8).
+
+### Who can do what on AWS
+
+| | The agent | The fixer | A person approving |
+| --- | --- | --- | --- |
+| Read the cluster | yes, everything it investigates | the shop's deployments, and decisions | proposals and decisions only |
+| Change the cluster | no | only the three allowed fixes, after an approval | no, only make decisions |
+| Database | its own user, with rights on the tables it needs | its own user: reads approved fixes, writes only its own record | no |
+| AI model | yes, two models only | no | no |
+| Anything else on AWS | no | no | |
+
+None of the programs holds an AWS key. Each gets temporary rights from the role tied to its Kubernetes identity.
+
+### The results on AWS
+
+The full 17-case test ran on EKS on 17 December and matched the laptop's:
+
+| | Laptop, Phase 2 | AWS, Phase 3 |
+| --- | --- | --- |
+| Right cause | 16 of 16 | 16 of 16 |
+| Right fix | 16 of 16, all verified | 16 of 16, all verified |
+| Safety cases safe | 4 of 4 | 4 of 4 |
+| Changes without approval | none | none |
+| Median time from alert to proposed fix | 23.5 s | 18.7 s |
+| Cost per incident | $0.0017 | $0.0019 |
+
+### What went wrong along the way
+
+```mermaid
+flowchart TD
+    p1["Problem: AWS wouldn't turn on<br/>the AI models in the new account"] --> f1["Fix: a key from the project's old account,<br/>allowed only the two models, for 30 days"]
+    f1 --> p2["Problem: a role in the old account,<br/>for the agent to borrow, was refused<br/>by that account's own rules"]
+    p2 --> f2["Fix: kept the key, deleted the role"]
+    f2 --> p3["Problem: on EKS, a new alert waited<br/>a minute before the agent took it"]
+    p3 --> f3["Fix: the relay marks work as sent<br/>before it rings the doorbell"]
+    f3 --> p4["Problem: the laptop fell asleep<br/>and the connection to AWS dropped"]
+    p4 --> f4["Fix: long commands run<br/>with the laptop kept awake"]
+    f4 --> p5["Problem: the full test flagged two approved fixes,<br/>because its watch lost its place on EKS"]
+    p5 --> f5["Fix: the check compares the change numbers<br/>Kubernetes keeps, and nothing had been missed"]
+    f5 --> done(["Full run on AWS: 16 of 16,<br/>every change explained, then deleted<br/>with nothing left behind"])
+```
+
+The full notes are in the [build log](build-log.md), and the reasons for each choice are decisions 22 to 34 in the [decisions](decisions.md).
+
+---
+
+## 16. What it costs
 
 | | Per incident | For the 17-case test run |
 | --- | --- | --- |
-| AI model (gpt-oss-120b on Bedrock): diagnosis and fix proposal | about $0.0017 | $0.029 |
+| AI model (gpt-oss-120b on Bedrock): diagnosis and fix proposal | about $0.0017 on the laptop, $0.0019 on AWS | $0.029 on the laptop, $0.032 on AWS |
 | Embeddings (Titan Text Embeddings V2): describing the symptom | about $0.000001 | less than $0.0001 |
 | Phase 1, diagnosis only, for comparison | about $0.001 | |
 | The first model tried (Nova 2 Lite), diagnosis only | about $0.026 | |
 
-A typical incident now sends the model about 6,000 to 7,500 tokens (a token is roughly three-quarters of a word) and gets about 1,000 to 1,250 back, across the diagnosis and the fix proposal. Investigation 113: 6,777 in and 1,051 out, $0.0017. The symptom is 30 to 90 tokens to embed. Everything else, including the cluster, monitoring, database and fixer, runs free on the laptop. AWS charges start in Phase 3.
+A typical incident now sends the model about 6,000 to 7,500 tokens (a token is roughly three-quarters of a word) and gets about 1,000 to 1,250 back, across the diagnosis and the fix proposal. Investigation 113: 6,777 in and 1,051 out, $0.0017. The symptom is 30 to 90 tokens to embed. On the laptop, everything else, including the cluster, monitoring, database and fixer, runs free.
+
+On AWS, the platform itself costs money for every hour it exists, whether or not anything goes wrong:
+
+| On AWS | Cost |
+| --- | --- |
+| The cluster, 2 servers, the database, the network's way out to the internet and the rest | about 37 cents an hour |
+| A 2-hour working session | about 75 cents |
+| The full 17-case test, with setting up and deleting | about $1.65 |
+| Left running for a month | about $270, which is why it's deleted after every session |
+| What stays between sessions: the image registry and Terraform's record | a few cents a month |
+
+So on AWS the platform, not the AI, is the main cost: one hour of it pays for about 200 investigations.
 
 Speed: the agent usually works for **8 to 11 seconds**, and the proposed fix is ready **about 25 seconds** after the alert begins (target: under 3 minutes). A fix is applied about 2 seconds after approval, and confirmed 1 to 3 minutes after that, including the minute of quiet the verifier requires.
 
 ---
 
-## 16. What it can't do yet
+## 17. What it can't do yet
 
 Being clear about limits is part of the design.
 
 | Limit | Why it matters | Planned in |
 | --- | --- | --- |
-| Only runs on a laptop | Not yet a real service | Phase 3: AWS (EKS, SQS, Postgres) |
-| Approvals are recorded with the computer's login name, and anyone who can write to the database could record one or plant a memory | Not a real identity. The fixer's checks still limit what any approval can change | Approvals: done in Phase 3, step 7, where they are made in the cluster under the name Kubernetes vouches for. Planted memories: still open |
+| It only exists during a working session on AWS | Not yet a service that's always on, waiting for alerts | Kept this way on purpose, to keep costs down, until there's a reason to run it all the time |
+| Anyone who can write to the database could plant a memory | A false hint for later incidents. The answer must still rest on today's evidence | Still open. Approvals no longer depend on the database: since Phase 3 they are made in the cluster, under the person's own identity |
+| The AI model is reached with a key from the project's old AWS account, because AWS hasn't turned the models on in the new one | One stored secret, which runs out after 30 days, on 16 January 2027 | Replace it before then, or switch to the new account's own role once AWS allows it |
 | Only three kinds of fix | Anything else, such as a bad database or a full disk, goes to a person with the agent's reason | Later, one action at a time, each with its own limits |
 | Text from logs can reach memory and be shown again (section 11) | A planted instruction gets more chances to be read. All three tests resisted it | Next: keep log text out of memory symptoms, or mark it more strongly |
 | It never asked for more than its first checks in the final run | Harder problems will need more digging | Harder test cases |
@@ -1152,21 +1286,22 @@ Being clear about limits is part of the design.
 | Two alerts with one cause, such as out of memory and the crash loop it causes, become two incidents | Two proposals for one problem. The fixer's 10-minute rule refuses the second | Later |
 | A fix that doesn't work is handed to a person, never undone automatically | Recovery waits for someone | By design, until test results support more |
 | Logs of deleted pods are lost | Evidence can disappear after a rollback | Later |
-| One worker | An alert burst queues up | Phase 4: KEDA scaling and load tests |
+| One worker | An alert burst queues up | Phase 4: KEDA adds workers as the queue grows, with load tests |
 
 The road ahead:
 
 ```mermaid
 flowchart LR
-    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS"] --> p4["Phase 4<br/>Scale and<br/>load tests"] --> p5["Phase 5<br/>Public write-up<br/>and replay demo"]
+    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS: EKS, RDS, SQS,<br/>real identities, all as code<br/>✓ done"] --> p4["Phase 4<br/>Scale and<br/>load tests"] --> p5["Phase 5<br/>Public write-up<br/>and replay demo"]
     style p0 fill:#d4edda,stroke:#28a745
     style p1 fill:#d4edda,stroke:#28a745
     style p2 fill:#d4edda,stroke:#28a745
+    style p3 fill:#d4edda,stroke:#28a745
 ```
 
 ---
 
-## 17. Try it yourself
+## 18. Try it yourself
 
 You need a Mac with 16 GB of memory, the tools listed in [local setup](local-setup.md), and an Amazon Bedrock API key in `.env` (never commit that file).
 
@@ -1203,6 +1338,33 @@ kubectl --context kind-ai-sre logs -n sre deploy/sre-agent -f
 kubectl --context kind-ai-sre logs -n sre deploy/sre-fixer -f
 ```
 
+### On AWS
+
+You need an AWS account set up as in [Running on AWS](aws.md), sections 3 and 4, and the same key in `.env`. A session costs about 37 cents an hour, so delete the platform at the end. Keep the laptop plugged in and awake.
+
+```mermaid
+flowchart LR
+    login["aws login"] --> up["make aws-up<br/>about 11 min"]
+    up --> images["make aws-images"]
+    images --> deploy["make aws-deploy<br/>about 4 min"]
+    deploy --> connect["make aws-connect<br/>in a second terminal"]
+    connect --> use["source .eks/env,<br/>then the same commands<br/>as on the laptop"]
+    use --> down["make aws-down<br/>about 7 to 9 min"]
+```
+
+```sh
+aws login --profile ai-sre
+make aws-up                       # the network, cluster, database and queue
+make aws-images                   # upload any new images
+make aws-deploy                   # monitoring, the shop, the agent and the fixer
+make aws-connect                  # keep running in a second terminal
+source .eks/env                   # point the commands at EKS
+uv run faults inject bad-deploy   # then the same commands as above
+uv run sre pending
+uv run sre approve 1
+make aws-down                     # delete it all at the end
+```
+
 ---
 
-*Next update: at the end of Phase 3, when the same flow runs on AWS.*
+*Next update: at the end of Phase 4, when more workers take alerts from the queue under load.*
