@@ -1,7 +1,14 @@
 """Settings, read from environment variables or .env. The defaults suit local development."""
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# On-demand prices in ap-southeast-2, in US dollars per million input and output tokens, from the AWS
+# Price List API on 18 Dec 2026. Each investigation is costed at the prices of the model it used.
+TOKEN_PRICES = {
+    "openai.gpt-oss-120b-1:0": (0.1545, 0.618),
+    "openai.gpt-oss-20b-1:0": (0.0721, 0.309),
+}
 
 
 class Settings(BaseSettings):
@@ -33,10 +40,11 @@ class Settings(BaseSettings):
     # The fixer's own account: the only one that can change anything, and only deployments in `namespace`.
     fixer_account: str = "system:serviceaccount:sre:fixer"
 
-    # Prices are US dollars per million tokens in ap-southeast-2. Change them along with the model.
     model_id: str = "openai.gpt-oss-120b-1:0"
-    input_price: float = 0.1545
-    output_price: float = 0.618
+    # US dollars per million tokens. Left out, they are the model's prices in TOKEN_PRICES; a model not
+    # listed there must be given both.
+    input_price: float | None = None
+    output_price: float | None = None
     # Describes each incident as numbers, to find similar past ones. AWS lists $0.02 per million tokens;
     # its Sydney price wasn't published separately when this was set.
     embedding_model_id: str = "amazon.titan-embed-text-v2:0"
@@ -59,3 +67,38 @@ class Settings(BaseSettings):
     # Alertmanager must send this as a bearer token. The service won't start without it.
     # `make webhook-token` creates one in the cluster; it's never needed on this machine.
     webhook_token: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def _price_the_model(self) -> "Settings":
+        known = TOKEN_PRICES.get(self.model_id)
+        if known is None and (self.input_price is None or self.output_price is None):
+            raise ValueError(
+                f"No prices are known for {self.model_id}: set SRE_INPUT_PRICE and SRE_OUTPUT_PRICE"
+            )
+        if self.input_price is None:
+            self.input_price = known[0]
+        if self.output_price is None:
+            self.output_price = known[1]
+        return self
+
+    def prices(self, model_id: str | None) -> tuple[float, float]:
+        """Dollars per million input and output tokens for a model. A model without known prices, such
+        as the stand-in 'none' of an investigation planted by the test suite, gets this model's."""
+        if model_id != self.model_id and model_id in TOKEN_PRICES:
+            return TOKEN_PRICES[model_id]
+        return self.input_price, self.output_price
+
+    def dollars(
+        self,
+        model_id: str | None,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        embedding_tokens: int | None,
+    ) -> float:
+        """What a model's tokens cost, in US dollars."""
+        input_price, output_price = self.prices(model_id)
+        return (
+            (input_tokens or 0) * input_price
+            + (output_tokens or 0) * output_price
+            + (embedding_tokens or 0) * self.embedding_price
+        ) / 1_000_000

@@ -98,11 +98,7 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
             why = f": {row['reason']}" if row["reason"] else ""
             print(f"{row['decision'].capitalize()}{who} at {row['decided_at'].astimezone():%H:%M}{why}")
         show_fix_outcome(row)
-    cost = (
-        row["input_tokens"] * settings.input_price
-        + row["output_tokens"] * settings.output_price
-        + row["embedding_tokens"] * settings.embedding_price
-    ) / 1_000_000
+    cost = settings.dollars(row["model"], row["input_tokens"], row["output_tokens"], row["embedding_tokens"])
     seconds = (row["finished_at"] - row["started_at"]).total_seconds()
     since_alert = (row["finished_at"] - row["alert_started"]).total_seconds()
     embedded = f", {row['embedding_tokens']} embedded" if row["embedding_tokens"] else ""

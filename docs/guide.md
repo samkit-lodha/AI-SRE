@@ -1104,6 +1104,7 @@ The final Phase 2 run, `2026-12-15-1949`:
 | 18 Dec, 10:08 UTC | Phase 4, step 7: three faults at once, one incident per service | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.005 |
 | 18 Dec, 10:22 UTC | Phase 4, step 7: the same, deciding after 90 s; the memory fault's two alerts gave one proposal | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.005 |
 | 18 Dec, 12:58 UTC | Phase 4, step 8: three faults at once, with the active copy of the agent stopped as the first approval was made | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 26 s | $0.005 |
+| 18 Dec, 13:48 UTC | Phase 4, step 9: the full 17 cases with a smaller model, to see whether it could take overflow. It fell short, so it isn't used | gpt-oss-20b | 13 of 16 | 14 of 16; 13 of 13 approved fixes verified | 23.5 s | $0.022 |
 
 ### What went wrong along the way, and what it taught us
 

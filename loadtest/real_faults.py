@@ -406,7 +406,6 @@ def real_faults(args: argparse.Namespace) -> None:
             "note": args.note,
             "cluster": CONTEXT,
             "agent_image": image.rsplit("/", 1)[-1],
-            "model": settings.model_id,
             "plan": {
                 "faults": plan,
                 "scaling": scaling(),
@@ -497,6 +496,8 @@ def real_faults(args: argparse.Namespace) -> None:
         )
         report |= {
             "finished": now(),
+            # The models the investigations used, as the workers recorded them: not this machine's setting.
+            "models": sorted({r["model"] for r in rows}),
             "summary": summary,
             "results": ordered,
             "knock_on": knock_on,

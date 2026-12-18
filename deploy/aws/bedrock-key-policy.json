@@ -2,11 +2,12 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "CallOnlyTheAgentsTwoModels",
+      "Sid": "CallOnlyTheAgentsModels",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
       "Resource": [
         "arn:aws:bedrock:ap-southeast-2::foundation-model/openai.gpt-oss-120b-1:0",
+        "arn:aws:bedrock:ap-southeast-2::foundation-model/openai.gpt-oss-20b-1:0",
         "arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.titan-embed-text-v2:0"
       ]
     },

@@ -220,7 +220,7 @@ def end(settings: Settings, burst: list[Planned], sent: dict[str, datetime]) -> 
 ROWS = (
     "SELECT i.id AS incident, i.key, i.severity, i.received_at,"
     " v.id AS investigation, v.status, v.worker, v.created_at, v.started_at, v.finished_at, v.error,"
-    " v.model_requests, v.throttled_requests, v.input_tokens, v.output_tokens, v.embedding_tokens"
+    " v.model, v.model_requests, v.throttled_requests, v.input_tokens, v.output_tokens, v.embedding_tokens"
     " FROM incidents i LEFT JOIN investigations v ON v.incident_id = i.id AND v.triggered_by = 'alert'"
     " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY i.id, v.id"
 )
@@ -590,11 +590,10 @@ def percentile(values: list[float], share: float) -> float | None:
 
 
 def cost(row: dict, settings: Settings) -> float:
-    return (
-        (row["input_tokens"] or 0) * settings.input_price
-        + (row["output_tokens"] or 0) * settings.output_price
-        + (row["embedding_tokens"] or 0) * settings.embedding_price
-    ) / 1_000_000
+    """At the prices of the model the investigation used, whatever this machine's settings name."""
+    return settings.dollars(
+        row.get("model"), row["input_tokens"], row["output_tokens"], row["embedding_tokens"]
+    )
 
 
 def peak_requests_a_minute(rows: list[dict]) -> int:
@@ -942,7 +941,6 @@ def burst(args: argparse.Namespace) -> None:
         "note": args.note,
         "cluster": CONTEXT,
         "agent_image": image.rsplit("/", 1)[-1],
-        "model": settings.model_id,
         "plan": {
             "copies": args.copies,
             "alerts": len(planned),
@@ -1075,7 +1073,14 @@ def burst(args: argparse.Namespace) -> None:
         summary["webhook_notifications"] = (
             later - notified if later is not None and notified is not None else None
         )
-        report |= {"finished": now(), "summary": summary, "alerts": alerts, "timeline": timeline}
+        report |= {
+            "finished": now(),
+            # The models the investigations used, as the workers recorded them: not this machine's setting.
+            "models": sorted({r["model"] for r in rows if r.get("model")}),
+            "summary": summary,
+            "alerts": alerts,
+            "timeline": timeline,
+        }
     finally:
         if connection is not None:
             connection.close()

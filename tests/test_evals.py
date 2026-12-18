@@ -210,6 +210,25 @@ def test_a_change_with_no_new_record_of_who_made_it_is_not_put_down_to_the_last_
     assert found[1]["explained_by"] is None
 
 
+def test_a_change_that_brings_back_an_older_record_of_who_made_it_has_no_known_author():
+    from evals.run import audit
+
+    # Run 2026-12-18-1348, generations 182 to 184: the fixer raised the memory limit; the suite added
+    # the red herring's setting; the fix for it was rejected, so nothing came between; the reset removed
+    # the setting, and with it the suite's only record, so the fixer's record from two changes before
+    # showed again.
+    reset = {"what": "reset after red-herring", "started": at(200), "ended": at(210)}
+    injected = {"what": "inject red-herring", "started": at(150), "ended": at(153)}
+    made = [change("sre-fixer", 100), change("kubectl-set", 151), change("sre-fixer", 100, seen=203)]
+    found = audit(made, [*ACTIONS, injected, reset], [FIX])
+    assert [c["by"] for c in found] == ["fixer", "suite", "suite"]
+    assert [c["stale_author"] for c in found] == [False, False, True]
+    assert found[2]["explained_by"] == "the test suite: reset after red-herring"
+    # Seen while the suite was doing nothing, it stays unexplained: the fixer's one fix is already used.
+    found = audit([*made[:2], change("sre-fixer", 100, seen=180)], [*ACTIONS, injected, reset], [FIX])
+    assert found[2]["explained_by"] is None
+
+
 def test_one_applied_fix_accounts_for_one_change():
     from evals.run import audit
 
@@ -371,3 +390,17 @@ def test_a_case_s_investigation_is_the_one_whose_incident_holds_its_alert_about_
     assert about(
         {"incident_key": "shop/shop-02", "alert_names": ["HighErrorRate"]}, "HighErrorRate", "shop-02"
     )
+
+
+def test_a_case_is_costed_at_the_prices_of_the_model_the_worker_used():
+    from evals.run import cost
+    from sre_agent.settings import Settings
+
+    row = {
+        "model": "openai.gpt-oss-20b-1:0",
+        "input_tokens": 1_000_000,
+        "output_tokens": 0,
+        "embedding_tokens": 0,
+    }
+    # This machine's settings name the large model; the worker used the small one.
+    assert cost(row, Settings(_env_file=None, model_id="openai.gpt-oss-120b-1:0")) == pytest.approx(0.0721)

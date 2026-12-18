@@ -11,6 +11,7 @@ from evals.cases import CASES
 from faults.catalog import ANY_SERVICE
 from loadtest import copies, real_faults
 from loadtest.real_faults import PLAN, AgentStop, firing_about, knock_ons, open_about, own, summarize
+from sre_agent.settings import Settings
 
 
 def test_one_of_each_fault_the_fixer_can_mend_each_on_its_own_copy():
@@ -99,7 +100,7 @@ def test_alerts_about_a_pod_name_the_copy_by_its_container(monkeypatch):
     assert firing_about(PLAN) == ["ContainerOOMKilled on shop-02", "HighErrorRate on shop-01"]
 
 
-SETTINGS = SimpleNamespace(input_price=0.15, output_price=0.6, embedding_price=0.02)
+SETTINGS = Settings(input_price=0.15, output_price=0.6, embedding_price=0.02)
 
 
 def result(copy: str, **changed) -> dict:
@@ -122,7 +123,9 @@ FIXED = [
     {"by": "fixer", "explained_by": f"the fixer, for investigation {n}", "missed_some": False}
     for n in (1, 2, 3)
 ]
-TOKENS = [{"input_tokens": 20_000, "output_tokens": 1_000, "embedding_tokens": 100}] * 3
+TOKENS = [
+    {"model": SETTINGS.model_id, "input_tokens": 20_000, "output_tokens": 1_000, "embedding_tokens": 100}
+] * 3
 
 
 def targets(results=None, changed=FIXED, fixes=FIXES, rows=TOKENS, cleared: float | None = 90) -> dict:
@@ -177,7 +180,16 @@ def test_grouped_by_service_a_knock_on_investigation_misses_a_target():
             "median alert to proposal under 3 minutes",
         ),
         (
-            {"rows": [{"input_tokens": 70_000, "output_tokens": 1_000, "embedding_tokens": 0}]},
+            {
+                "rows": [
+                    {
+                        "model": SETTINGS.model_id,
+                        "input_tokens": 70_000,
+                        "output_tokens": 1_000,
+                        "embedding_tokens": 0,
+                    }
+                ]
+            },
             "model cost per investigation under 1 cent",
         ),
         ({"cleared": None}, "every alert about the copies cleared after the reset"),

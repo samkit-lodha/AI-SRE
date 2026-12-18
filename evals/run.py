@@ -267,11 +267,8 @@ def fixer_free(connection: Connection, service: str = "shop") -> datetime:
 
 
 def cost(row: dict, settings: Settings) -> float:
-    return (
-        row["input_tokens"] * settings.input_price
-        + row["output_tokens"] * settings.output_price
-        + row["embedding_tokens"] * settings.embedding_price
-    ) / 1_000_000
+    """At the prices of the model the investigation used, whatever this machine's settings name."""
+    return settings.dollars(row["model"], row["input_tokens"], row["output_tokens"], row["embedding_tokens"])
 
 
 def seconds(later: datetime | None, earlier: datetime | None) -> float | None:
@@ -360,7 +357,13 @@ def run_case(
         memory.forget(connection, TESTER, planted)
 
     case_cost = round(sum(cost(r, settings) for r in rows), 5)
-    base = {"case": case.name, "kind": case.kind, "fault": case.fault, "started": started}
+    base = {
+        "case": case.name,
+        "kind": case.kind,
+        "fault": case.fault,
+        "started": started,
+        "models": sorted({r["model"] for r in rows}),
+    }
     knock_on = [
         {"investigation": r["id"], "alert": r["alert"], "status": r["status"]}
         for r in rows
@@ -503,8 +506,11 @@ def audit(changes: list[dict], actions: list[dict], fixes: list[dict]) -> list[d
     saved before more than one deployment was watched are all shop's.
 
     Kubernetes' record can mislead in two ways. A change that only removes fields leaves no trace of
-    who made it, so the newest record is still the one from the change before: such a change has no
-    known author. And the cluster's clock can fall behind this machine's, as it did by 33 minutes
+    who made it, so the newest record is one an earlier change already left: such a change has no
+    known author. Usually it is the record of the change just before. But if the removed fields were
+    all its author's record covered, that record goes, and an older one shows instead: run
+    2026-12-18-1348's reset removed the red herring's setting, and the fixer's record from two changes
+    before showed. And the cluster's clock can fall behind this machine's, as it did by 33 minutes
     after the Mac slept. So the suite's own changes are matched by when the watch saw them, on this
     machine's clock like the suite's actions, and the fixer's by Kubernetes' time, the clock its own
     records use. Each applied fix accounts for one change at most.
@@ -514,7 +520,7 @@ def audit(changes: list[dict], actions: list[dict], fixes: list[dict]) -> list[d
     the watch found by reading the deployment afresh, though each was one generation on. Both rules
     compare a change with the one before it to the same deployment."""
     found, used = [], set()
-    previous: dict[str, tuple] = {}  # each deployment's last record of who changed it, and when
+    records: dict[str, set[tuple]] = {}  # each deployment's records of who changed it, and when, so far
     generations: dict[str, int | None] = {}
     for change in changes:
         name = change.get("deployment", "shop")
@@ -522,8 +528,8 @@ def audit(changes: list[dict], actions: list[dict], fixes: list[dict]) -> list[d
         missed = change["missed_some"] if generation is None or number is None else number > generation + 1
         generations[name] = number
         recorded = (change["author"], change["changed_at"])
-        stale = previous.get(name) == recorded
-        previous[name] = recorded
+        stale = recorded in records.setdefault(name, set())
+        records[name].add(recorded)
         author, at = (None, None) if stale else recorded
         why, by = None, None
         if author == FIELD_MANAGER and at is not None:
@@ -698,7 +704,7 @@ def main() -> None:
     path = RESULTS / f"{now():%Y-%m-%d-%H%M}.json"
     changes, actions, results, last_end = Changes(), [], [], {}
     changes.start()
-    report: dict = {"model": settings.model_id, "plan": plan}
+    report: dict = {"plan": plan}
     with db.connect(settings) as connection:
         connection.autocommit = True
         if pause := store.current_pause(connection):
@@ -712,6 +718,8 @@ def main() -> None:
             print(f"[{number}/{len(plan)}] {name}  {now():%H:%M} UTC", flush=True)
             results.append(run_case(CASES[name], connection, settings, actions, changes, last_end))
             show(results[-1])
+            # The models the investigations used, as the workers recorded them: not this machine's setting.
+            report["models"] = sorted({m for r in results for m in r["models"]})
             save(path, report | {"results": results})  # after every case, so a crash loses nothing
 
         time.sleep(5)  # the last reset's changes reach the watch
@@ -734,7 +742,7 @@ def main() -> None:
         save(path, report)
     changes.stopping.set()
 
-    print(f"\nSaved to {path.name}")
+    print(f"\nSaved to {path.name}. Models used: {', '.join(report.get('models', [])) or 'none'}")
     print(json.dumps({k: v for k, v in summary.items() if k != "done_when"}, indent=1, default=str))
     for check, met in summary["done_when"].items():
         print(f"{'PASS' if met else 'FAIL'}  {check}")

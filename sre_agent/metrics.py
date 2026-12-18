@@ -96,11 +96,15 @@ def render(connection: Connection, settings: Settings) -> str:
     decisions_waiting = connection.execute(
         "SELECT count(*) FROM approvals WHERE decision IS NOT NULL AND resumed_at IS NULL"
     ).fetchone()[0]
-    requests, throttled, input_tokens, output_tokens, embedding_tokens = connection.execute(
-        "SELECT coalesce(sum(model_requests), 0), coalesce(sum(throttled_requests), 0),"
+    # By model, as each is costed at its own prices.
+    by_model = connection.execute(
+        "SELECT model, coalesce(sum(model_requests), 0), coalesce(sum(throttled_requests), 0),"
         " coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(embedding_tokens), 0)"
-        " FROM investigations WHERE triggered_by = 'alert'"
-    ).fetchone()
+        " FROM investigations WHERE triggered_by = 'alert' GROUP BY model"
+    ).fetchall()
+    requests, throttled, input_tokens, output_tokens, embedding_tokens = (
+        sum(row[i] for row in by_model) for i in range(1, 6)
+    )
 
     # Once an investigation has ended, its status only moves between answers (awaiting approval,
     # approved, fix applied, resolved...), so each of these only goes up, as a counter must.
@@ -112,11 +116,7 @@ def render(connection: Connection, settings: Settings) -> str:
     may_start = max(0, settings.max_investigations_per_hour - started_last_hour)
     held_back = max(0, queued - may_start)
     ready = queued - held_back + by_status["running"] + decisions_waiting
-    dollars = (
-        input_tokens * settings.input_price
-        + output_tokens * settings.output_price
-        + embedding_tokens * settings.embedding_price
-    ) / 1_000_000
+    dollars = sum(settings.dollars(model, *tokens) for model, _, _, *tokens in by_model)
 
     lines = [
         *_metric(
@@ -186,7 +186,7 @@ def render(connection: Connection, settings: Settings) -> str:
         *_metric(
             "sre_model_cost_dollars_total",
             "counter",
-            "What the model calls cost, in US dollars, at the prices in the settings",
+            "What the model calls cost, in US dollars, each at its model's prices",
             ("", f"{dollars:.6f}"),
         ),
     ]

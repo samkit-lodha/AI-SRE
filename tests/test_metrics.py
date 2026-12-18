@@ -169,6 +169,23 @@ def test_model_use_and_its_cost(connection, settings):
     assert found["sre_model_cost_dollars_total"] == pytest.approx(expected, abs=1e-6)
 
 
+def test_each_model_s_tokens_cost_that_model_s_prices(connection, settings):
+    large = settings.model_copy(
+        update={"model_id": "openai.gpt-oss-120b-1:0", "input_price": 0.1545, "output_price": 0.618}
+    )
+    queue(connection, 2)
+    for model in ("openai.gpt-oss-120b-1:0", "openai.gpt-oss-20b-1:0"):
+        done(connection, store.take_job(connection, model, 100))
+    connection.execute(
+        "UPDATE investigations SET input_tokens = 1000000, output_tokens = 1000000, embedding_tokens = 0"
+    )
+    found = render(connection, large)
+    assert found["sre_model_requests_total"] == 2
+    assert found['sre_model_tokens_total{kind="input"}'] == 2000000
+    expected = (0.1545 + 0.618) + (0.0721 + 0.309)
+    assert found["sre_model_cost_dollars_total"] == pytest.approx(expected, abs=1e-6)
+
+
 def test_manual_investigations_are_not_counted(connection, settings):
     queue(connection, 1)
     incident = connection.execute("SELECT id FROM incidents").fetchone()[0]

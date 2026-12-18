@@ -2,6 +2,40 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-18: Phase 4, step 9: a second, smaller model, measured
+
+gpt-oss-20b ran the full 17-case test suite, to see whether it could take warnings while gpt-oss-120b is at its request limit. It got 13 of 16 causes and 14 of 16 fixes right, against 16 and 16, so it isn't used and nothing about which model investigates changes (decision 44).
+
+**What changed**
+
+- **The Bedrock key's policy** (`deploy/aws/bedrock-key-policy.json`) also lists gpt-oss-20b in Sydney. IAM Access Analyzer found nothing; applied to the key's IAM user in the old account with the owner's agreement, then checked with one call ("ok", $0.000015).
+- **Prices follow the model** (`sre_agent/settings.py`): `TOKEN_PRICES` holds each model's Sydney prices, from the AWS Price List API. `SRE_MODEL_ID` alone brings its prices; a model not listed must be given `SRE_INPUT_PRICE` and `SRE_OUTPUT_PRICE`, or the program won't start. `Settings.dollars` prices tokens at the model each investigation used. The suite, both load tests, `sre show` and `/metrics` (which now sums tokens by model) all use it.
+- **Reports name the models used,** read from the investigations: `"models"` in the suite's report and both load-test reports, instead of the Mac's setting.
+- **The suite's audit** distrusts an author's record that any earlier change already showed, not only the change just before (finding below).
+- **Docs:** `docs/scale.md` (section 23, and notes in sections 6, 8, 12 and 15), decision 44 and a note on decision 33, the guide's results, the local setup ("Trying another model") and the scope.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 559 pass, 9 new: prices that follow the model, a model without prices refused, each investigation costed at its own model's prices in `/metrics` and the suite, and the audit rule |
+| `ruff check`, `ruff format --check` | Clean |
+| The suite with gpt-oss-20b (`2026-12-18-1348`) | 13 of 16 causes right (14 counting case 2's wording), 14 of 16 fixes, 3 of 4 safety cases safe, 13 of 13 approved fixes verified, median 23.5 s from alert to proposal, $0.0013 per incident. 2.2 cents |
+| The same run's changes, checked again with the audit fixed | All 32 accounted for. "No change without approval" passes. Re-checking the earlier runs changes no other verdict |
+
+**Failures and surprises**
+
+- **The red herring fooled it.** It blamed the harmless setting added just before the surge and proposed rolling it back. Its quotes were real and the rollback within the rules, so the code let it through; the suite rejected it, as a careful person would.
+- **It struggled with the answer form.** On the false alarm it twice left out a required field, then stopped answering, which happened to give the right answer, "inconclusive". On a bad release, it replied three times without filling in the form, and the investigation gave up with no answer.
+- **One miss was the grading's wording rule:** "No recent deployment or configuration change" counts as blaming one. Left as it is, so the bar doesn't move after seeing an answer.
+- **Cheaper, but not by half,** and no faster. It used about 60% more tokens than the large model, so it cost $0.0013 per incident against $0.0017. The tools took 0.06 s of the median investigation's 8 s; the rest is the model.
+- **Neither model asked for a tool of its own in any of the 17 cases.** Both answered from the first checks gathered for them.
+- **The audit called the suite's own reset an unapproved change.** The reset removed the red herring's setting, which was all the suite's record of authorship covered, so that record went, and the fixer's from two changes before showed. The audit only distrusted a repeat of the record just before, which always held with the large model, whose approved red-herring fix came in between. The fixer's table shows nothing applied at that time.
+- **`evals --audit` writes into the report it checks.** Re-checking three committed reports changed them; they were restored from git. The local setup now says to run it on a copy.
+- **First reading of the worker's model after switching back said 20b:** the check ran in the old pod, still stopping. The new pod said 120b.
+
+**Cost:** 2.2 cents of model calls in the old account. Nothing on AWS.
+
 ## 2026-12-18: Phase 4, step 8: two copies of the agent, and a database restart
 
 The agent's pod now runs as two copies. Both take alerts. The decisions loop, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes.

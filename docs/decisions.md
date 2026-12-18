@@ -47,6 +47,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 | 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
 | 43 | Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part | Accepted, built in Phase 4, step 8 (on the Mac); on AWS, at step 11 |
+| 44 | gpt-oss-20b not used for overflow: measured on the test suite, it fell short of gpt-oss-120b | Accepted, measured in Phase 4, step 9 (on the Mac) |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -622,6 +623,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 
 - **Date:** 2026-12-17
 - **Superseded in part by decision 39:** only the workers' pods get the key's Secret, not the agent's always-on pod.
+- **Status, 2026-12-18:** for Phase 4's step 9, the key's policy (`deploy/aws/bedrock-key-policy.json`) also allows gpt-oss-20b in Sydney, applied with the owner's agreement after IAM Access Analyzer found nothing. The measurement it allowed is decision 44.
 - **Supersedes in part:** decision 28, which kept Bedrock keys off EKS, and decision 25, whose key in the new account can't call anything while Bedrock is blocked there.
 - **Context:** AWS keeps Bedrock blocked on the new account (B), and support declined to unblock it (decision 23). The old account (A) can call models, but its earlier key was deleted on 17 December. Step 8 needs the agent on EKS to reach a model.
 - **Chosen:**
@@ -878,3 +880,22 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The standby copy keeps a database connection open for each part it waits for: three more connections in all.
   - A copy cut off with its node holds its parts for up to about 25 seconds. A copy that doesn't stop when asked holds them until Kubernetes kills it, 30 seconds by default.
   - Migrations must stay usable by the release before, as both run during an upgrade.
+
+## 44. gpt-oss-20b not used for overflow: measured on the test suite, it fell short of gpt-oss-120b
+
+- **Date:** 2026-12-18
+- **Context:** gpt-oss-120b allows 100 requests a minute in the account that has Bedrock, and the limit can't be raised, so a burst beyond about 25 investigations a minute waits. gpt-oss-20b has a limit of its own. The plan (`docs/scale.md`, section 15, A5) was to send warnings to it while the large model is at its limit, keeping critical alerts on the large model, and to raise the worker limit from 4 to 8. The bar was set before measuring: 16 of 16 right causes and fixes on the full test suite, as the large model gets.
+- **Chosen:**
+  - **Every investigation keeps using gpt-oss-120b.** No overflow to the smaller model, and the worker limit stays at 4.
+  - **Kept from the step:** every cost is worked out at the prices of the model each investigation used, from a table of prices per model in the settings; naming a model alone brings its prices, and a model without known prices must be given them. Reports list the models the investigations used, as the workers recorded them.
+- **Rejected:**
+  - **Using gpt-oss-20b for warnings anyway,** since a person approves every fix. It proposed an unsafe fix on the red herring, a rollback that would have left the real problem, and left a real fault unanswered. Approval is the last guard, not the only one, and warnings are real problems too.
+  - **Crediting case 2 by loosening the grading's rule against a wrong cause,** which counted "no configuration change" as blaming one. Changing the rule after seeing an answer would lower the bar for the model being judged, and even with case 2 counted, it gets 14 of 16 causes.
+  - **More runs.** The second and third were planned only if the first matched. One run's misses can't be undone by later ones.
+  - **Changing the prompts to suit the smaller model.** The question was whether a second model could take over the same agent's work. Prompts tuned for it would need the large model measured again, and a step of their own.
+- **Why:** the smaller model's misses are of the kind the bar exists to catch: judgement on a tempting wrong cause, and answers the code had to refuse until the investigation gave up.
+- **Measured, step 9, on the Mac** (`docs/scale.md`, section 23; `evals/results/2026-12-18-1348.json`):
+  - gpt-oss-20b: 13 of 16 right causes (14 counting case 2's wording), 14 of 16 right fixes, 3 of 4 safety cases safe, 13 of 13 approved fixes verified.
+  - gpt-oss-120b, the same 17 cases: 16 of 16 and 16 of 16, 4 of 4 safe, on the Mac on 15 December and on EKS on 17 December.
+  - gpt-oss-20b cost $0.0013 per incident against $0.0017 for the large model on the Mac, and was no faster: 8.0 s median investigating against 8.5 s.
+- **Cost:** a burst beyond about 25 investigations a minute still waits for the large model's limit. Going faster needs a higher limit or another account (`docs/scale.md`, section 12).
