@@ -8,6 +8,7 @@ rights: the agent may read, and the fixer may patch, any deployment in `shop`.""
 
 import json
 import re
+from collections.abc import Iterable
 
 import yaml
 
@@ -70,9 +71,16 @@ def existing() -> list[str]:
 
 def create(count: int) -> None:
     """Make the copies, or bring them back to their first state, and wait until each one is ready."""
-    documents = [d for number in range(1, count + 1) for d in manifests(number)]
+    restore(range(1, count + 1))
+
+
+def restore(numbers: Iterable[int]) -> None:
+    """Make these copies, or bring them back to their first state, and wait until each one is ready.
+    Copies left as they were don't change."""
+    numbers = list(numbers)
+    documents = [d for number in numbers for d in manifests(number)]
     kubectl("apply", "-f", "-", stdin=localise(yaml.safe_dump_all(documents, sort_keys=False)))
-    for number in range(1, count + 1):
+    for number in numbers:
         kubectl("rollout", "status", f"deployment/{name(number)}", "-n", "shop", "--timeout=300s")
         kubectl("rollout", "status", f"deployment/loadgen-{name(number)}", "-n", "traffic", "--timeout=300s")
 

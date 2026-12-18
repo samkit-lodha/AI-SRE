@@ -305,6 +305,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The stand-in incident and investigation for the misleading memory stay in the history, labelled as planted.
   - The grading of causes is by patterns. An answer that names the red herring only to rule it out can be marked wrong, so wrong answers are read by hand before they are reported.
 - **Status, 2026-12-17:** the watch also works on EKS, once the third exception above was allowed for. EKS can send its own audit log to CloudWatch, but Phase 3 didn't turn it on: it is charged per GB, and the watch was enough.
+- **Status, 2026-12-18:** at Phase 4, step 6, the watch can cover every deployment in the `shop` namespace, so three copies of the app can be broken and fixed at once (`docs/scale.md`, section 20). The rules above apply to each deployment on its own:
+  - a fix accounts only for a change to its own service;
+  - an action of the test's accounts only for the deployments it names;
+  - generations are counted per deployment.
+
+  So two fixes to different copies in the same second are told apart. The 17-case suite still watches `shop` alone.
 
 ## 22. Terraform for everything on AWS, with its state in S3
 

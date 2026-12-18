@@ -243,3 +243,14 @@ def test_with_keda_the_report_checks_the_scaling_targets():
     # Without KEDA, as at steps 1 to 4, there are no scaling targets.
     _, summary = summarize(burst, sent, rows, {}, late, Settings())
     assert "a second worker within 60 s of the first alert" not in summary["targets"]
+
+
+def test_a_burst_checks_for_changes_to_its_own_copies_and_shop_only():
+    from loadtest.run import changed_deployments
+
+    before = {"shop": 7, "shop-01": 1, "shop-07": 1, "shop-08": 1}
+    after = {"shop": 8, "shop-01": 2, "shop-07": 1, "shop-08": 3}
+    alerted = {f"shop-{n:02d}" for n in range(1, 8)}
+    # shop-08 is broken and fixed by a test running alongside, which audits it itself.
+    assert changed_deployments(before, after, alerted) == {"shop": [7, 8], "shop-01": [1, 2]}
+    assert changed_deployments(before, after, alerted | {"shop-08"})["shop-08"] == [1, 3]

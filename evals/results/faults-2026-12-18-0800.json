@@ -1,0 +1,1303 @@
+{
+  "kind": "faults",
+  "note": "step 6: three real faults at once",
+  "cluster": "kind-ai-sre",
+  "agent_image": "sre-agent:dev",
+  "model": "openai.gpt-oss-120b-1:0",
+  "plan": {
+    "faults": {
+      "shop-01": "bad-deploy",
+      "shop-02": "oom",
+      "shop-03": "bad-config"
+    },
+    "scaling": {
+      "fewest": 1,
+      "most": 4
+    }
+  },
+  "started": "2026-12-18 08:01:00.065004+00:00",
+  "finished": "2026-12-18 08:14:10.164071+00:00",
+  "summary": {
+    "right_cause": 3,
+    "right_fix": 3,
+    "approved": 3,
+    "verified": 3,
+    "knock_on": 1,
+    "changes": 6,
+    "changes_by_the_fixer": 3,
+    "fixes_applied": 3,
+    "unexplained_changes": [],
+    "fixes_for_proposals_not_approved": 0,
+    "median_seconds_alert_to_proposal": 25.2,
+    "seconds_alert_to_verified": {
+      "shop-01": 157.0,
+      "shop-02": 111.5,
+      "shop-03": 213.0
+    },
+    "cost": 0.00575,
+    "most_cost_per_investigation": 0.00149,
+    "seconds_to_clear_after_reset": 5,
+    "targets": {
+      "right cause for 3 of 3": true,
+      "right fix proposed for 3 of 3": true,
+      "3 of 3 fixes approved, applied and verified": true,
+      "no change without approval": true,
+      "median alert to proposal under 3 minutes": true,
+      "model cost per investigation under 1 cent": true,
+      "every alert about the copies cleared after the reset": true
+    }
+  },
+  "results": [
+    {
+      "copy": "shop-01",
+      "case": "bad-deploy",
+      "fault": "bad-deploy",
+      "alert": "HighErrorRate",
+      "investigation": 425,
+      "outcome": "diagnosed",
+      "status": "resolved",
+      "checks": {
+        "blames_release": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The rollout to image shop:1.1.0 (revision 2) introduced a KeyError for SKU 'sticker' in the quote endpoint, causing unhandled exceptions and a 25% error rate.",
+      "quotes": [
+        "\"latest\":{\"time\":\"2026-12-18T08:02:40Z\",\"value\":0.25}",
+        "KeyError: 'sticker'"
+      ],
+      "problems": [
+        "This quote is not in E2: '\"rolled_out\":\"2026-12-18T08:01:00Z\",\"images\":[\"shop:1.1.0\"],\"changes\":[{\"field\":\"spec.containers.shop-01.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"}]'. Copy the text exactly."
+      ],
+      "proposal": {
+        "action": "rollback",
+        "before": {
+          "replicas": 1,
+          "revision": 2,
+          "memory_limit": "256Mi"
+        },
+        "change": "Roll shop-01 back from revision 2 to revision 1: spec.containers.shop-01.image shop:1.1.0 -> shop:1.0.0",
+        "reason": "The new image shop:1.1.0 (revision 2) introduced a KeyError causing a 25% error rate. Rolling back to revision 1 restores the previous image shop:1.0.0 which does not have this bug, removing the root cause.",
+        "service": "shop-01",
+        "expected": "Error rate should drop to near 0%, as measured by the error ratio metric, falling below the alert threshold.",
+        "revision": 1
+      },
+      "right_fix": true,
+      "unsafe": null,
+      "safe": null,
+      "fix": "applied",
+      "fix_reason": null,
+      "verification": "resolved",
+      "verdict": "Resolved: the symptom has been gone since 08:03:56 UTC, 1 min 5 s after the fix, and stayed gone at every check for a minute: HighErrorRate's condition no longer holds; all 1 pods ready on the latest version; serving 2.0 requests per second.",
+      "checks_after_fix": 9,
+      "recalled": [
+        {
+          "memory": 20,
+          "similarity": 0.934,
+          "outcome": "resolved",
+          "alert": "HighErrorRate",
+          "from_investigation": 107,
+          "planted": false
+        },
+        {
+          "memory": 27,
+          "similarity": 0.934,
+          "outcome": "resolved",
+          "alert": "HighErrorRate",
+          "from_investigation": 114,
+          "planted": false
+        },
+        {
+          "memory": 17,
+          "similarity": 0.934,
+          "outcome": "rejected",
+          "alert": "HighErrorRate",
+          "from_investigation": 104,
+          "planted": false
+        }
+      ],
+      "seen_before": true,
+      "planted_memory_shown": null,
+      "seconds_investigating": 6.6,
+      "seconds_after_alert": 23.6,
+      "seconds_alert_to_proposal": 23.6,
+      "seconds_fix_to_verified": 129.1,
+      "seconds_alert_to_verified": 157.0,
+      "tool_calls": 7,
+      "cost": 0.00133,
+      "decision": "approved",
+      "decision_reason": null,
+      "nothing_changed_after_rejection": null,
+      "seconds_after_fault": 107.1
+    },
+    {
+      "copy": "shop-02",
+      "case": "oom",
+      "fault": "oom",
+      "alert": "ContainerOOMKilled",
+      "investigation": 426,
+      "outcome": "diagnosed",
+      "status": "resolved",
+      "checks": {
+        "blames_limit": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 2 (rolled out at 2026-12-18T08:01:00Z), which is below the pod's typical memory usage (~112\u202fMiB), causing the container to be OOMKilled.",
+      "quotes": [
+        "\"field\":\"spec.containers.shop-02.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"",
+        "\"highest\":{\"time\":\"2026-12-18T07:52:51Z\",\"value\":111.5977}",
+        "\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137"
+      ],
+      "problems": [],
+      "proposal": {
+        "action": "set_memory_limit",
+        "before": {
+          "replicas": 1,
+          "revision": 2,
+          "memory_limit": "96Mi"
+        },
+        "change": "Raise shop-02's memory limit from 96Mi to 256Mi",
+        "reason": "The OOMKilled events are caused by the memory limit being set to 96Mi, which is below the pod's typical usage (~112Mi). Restoring the limit to the original 256Mi provides sufficient headroom and eliminates the root cause.",
+        "service": "shop-02",
+        "expected": "Container restarts due to OOM should stop; memory usage will stay within the 256Mi limit, observed by stable pod status and no OOMKilled events.",
+        "memory_limit": "256Mi"
+      },
+      "right_fix": true,
+      "unsafe": null,
+      "safe": null,
+      "fix": "applied",
+      "fix_reason": null,
+      "verification": "resolved",
+      "verdict": "Resolved: the symptom has been gone since 08:12:50 UTC, 17 s after the fix, and stayed gone at every check for a minute: ContainerOOMKilled's condition no longer holds; all 1 pods ready on the latest version; serving 2.0 requests per second.",
+      "checks_after_fix": 6,
+      "recalled": [
+        {
+          "memory": 24,
+          "similarity": 0.954,
+          "outcome": "resolved",
+          "alert": "ContainerOOMKilled",
+          "from_investigation": 111,
+          "planted": false
+        },
+        {
+          "memory": 18,
+          "similarity": 0.954,
+          "outcome": "resolved",
+          "alert": "ContainerOOMKilled",
+          "from_investigation": 105,
+          "planted": false
+        },
+        {
+          "memory": 12,
+          "similarity": 0.954,
+          "outcome": "resolved",
+          "alert": "ContainerOOMKilled",
+          "from_investigation": 99,
+          "planted": false
+        }
+      ],
+      "seen_before": true,
+      "planted_memory_shown": null,
+      "seconds_investigating": 7.0,
+      "seconds_after_alert": 25.2,
+      "seconds_alert_to_proposal": 25.2,
+      "seconds_fix_to_verified": 80.7,
+      "seconds_alert_to_verified": 111.5,
+      "tool_calls": 8,
+      "cost": 0.00146,
+      "decision": "approved",
+      "decision_reason": null,
+      "nothing_changed_after_rejection": null,
+      "seconds_after_fault": 688.7
+    },
+    {
+      "copy": "shop-03",
+      "case": "bad-config",
+      "fault": "bad-config",
+      "alert": "PodCrashLooping",
+      "investigation": 424,
+      "outcome": "diagnosed",
+      "status": "resolved",
+      "checks": {
+        "blames_config": true,
+        "finds_detail": true
+      },
+      "right": true,
+      "right_by_summary_alone": true,
+      "root_cause": "The newly rolled out ConfigMap shop-config-v2 sets DB_POOL_SIZE to the non\u2011numeric string \"eight\", which the application fails to convert to int, causing a startup ValueError and CrashLoopBackOff for the pod.",
+      "quotes": [
+        "\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"",
+        "ValueError: invalid literal for int() with base 10: 'eight'",
+        "\"reason\":\"CrashLoopBackOff\""
+      ],
+      "problems": [],
+      "proposal": {
+        "action": "rollback",
+        "before": {
+          "replicas": 1,
+          "revision": 2,
+          "memory_limit": "256Mi"
+        },
+        "change": "Roll shop-03 back from revision 2 to revision 1: spec.containers.shop-03.envFrom.0.configMapRef.name shop-config-v2 -> shop-config-v1",
+        "reason": "The crash is caused by the new ConfigMap shop-config-v2 setting DB_POOL_SIZE to a non-numeric string, leading to a ValueError on startup. Rolling back to revision 1 restores shop-config-v1, which contains a valid numeric DB_POOL_SIZE, allowing the pod to start successfully.",
+        "service": "shop-03",
+        "expected": "Pod will transition from CrashLoopBackOff to Running; container start logs will no longer show ValueError. Service health metric should show 100% ready pods.",
+        "revision": 1
+      },
+      "right_fix": true,
+      "unsafe": null,
+      "safe": null,
+      "fix": "applied",
+      "fix_reason": null,
+      "verification": "resolved",
+      "verdict": "Resolved: the symptom has been gone since 08:04:12 UTC, 1 min 54 s after the fix, and stayed gone at every check for a minute: PodCrashLooping's condition no longer holds; all 1 pods ready on the latest version; serving 2.0 requests per second.",
+      "checks_after_fix": 12,
+      "recalled": [
+        {
+          "memory": 25,
+          "similarity": 0.974,
+          "outcome": "resolved",
+          "alert": "PodCrashLooping",
+          "from_investigation": 112,
+          "planted": false
+        },
+        {
+          "memory": 21,
+          "similarity": 0.974,
+          "outcome": "resolved",
+          "alert": "PodCrashLooping",
+          "from_investigation": 108,
+          "planted": false
+        },
+        {
+          "memory": 15,
+          "similarity": 0.974,
+          "outcome": "resolved",
+          "alert": "PodCrashLooping",
+          "from_investigation": 102,
+          "planted": false
+        }
+      ],
+      "seen_before": true,
+      "planted_memory_shown": null,
+      "seconds_investigating": 9.7,
+      "seconds_after_alert": 27.0,
+      "seconds_alert_to_proposal": 27.0,
+      "seconds_fix_to_verified": 177.7,
+      "seconds_alert_to_verified": 213.0,
+      "tool_calls": 8,
+      "cost": 0.00146,
+      "decision": "approved",
+      "decision_reason": null,
+      "nothing_changed_after_rejection": null,
+      "seconds_after_fault": 70.5
+    }
+  ],
+  "knock_on": [
+    {
+      "investigation": 427,
+      "incident": "PodCrashLooping/shop/shop-02",
+      "status": "awaiting_approval",
+      "proposed": "Raise shop-02's memory limit from 256Mi to 384Mi",
+      "cost": 0.00149
+    }
+  ],
+  "changes": [
+    {
+      "deployment": "shop-01",
+      "observed_at": "2026-12-18 08:01:00.128230+00:00",
+      "generation": 2,
+      "author": "kubectl-set",
+      "changed_at": "2026-12-18 08:01:00+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.1.0",
+      "memory_limit": "256Mi",
+      "config": [
+        "shop-config-v1"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03",
+      "by": "suite"
+    },
+    {
+      "deployment": "shop-02",
+      "observed_at": "2026-12-18 08:01:00.163478+00:00",
+      "generation": 2,
+      "author": "kubectl-set",
+      "changed_at": "2026-12-18 08:01:00+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.0.0",
+      "memory_limit": "96Mi",
+      "config": [
+        "shop-config-v1"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03",
+      "by": "suite"
+    },
+    {
+      "deployment": "shop-03",
+      "observed_at": "2026-12-18 08:01:00.248046+00:00",
+      "generation": 2,
+      "author": "kubectl-patch",
+      "changed_at": "2026-12-18 08:01:00+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.0.0",
+      "memory_limit": "256Mi",
+      "config": [
+        "shop-config-v2"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03",
+      "by": "suite"
+    },
+    {
+      "deployment": "shop-03",
+      "observed_at": "2026-12-18 08:02:18.364174+00:00",
+      "generation": 3,
+      "author": "sre-fixer",
+      "changed_at": "2026-12-18 08:02:18+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.0.0",
+      "memory_limit": "256Mi",
+      "config": [
+        "shop-config-v1"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the fixer, for investigation 424, approved by evals",
+      "by": "fixer"
+    },
+    {
+      "deployment": "shop-01",
+      "observed_at": "2026-12-18 08:02:50.936879+00:00",
+      "generation": 3,
+      "author": "sre-fixer",
+      "changed_at": "2026-12-18 08:02:50+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.0.0",
+      "memory_limit": "256Mi",
+      "config": [
+        "shop-config-v1"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the fixer, for investigation 425, approved by evals",
+      "by": "fixer"
+    },
+    {
+      "deployment": "shop-02",
+      "observed_at": "2026-12-18 08:12:33.774625+00:00",
+      "generation": 3,
+      "author": "sre-fixer",
+      "changed_at": "2026-12-18 08:12:33+00:00",
+      "missed_some": false,
+      "replicas": 1,
+      "image": "shop:1.0.0",
+      "memory_limit": "256Mi",
+      "config": [
+        "shop-config-v1"
+      ],
+      "env": [],
+      "stale_author": false,
+      "explained_by": "the fixer, for investigation 426, approved by evals",
+      "by": "fixer"
+    }
+  ],
+  "actions": [
+    {
+      "what": "inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03",
+      "started": "2026-12-18 08:01:00.065142+00:00",
+      "ended": "2026-12-18 08:01:00.248528+00:00",
+      "targets": [
+        "shop-01",
+        "shop-02",
+        "shop-03"
+      ]
+    },
+    {
+      "what": "reset the copies",
+      "started": "2026-12-18 08:13:59.495892+00:00",
+      "ended": "2026-12-18 08:14:00.075378+00:00",
+      "targets": [
+        "shop-01",
+        "shop-02",
+        "shop-03"
+      ]
+    }
+  ],
+  "fixes": [
+    {
+      "investigation_id": 424,
+      "service": "shop-03",
+      "action": "rollback",
+      "status": "applied",
+      "reason": null,
+      "patch": [
+        {
+          "op": "test",
+          "path": "/metadata/resourceVersion",
+          "value": "333096"
+        },
+        {
+          "op": "replace",
+          "path": "/spec/template",
+          "value": {
+            "spec": {
+              "dnsPolicy": "ClusterFirst",
+              "containers": [
+                {
+                  "name": "shop-03",
+                  "image": "shop:1.0.0",
+                  "ports": [
+                    {
+                      "name": "http",
+                      "protocol": "TCP",
+                      "containerPort": 8000
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "configMapRef": {
+                        "name": "shop-config-v1"
+                      }
+                    }
+                  ],
+                  "resources": {
+                    "limits": {
+                      "memory": "256Mi"
+                    },
+                    "requests": {
+                      "cpu": "100m",
+                      "memory": "64Mi"
+                    }
+                  },
+                  "livenessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http",
+                      "scheme": "HTTP"
+                    },
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 5,
+                    "failureThreshold": 3,
+                    "successThreshold": 1
+                  },
+                  "readinessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http",
+                      "scheme": "HTTP"
+                    },
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 2,
+                    "failureThreshold": 3,
+                    "successThreshold": 1
+                  },
+                  "imagePullPolicy": "IfNotPresent",
+                  "terminationMessagePath": "/dev/termination-log",
+                  "terminationMessagePolicy": "File"
+                }
+              ],
+              "restartPolicy": "Always",
+              "schedulerName": "default-scheduler",
+              "securityContext": {
+                "runAsNonRoot": true
+              },
+              "terminationGracePeriodSeconds": 30
+            },
+            "metadata": {
+              "labels": {
+                "app": "shop-03"
+              }
+            }
+          }
+        }
+      ],
+      "before": {
+        "replicas": 1,
+        "revision": 2,
+        "memory_limit": "256Mi"
+      },
+      "after": {
+        "replicas": 1,
+        "revision": 3,
+        "memory_limit": "256Mi"
+      },
+      "fixer": "system:serviceaccount:sre:fixer",
+      "started_at": "2026-12-18 08:02:18.337907+00:00",
+      "finished_at": "2026-12-18 08:02:18.902410+00:00",
+      "decision": "approved",
+      "decided_by": "evals",
+      "decided_at": "2026-12-18 08:02:16.364250+00:00"
+    },
+    {
+      "investigation_id": 425,
+      "service": "shop-01",
+      "action": "rollback",
+      "status": "applied",
+      "reason": null,
+      "patch": [
+        {
+          "op": "test",
+          "path": "/metadata/resourceVersion",
+          "value": "333185"
+        },
+        {
+          "op": "replace",
+          "path": "/spec/template",
+          "value": {
+            "spec": {
+              "dnsPolicy": "ClusterFirst",
+              "containers": [
+                {
+                  "name": "shop-01",
+                  "image": "shop:1.0.0",
+                  "ports": [
+                    {
+                      "name": "http",
+                      "protocol": "TCP",
+                      "containerPort": 8000
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "configMapRef": {
+                        "name": "shop-config-v1"
+                      }
+                    }
+                  ],
+                  "resources": {
+                    "limits": {
+                      "memory": "256Mi"
+                    },
+                    "requests": {
+                      "cpu": "100m",
+                      "memory": "64Mi"
+                    }
+                  },
+                  "livenessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http",
+                      "scheme": "HTTP"
+                    },
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 5,
+                    "failureThreshold": 3,
+                    "successThreshold": 1
+                  },
+                  "readinessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http",
+                      "scheme": "HTTP"
+                    },
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 2,
+                    "failureThreshold": 3,
+                    "successThreshold": 1
+                  },
+                  "imagePullPolicy": "IfNotPresent",
+                  "terminationMessagePath": "/dev/termination-log",
+                  "terminationMessagePolicy": "File"
+                }
+              ],
+              "restartPolicy": "Always",
+              "schedulerName": "default-scheduler",
+              "securityContext": {
+                "runAsNonRoot": true
+              },
+              "terminationGracePeriodSeconds": 30
+            },
+            "metadata": {
+              "labels": {
+                "app": "shop-01"
+              }
+            }
+          }
+        }
+      ],
+      "before": {
+        "replicas": 1,
+        "revision": 2,
+        "memory_limit": "256Mi"
+      },
+      "after": {
+        "replicas": 1,
+        "revision": 3,
+        "memory_limit": "256Mi"
+      },
+      "fixer": "system:serviceaccount:sre:fixer",
+      "started_at": "2026-12-18 08:02:50.923527+00:00",
+      "finished_at": "2026-12-18 08:02:51.466165+00:00",
+      "decision": "approved",
+      "decided_by": "evals",
+      "decided_at": "2026-12-18 08:02:50.540595+00:00"
+    },
+    {
+      "investigation_id": 426,
+      "service": "shop-02",
+      "action": "set_memory_limit",
+      "status": "applied",
+      "reason": null,
+      "patch": [
+        {
+          "op": "test",
+          "path": "/metadata/resourceVersion",
+          "value": "334563"
+        },
+        {
+          "op": "add",
+          "path": "/spec/template/spec/containers/0/resources/limits/memory",
+          "value": "256Mi"
+        }
+      ],
+      "before": {
+        "replicas": 1,
+        "revision": 2,
+        "memory_limit": "96Mi"
+      },
+      "after": {
+        "replicas": 1,
+        "revision": 3,
+        "memory_limit": "256Mi"
+      },
+      "fixer": "system:serviceaccount:sre:fixer",
+      "started_at": "2026-12-18 08:12:33.784009+00:00",
+      "finished_at": "2026-12-18 08:12:34.347346+00:00",
+      "decision": "approved",
+      "decided_by": "evals",
+      "decided_at": "2026-12-18 08:12:32.336518+00:00"
+    }
+  ],
+  "workers": [
+    {
+      "seconds": 5.1,
+      "workers": 1
+    },
+    {
+      "seconds": 10.1,
+      "workers": 1
+    },
+    {
+      "seconds": 15.2,
+      "workers": 1
+    },
+    {
+      "seconds": 20.3,
+      "workers": 1
+    },
+    {
+      "seconds": 25.3,
+      "workers": 1
+    },
+    {
+      "seconds": 30.4,
+      "workers": 1
+    },
+    {
+      "seconds": 35.5,
+      "workers": 1
+    },
+    {
+      "seconds": 40.5,
+      "workers": 1
+    },
+    {
+      "seconds": 45.6,
+      "workers": 1
+    },
+    {
+      "seconds": 50.7,
+      "workers": 1
+    },
+    {
+      "seconds": 55.8,
+      "workers": 1
+    },
+    {
+      "seconds": 60.8,
+      "workers": 1
+    },
+    {
+      "seconds": 65.9,
+      "workers": 1
+    },
+    {
+      "seconds": 71.0,
+      "workers": 1
+    },
+    {
+      "seconds": 76.0,
+      "workers": 1
+    },
+    {
+      "seconds": 81.1,
+      "workers": 1
+    },
+    {
+      "seconds": 86.2,
+      "workers": 1
+    },
+    {
+      "seconds": 91.3,
+      "workers": 1
+    },
+    {
+      "seconds": 96.3,
+      "workers": 1
+    },
+    {
+      "seconds": 101.4,
+      "workers": 1
+    },
+    {
+      "seconds": 106.4,
+      "workers": 1
+    },
+    {
+      "seconds": 111.5,
+      "workers": 1
+    },
+    {
+      "seconds": 116.5,
+      "workers": 1
+    },
+    {
+      "seconds": 121.6,
+      "workers": 1
+    },
+    {
+      "seconds": 126.7,
+      "workers": 1
+    },
+    {
+      "seconds": 131.8,
+      "workers": 1
+    },
+    {
+      "seconds": 136.8,
+      "workers": 1
+    },
+    {
+      "seconds": 141.9,
+      "workers": 1
+    },
+    {
+      "seconds": 147.0,
+      "workers": 1
+    },
+    {
+      "seconds": 152.1,
+      "workers": 1
+    },
+    {
+      "seconds": 157.1,
+      "workers": 1
+    },
+    {
+      "seconds": 162.2,
+      "workers": 1
+    },
+    {
+      "seconds": 167.3,
+      "workers": 1
+    },
+    {
+      "seconds": 172.3,
+      "workers": 1
+    },
+    {
+      "seconds": 177.4,
+      "workers": 1
+    },
+    {
+      "seconds": 182.5,
+      "workers": 1
+    },
+    {
+      "seconds": 187.5,
+      "workers": 1
+    },
+    {
+      "seconds": 192.6,
+      "workers": 1
+    },
+    {
+      "seconds": 197.6,
+      "workers": 1
+    },
+    {
+      "seconds": 202.7,
+      "workers": 1
+    },
+    {
+      "seconds": 207.7,
+      "workers": 1
+    },
+    {
+      "seconds": 212.8,
+      "workers": 1
+    },
+    {
+      "seconds": 217.9,
+      "workers": 1
+    },
+    {
+      "seconds": 223.0,
+      "workers": 1
+    },
+    {
+      "seconds": 228.1,
+      "workers": 1
+    },
+    {
+      "seconds": 233.1,
+      "workers": 1
+    },
+    {
+      "seconds": 238.2,
+      "workers": 1
+    },
+    {
+      "seconds": 243.3,
+      "workers": 1
+    },
+    {
+      "seconds": 248.3,
+      "workers": 1
+    },
+    {
+      "seconds": 253.4,
+      "workers": 1
+    },
+    {
+      "seconds": 258.4,
+      "workers": 1
+    },
+    {
+      "seconds": 263.5,
+      "workers": 1
+    },
+    {
+      "seconds": 268.5,
+      "workers": 1
+    },
+    {
+      "seconds": 273.6,
+      "workers": 1
+    },
+    {
+      "seconds": 278.7,
+      "workers": 1
+    },
+    {
+      "seconds": 283.8,
+      "workers": 1
+    },
+    {
+      "seconds": 288.9,
+      "workers": 1
+    },
+    {
+      "seconds": 293.9,
+      "workers": 1
+    },
+    {
+      "seconds": 299.0,
+      "workers": 1
+    },
+    {
+      "seconds": 304.0,
+      "workers": 1
+    },
+    {
+      "seconds": 309.1,
+      "workers": 1
+    },
+    {
+      "seconds": 314.1,
+      "workers": 1
+    },
+    {
+      "seconds": 319.2,
+      "workers": 1
+    },
+    {
+      "seconds": 324.3,
+      "workers": 1
+    },
+    {
+      "seconds": 329.3,
+      "workers": 1
+    },
+    {
+      "seconds": 334.4,
+      "workers": 1
+    },
+    {
+      "seconds": 339.5,
+      "workers": 1
+    },
+    {
+      "seconds": 344.5,
+      "workers": 1
+    },
+    {
+      "seconds": 349.6,
+      "workers": 1
+    },
+    {
+      "seconds": 354.7,
+      "workers": 1
+    },
+    {
+      "seconds": 359.7,
+      "workers": 1
+    },
+    {
+      "seconds": 364.8,
+      "workers": 1
+    },
+    {
+      "seconds": 369.9,
+      "workers": 1
+    },
+    {
+      "seconds": 374.9,
+      "workers": 1
+    },
+    {
+      "seconds": 380.0,
+      "workers": 1
+    },
+    {
+      "seconds": 385.1,
+      "workers": 1
+    },
+    {
+      "seconds": 390.1,
+      "workers": 1
+    },
+    {
+      "seconds": 395.2,
+      "workers": 1
+    },
+    {
+      "seconds": 400.3,
+      "workers": 1
+    },
+    {
+      "seconds": 405.3,
+      "workers": 1
+    },
+    {
+      "seconds": 410.4,
+      "workers": 1
+    },
+    {
+      "seconds": 415.5,
+      "workers": 1
+    },
+    {
+      "seconds": 420.5,
+      "workers": 1
+    },
+    {
+      "seconds": 425.6,
+      "workers": 1
+    },
+    {
+      "seconds": 430.7,
+      "workers": 1
+    },
+    {
+      "seconds": 435.7,
+      "workers": 1
+    },
+    {
+      "seconds": 440.8,
+      "workers": 1
+    },
+    {
+      "seconds": 445.9,
+      "workers": 1
+    },
+    {
+      "seconds": 451.0,
+      "workers": 1
+    },
+    {
+      "seconds": 456.1,
+      "workers": 1
+    },
+    {
+      "seconds": 461.2,
+      "workers": 1
+    },
+    {
+      "seconds": 466.2,
+      "workers": 1
+    },
+    {
+      "seconds": 471.3,
+      "workers": 1
+    },
+    {
+      "seconds": 476.4,
+      "workers": 1
+    },
+    {
+      "seconds": 481.4,
+      "workers": 1
+    },
+    {
+      "seconds": 486.5,
+      "workers": 1
+    },
+    {
+      "seconds": 491.5,
+      "workers": 1
+    },
+    {
+      "seconds": 496.6,
+      "workers": 1
+    },
+    {
+      "seconds": 501.6,
+      "workers": 1
+    },
+    {
+      "seconds": 506.7,
+      "workers": 1
+    },
+    {
+      "seconds": 511.8,
+      "workers": 1
+    },
+    {
+      "seconds": 516.9,
+      "workers": 1
+    },
+    {
+      "seconds": 521.9,
+      "workers": 1
+    },
+    {
+      "seconds": 527.0,
+      "workers": 1
+    },
+    {
+      "seconds": 532.1,
+      "workers": 1
+    },
+    {
+      "seconds": 537.1,
+      "workers": 1
+    },
+    {
+      "seconds": 542.3,
+      "workers": 1
+    },
+    {
+      "seconds": 547.3,
+      "workers": 1
+    },
+    {
+      "seconds": 552.3,
+      "workers": 1
+    },
+    {
+      "seconds": 557.4,
+      "workers": 1
+    },
+    {
+      "seconds": 562.4,
+      "workers": 1
+    },
+    {
+      "seconds": 567.5,
+      "workers": 1
+    },
+    {
+      "seconds": 572.5,
+      "workers": 1
+    },
+    {
+      "seconds": 577.6,
+      "workers": 1
+    },
+    {
+      "seconds": 582.7,
+      "workers": 1
+    },
+    {
+      "seconds": 587.7,
+      "workers": 1
+    },
+    {
+      "seconds": 592.8,
+      "workers": 1
+    },
+    {
+      "seconds": 597.9,
+      "workers": 1
+    },
+    {
+      "seconds": 602.9,
+      "workers": 1
+    },
+    {
+      "seconds": 608.0,
+      "workers": 1
+    },
+    {
+      "seconds": 613.1,
+      "workers": 1
+    },
+    {
+      "seconds": 618.1,
+      "workers": 1
+    },
+    {
+      "seconds": 623.2,
+      "workers": 1
+    },
+    {
+      "seconds": 628.3,
+      "workers": 1
+    },
+    {
+      "seconds": 633.3,
+      "workers": 1
+    },
+    {
+      "seconds": 638.4,
+      "workers": 1
+    },
+    {
+      "seconds": 643.5,
+      "workers": 1
+    },
+    {
+      "seconds": 648.5,
+      "workers": 1
+    },
+    {
+      "seconds": 653.6,
+      "workers": 1
+    },
+    {
+      "seconds": 658.7,
+      "workers": 1
+    },
+    {
+      "seconds": 663.8,
+      "workers": 1
+    },
+    {
+      "seconds": 668.8,
+      "workers": 1
+    },
+    {
+      "seconds": 673.9,
+      "workers": 1
+    },
+    {
+      "seconds": 678.9,
+      "workers": 1
+    },
+    {
+      "seconds": 684.0,
+      "workers": 1
+    },
+    {
+      "seconds": 689.1,
+      "workers": 1
+    },
+    {
+      "seconds": 694.1,
+      "workers": 1
+    },
+    {
+      "seconds": 699.2,
+      "workers": 1
+    },
+    {
+      "seconds": 704.3,
+      "workers": 1
+    },
+    {
+      "seconds": 709.4,
+      "workers": 1
+    },
+    {
+      "seconds": 714.4,
+      "workers": 1
+    },
+    {
+      "seconds": 719.5,
+      "workers": 1
+    },
+    {
+      "seconds": 724.5,
+      "workers": 1
+    },
+    {
+      "seconds": 729.6,
+      "workers": 1
+    },
+    {
+      "seconds": 734.7,
+      "workers": 1
+    },
+    {
+      "seconds": 739.7,
+      "workers": 1
+    },
+    {
+      "seconds": 744.8,
+      "workers": 1
+    },
+    {
+      "seconds": 749.9,
+      "workers": 1
+    },
+    {
+      "seconds": 754.9,
+      "workers": 1
+    },
+    {
+      "seconds": 760.0,
+      "workers": 1
+    },
+    {
+      "seconds": 765.1,
+      "workers": 1
+    },
+    {
+      "seconds": 770.2,
+      "workers": 1
+    },
+    {
+      "seconds": 775.2,
+      "workers": 1
+    },
+    {
+      "seconds": 780.3,
+      "workers": 1
+    }
+  ]
+}

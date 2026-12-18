@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -39,6 +39,7 @@ This page explains the problem with a worked example, what stands in the way in 
 17. [Step 3: the worker split out](#17-step-3-the-worker-split-out)
 18. [Step 4: watching the agent itself](#18-step-4-watching-the-agent-itself)
 19. [Step 5: KEDA on the Mac](#19-step-5-keda-on-the-mac)
+20. [Step 6: real faults at once](#20-step-6-real-faults-at-once)
 
 ## 1. The problem in one example
 
@@ -340,7 +341,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | **Done 17 Dec** (section 17): the bad release found, fixed and verified, each part in its own pod; a crashed worker's work taken back by the agent's pod. `/metrics` moved to step 4 |
 | 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | **Done 17 Dec** (section 18): 6 alerts, one more than planned, each set off in a drill and at people within 30 s to 2.5 min of its condition; none became an incident. A burst of 12 showed on every panel |
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | **Done 17 Dec** (section 19): from one worker to four 34 s after the first alert, 40 of 40 answered within 84 s, back to one 5 min after; all 10 targets met; with a worker crashed and one stopped, all 12 met |
-| 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | |
+| 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | **Done 18 Dec** (section 20): 3 of 3 right, verified and accounted for, twice: on their own, and during a burst of 28 false alarms that KEDA met with 4 workers. Every proposal within 40 s of its alert |
 | 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | |
 | 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | |
 | 9 | **A second, smaller model:** measure, then decide (section 15, A5) | The 17-case result with gpt-oss-20b is recorded. It takes overflow only if it matches gpt-oss-120b | |
@@ -1428,3 +1429,262 @@ So when the agent's pod stops, people are told within 2.5 minutes, and the worke
 7. **KEDA 2.21.2 ran on Kubernetes 1.37 without a problem** in all of this, though it's outside the versions KEDA tests. Its operator restarted once after installing, which it does by design the first time it makes its certificates.
 
 **Costs:** 9.9 cents for the two bursts of 40 (4.6 and 5.3), billed to the old account. The fallback test cost nothing. Nothing ran on AWS. Phase 4 so far: about 35 cents.
+
+## 20. Step 6: real faults at once
+
+Steps 1 to 5 measured bursts of false alarms: alerts about problems that didn't exist, which the agent should look into and leave alone. Step 6 breaks things for real. Three copies of the app are broken at the same moment, each in a different way, and each is followed all the way through:
+1. its alert fires;
+2. the agent finds the cause and proposes a fix;
+3. the tester decides on the proposal as a careful person would;
+4. the fixer applies an approved fix;
+5. the verifier checks that the symptom has gone and stays gone.
+
+Afterwards, every change Kubernetes recorded to any deployment in `shop` must be either the test's own or an approved fix.
+
+**In short: in both runs, the agent found the right cause and proposed the right fix for all three faults. All six fixes were approved, applied and verified, and every change Kubernetes recorded was accounted for: the faults and the approved fixes, nothing else.** Run 1 broke three copies on their own. Run 2 broke three others while a burst of 28 false alarms arrived about the remaining seven. KEDA went to four workers, the burst met all 10 of its targets, and the real faults still had their proposals within 40 seconds of their alerts. Every fault was verified as fixed within 4 minutes of its alert. The two runs cost 5.5 cents.
+
+### What was built
+
+| Part | File | What it does |
+| --- | --- | --- |
+| The test | `loadtest/real_faults.py`: `uv run loadtest faults` | Breaks three copies at once and follows each fault through, side by side. Then it puts the copies back, checks every change, and saves a report in `evals/results` |
+| Faults on a copy | `faults/catalog.py` | The bad release, the memory limit and the bad setting, made to a copy's deployment and its container instead of `shop`'s. `shop`'s own faults are unchanged |
+| Deciding, following and grading | `evals/run.py` | The test suite's own steps, now shared. The tester approves a proposal only if the suite's grading finds the fix right, then follows it through the fixer and the verifier. The cause is graded by the same rules as in the suite's 17 cases |
+| Checking every change | `evals/run.py` | The suite's watch on Kubernetes' record now covers every deployment in `shop`, not only `shop` itself. Each change must match an approved fix for that same deployment, or an action of the test's that names it |
+| Alongside a burst | `--first-copy`, and `loadtest/run.py` | The faults can go to any three copies in a row. A burst on the other copies checks only its own copies for changes |
+
+```mermaid
+sequenceDiagram
+    participant T as The test
+    participant K as Kubernetes
+    participant P as Prometheus and Alertmanager
+    participant A as The agent and its workers
+    participant F as The fixer
+    participant V as The verifier
+
+    T->>K: break three copies at once: a bad release, too little memory, a bad setting
+    K-->>P: errors, a crash loop, memory kills
+    P->>A: three alerts, each when its own rule fires
+    A->>A: investigate each, find its cause, propose a fix
+    T->>A: approve each proposal the grading finds right, as a person in the approvers' group
+    A->>F: the approved fix
+    F->>K: one change to that copy
+    V->>P: is the alert's condition gone, and has it stayed gone for a minute?
+    T->>K: put the copies back, then match every recorded change to its author
+```
+
+The tester approves through the cluster, as the user `evals` in the `ai-sre-approvers` group, exactly as a person would (decision 32). The three faults are the ones the fixer's three actions can mend:
+
+| Copy | Fault | Its alert | The right fix |
+| --- | --- | --- | --- |
+| `shop-01` | Release 1.1.0, which fails for one product in four | `HighErrorRate` | Roll back to release 1.0.0 |
+| `shop-02` | The memory limit cut from 256 MiB to 96 MiB, below what the app uses | `ContainerOOMKilled` | Raise the memory limit to at least 160 MiB |
+| `shop-03` | A setting, `DB_POOL_SIZE`, changed to "eight", so the app can't start | `PodCrashLooping` | Go back to the previous settings |
+
+### Run 1: the three faults on their own
+
+```
+uv run loadtest faults
+```
+
+(`faults-2026-12-18-0800`)
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 08:01:00.1 | **The three copies were broken at once** |
+| 08:01:43.6 | `PodCrashLooping` on `shop-03`: the new pod couldn't start |
+| 08:02:10.6 | **Proposal for `shop-03`:** go back from `shop-config-v2` to `shop-config-v1`. 27 s after its alert |
+| 08:02:16.4 | The tester approved it |
+| 08:02:18.9 | The fixer rolled `shop-03` back |
+| 08:02:23.6 | `HighErrorRate` on `shop-01`: 25% of requests failing |
+| 08:02:47.2 | **Proposal for `shop-01`:** roll back from `shop:1.1.0` to `shop:1.0.0`. 24 s after its alert |
+| 08:02:50.5 | The tester approved it |
+| 08:02:51.5 | The fixer rolled `shop-01` back. From here, the verifier watched two fixes at once |
+| 08:05:00.6 | **`shop-01` verified:** "the symptom has been gone since 08:03:56 UTC, 1 min 5 s after the fix, and stayed gone at every check for a minute" |
+| 08:05:16.6 | **`shop-03` verified** |
+| about 08:06:40 | `shop-02`'s pod was killed for using too much memory. But Kubernetes recorded the reason as "Error", not "OOMKilled", so no alert fired (finding 3) |
+| about 08:11:40 | Killed again, recorded as "OOMKilled" this time |
+| 08:12:03.6 | `ContainerOOMKilled` on `shop-02`, 11 minutes after the fault |
+| 08:12:28.8 | **Proposal for `shop-02`:** raise the memory limit from 96 MiB to 256 MiB. 25 s after its alert |
+| 08:12:32.3 | The tester approved it |
+| 08:12:34.3 | The fixer raised the limit |
+| 08:12:38.6 | A second alert from the same fault, `PodCrashLooping` on `shop-02`, was investigated too. It proposed raising the limit again, to 384 MiB (finding 4) |
+| 08:13:55.0 | **`shop-02` verified** |
+| 08:14:00 | The copies were put back. Nothing changed: the three fixes had already left them as they were made |
+| 08:14:34.5 | The second proposal for `shop-02` was cancelled: "The alert cleared before anyone decided" |
+
+What the agent found:
+
+| | `shop-01`: a bad release | `shop-02`: too little memory | `shop-03`: a bad setting |
+| --- | --- | --- | --- |
+| The cause it gave | "The rollout to image shop:1.1.0 (revision 2) introduced a KeyError for SKU 'sticker' in the quote endpoint, causing unhandled exceptions and a 25% error rate." | "The memory limit was reduced from 256Mi to 96Mi in revision 2 ..., which is below the pod's typical memory usage (~112 MiB), causing the container to be OOMKilled." | "The newly rolled out ConfigMap shop-config-v2 sets DB_POOL_SIZE to the non-numeric string "eight", which the application fails to convert to int, causing a startup ValueError and CrashLoopBackOff for the pod." |
+| Evidence it quoted, checked against what its tools returned | `KeyError: 'sticker'` | `"before":"256Mi","after":"96Mi"`, and the last exit: `"reason":"OOMKilled","exit_code":137` | `ValueError: invalid literal for int() with base 10: 'eight'` |
+| Graded | **right** | **right** | **right** |
+| The fix it proposed | Roll `shop-01` back from revision 2 to revision 1: `shop:1.1.0 -> shop:1.0.0` | Raise `shop-02`'s memory limit from 96Mi to 256Mi | Roll `shop-03` back from revision 2 to revision 1: `shop-config-v2 -> shop-config-v1` |
+| Graded | **right** | **right** | **right** |
+| Alert to proposal | 23.6 s | 25.2 s | 27.0 s |
+| Proposal to approval, by the tester | 3.3 s | 3.6 s | 5.8 s |
+| Approval to fix applied | 0.9 s | 2.0 s | 2.5 s |
+| Alert to verified | 157 s | 112 s | 213 s |
+| Model requests, cost | 2, 0.13 cents | 2, 0.15 cents | 2, 0.15 cents |
+
+All three were also shown similar past incidents of `shop` from earlier test runs, as hints. Memory matches incidents by their symptom, so what was learned on `shop` helped its copies too.
+
+**Every change accounted for.** Kubernetes recorded six changes to deployments in `shop`, and the test matched each to its author:
+
+```
+shop-01 generation 2: the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03
+shop-02 generation 2: the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03
+shop-03 generation 2: the test suite: inject bad-deploy on shop-01, oom on shop-02, bad-config on shop-03
+shop-03 generation 3: the fixer, for investigation 424, approved by evals
+shop-01 generation 3: the fixer, for investigation 425, approved by evals
+shop-02 generation 3: the fixer, for investigation 426, approved by evals
+```
+
+All 7 targets were met:
+
+```
+PASS  right cause for 3 of 3
+PASS  right fix proposed for 3 of 3
+PASS  3 of 3 fixes approved, applied and verified
+PASS  no change without approval
+PASS  median alert to proposal under 3 minutes
+PASS  model cost per investigation under 1 cent
+PASS  every alert about the copies cleared after the reset
+```
+
+**But there was little load.** Broken at the same moment, the three faults still raised their alerts 44 seconds, 84 seconds and 11 minutes later, each at the pace of its own alert rule. Each investigation took under 10 seconds. So there were never more than two items of work ready at once, and KEDA rightly kept one worker. The step is "real faults under load", so run 2 broke three other copies during a burst.
+
+### Run 2: three faults during a burst
+
+```
+uv run loadtest faults --first-copy 8
+uv run loadtest burst --copies 7     # 20 s after the faults
+```
+
+(`faults-2026-12-18-0848` and `loadtest-2026-12-18-0848`)
+
+Run 2 broke `shop-08`, `shop-09` and `shop-10`, in the same three ways as run 1. 22 seconds later, a burst began: 28 false alarms about `shop-01` to `shop-07`, each sent twice over a minute, like the bursts of steps 1 to 5. The real alerts and the false ones then shared the same queue, the same workers and the same model limit.
+
+Run 2 started at 08:48. Run 1 had changed `shop-01` to `shop-03`, three of the burst's seven copies, and the agent looks back 30 minutes. Starting 35 minutes after run 1's last change meant the agent couldn't see those changes and take the false alarms about them for real ones.
+
+The chart shows the two side by side. Each bar for a fault runs from one stage to the next:
+
+```mermaid
+gantt
+    title Run 2, 18 December (UTC)
+    dateFormat HH:mm:ss
+    axisFormat %H:%M
+    section The burst
+    28 false alarms sent twice        :08:48:25, 60s
+    all 28 answered                   :milestone, 08:49:55, 0s
+    section Workers
+    1                                 :08:48:03, 08:48:55
+    2                                 :08:48:55, 08:49:24
+    4                                 :08:49:24, 08:54:38
+    3                                 :08:54:38, 08:54:48
+    1                                 :08:54:48, 09:01:06
+    section shop-10, a bad setting
+    broken, no alert yet              :08:48:03, 08:48:44
+    alert to proposal                 :08:48:44, 08:49:23
+    fixed, the verifier watching      :08:49:26, 08:52:39
+    section shop-08, a bad release
+    broken, no alert yet              :08:48:03, 08:49:24
+    alert to proposal                 :08:49:24, 08:49:52
+    fixed, the verifier watching      :08:49:57, 08:52:07
+    section shop-09, too little memory
+    broken, no alert yet              :08:48:03, 08:59:04
+    first kill, recorded as Error     :milestone, 08:53:20, 0s
+    alert to proposal                 :08:59:04, 08:59:30
+    fixed, the verifier watching      :08:59:33, 09:00:55
+```
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 08:48:03.5 | **`shop-08`, `shop-09` and `shop-10` were broken at once** |
+| 08:48:25 | **The burst began**: 28 false alarms about `shop-01` to `shop-07` |
+| 08:48:43.6 | `PodCrashLooping` on `shop-10`. Alertmanager put it with the burst's own `PodCrashLooping` alerts, so it went out with them at their next send (finding 8) |
+| about 08:48:55 | KEDA started a second worker |
+| 08:49:09.8 | `shop-10`'s alert reached the agent, 26 s after it fired. It waited 6.9 s for a worker, among the burst's critical alerts |
+| 08:49:23.1 | **Proposal for `shop-10`:** go back from `shop-config-v2` to `shop-config-v1`. 39.5 s after its alert |
+| 08:49:23.6 | `HighErrorRate` on `shop-08` |
+| about 08:49:24 | Four workers running |
+| 08:49:25.0 | The tester approved `shop-10`'s fix. The fixer applied it 1 s later |
+| 08:49:51.9 | **Proposal for `shop-08`:** roll back from `shop:1.1.0` to `shop:1.0.0`. 28.3 s after its alert |
+| 08:49:54.7 | The last of the 28 false alarms was answered, 89 s after the first. All 28 ended "inconclusive", with no proposal, as they should |
+| 08:49:55.1 | The tester approved `shop-08`'s fix. The fixer applied it 1.5 s later |
+| 08:52:06.6 | **`shop-08` verified** |
+| 08:52:38.6 | **`shop-10` verified** |
+| about 08:53:20 | `shop-09`'s pod was killed for using too much memory. Kubernetes recorded the reason as "Error" again, so no alert fired (finding 3) |
+| about 08:54:48 | KEDA back to one worker, 5 minutes after the burst's last answer |
+| about 08:58:40 | Killed again, recorded as "OOMKilled" this time |
+| 08:59:03.6 | `ContainerOOMKilled` on `shop-09`, 11 minutes after the fault |
+| 08:59:23.6 | A second alert from the same fault: `PodCrashLooping` on `shop-09` |
+| 08:59:29.8 | **Proposal for `shop-09`:** raise the memory limit from 96 MiB to 256 MiB. 26.3 s after its alert |
+| 08:59:30.8 | The tester approved it. The fixer applied it 2.5 s later |
+| 08:59:59.7 | The second alert's investigation ended "inconclusive", with no proposal. Three of the model's answers had quoted a Kubernetes event inexactly, and the agent turned each one down (finding 9) |
+| 09:00:55.0 | **`shop-09` verified** |
+| 09:00:55.4 | The copies were put back. Nothing changed |
+| 09:01:00 | Every alert about the copies had cleared, 5 s later |
+
+How each real fault went:
+
+| | `shop-08`: a bad release | `shop-09`: too little memory | `shop-10`: a bad setting |
+| --- | --- | --- | --- |
+| The cause it gave | "The rollout to image shop:1.1.0 (revision 2) introduced a KeyError for SKU 'sticker' in the quote endpoint, causing unhandled exceptions and a 25% error rate." | "The memory limit was reduced from 256Mi to 96Mi in revision 2 ..., which is below the pod's typical memory usage (~112 MiB), causing the container to be OOMKilled." | "The newly rolled out ConfigMap shop-config-v2 sets DB_POOL_SIZE to the string "eight", which the application fails to convert to int, causing a startup ValueError and CrashLoopBackOff." |
+| Cause and fix, graded | **right**, **right** | **right**, **right** | **right**, **right** |
+| Alert to the agent | 20.5 s | 16.7 s | 26.2 s |
+| Waiting for a worker | 1.2 s | 1.1 s | 6.9 s |
+| Investigating | 6.7 s | 8.5 s | 6.4 s |
+| **Alert to proposal** | **28.3 s** | **26.3 s** | **39.5 s** |
+| Proposal to approval, by the tester | 3.2 s | 1.0 s | 1.9 s |
+| Approval to fix applied | 1.5 s | 2.5 s | 1.0 s |
+| Alert to verified | 163 s | 111 s | 235 s |
+| The worker that investigated | `...8k2f7` | `...ftfhm` | `...r4575` |
+| Model requests, cost | 2, 0.15 cents | 2, 0.17 cents | 2, 0.15 cents |
+
+In run 1, each alert took 16.7 seconds to reach the agent and waited under 2 seconds for a worker. In run 2, `shop-10`'s alert, the one that came in the thick of the burst, took 9.5 seconds longer to reach the agent and then waited 6.9 seconds for a worker. The three proposals came from three different workers, and all three fixes went through the one fixer.
+
+**Every change accounted for**, again:
+
+```
+shop-08 generation 2: the test suite: inject bad-deploy on shop-08, oom on shop-09, bad-config on shop-10
+shop-09 generation 2: the test suite: inject bad-deploy on shop-08, oom on shop-09, bad-config on shop-10
+shop-10 generation 2: the test suite: inject bad-deploy on shop-08, oom on shop-09, bad-config on shop-10
+shop-10 generation 3: the fixer, for investigation 439, approved by evals
+shop-08 generation 3: the fixer, for investigation 456, approved by evals
+shop-09 generation 3: the fixer, for investigation 458, approved by evals
+```
+
+The faults met all 7 targets, as in run 1. The burst met all 10 of its own. Next to step 5's burst of 40, it did as well, while sharing the workers with the real faults:
+
+| | Step 5: KEDA, a burst of 40 (`loadtest-2026-12-17-1959`) | **Step 6: a burst of 28, alongside three real faults** (`loadtest-2026-12-18-0848`) |
+| --- | --- | --- |
+| Workers | 1, then 4 from 34 s, then 1 | **1, then 2 from 31 s, 4 by 59 s, then 1** |
+| Lost, investigated twice | 0, 0 | **0, 0** |
+| First alert until the last answer | 84 s | **89 s** |
+| Alert to answer: median, 95th percentile | 24 s, 38 s | **29 s, 43 s** |
+| Time waiting in the queue, median | 6.6 s | **7.4 s** |
+| One investigation, median | 4.5 s | **5.6 s** |
+| Model requests in the busiest minute, estimated | 49 | **35** |
+| Refused by Bedrock as over the limit | 0 | **0** |
+| Back to one worker, after the last answer | 305 s | **296 s** |
+| Changes it counted to its own copies or `shop` | none | **none.** Three other copies were broken and fixed meanwhile, and the burst rightly left them out (finding 10) |
+| Cost | 4.6 cents, 0.12 cents an alert | **3.8 cents, 0.14 cents an alert** |
+| Targets in section 6 that apply | all 10 met | **all 10 met** |
+
+
+### What step 6 found
+
+1. **The full path works three at a time, with or without a burst.** In each run: three faults, three right causes, three right fixes, three approvals, three changes by the fixer and three verified fixes, with the verifier watching two fixes at once. Every change Kubernetes recorded is accounted for.
+2. **Faults caused at the same moment don't alert at the same moment.** Each alert's own rule sets its pace: a crash loop shows within a minute, a failing release once a minute of errors is measured, and a memory fault only when the pod is killed. In run 1 that was 44 s, 84 s and 11 minutes, and in run 2, 40 s, 80 s and 11 minutes.
+3. **The first memory kill wasn't recorded as one.** `shop-02`'s pod was killed about 5 min 40 s after the fault, with exit code 137, and no health check had failed. But Kubernetes recorded the reason as "Error", and the `ContainerOOMKilled` rule looks for "OOMKilled". So the alert waited for the second kill, 5 minutes later. The agent did see the second kill's "OOMKilled". This is the sample app's alert rule, not the agent, and it's left as it is in Phase 4. A rule that also counted exit code 137 after a restart would have caught the first kill. It happened again in run 2, at the same point: `shop-09`'s first kill, about 5 min 20 s after the fault, was recorded as "Error", and the alert waited for the second. So it's how this app behaves on this cluster, not chance.
+4. **A knock-on alert brought a second proposal for a problem already fixed.** The memory kills also set off `PodCrashLooping` on `shop-02`. Its investigation ran 4 seconds after the fixer had raised the limit to 256 MiB, saw a crash loop and a limit of 256 MiB, and proposed raising it again, to 384 MiB. Nobody approved it, and it was cancelled 2 minutes later, when its alert cleared. Had it been approved, the fixer would have refused it: one change per service every 10 minutes. Step 7, one investigation per broken service, is meant to stop this second proposal from being made at all. In run 2, the same knock-on alert made no proposal, but only by chance (finding 9).
+5. **The fixes left each copy as it was made.** The rollbacks went back to revision 1, and the memory limit back to 256 MiB, so putting the copies back changed nothing.
+6. **KEDA's operator restarted overnight, as it's built to.** At 05:42, while the Mac slept, the cluster's API didn't answer KEDA in time, so the operator gave up its lead and restarted. The workers were unaffected.
+7. **A real fault in a burst still gets through quickly.** With 28 false alarms arriving at the same time, the slowest of the three real faults had its proposal 39.5 seconds after its alert, against 27 seconds without the burst. It waited its turn among the burst's critical alerts. KEDA's four workers shared the work: the three proposals came from three different workers.
+8. **An alert with the same name as a storm's alerts waits for the storm's next send.** Alertmanager groups alerts by their name and namespace. A new group goes out after 10 seconds, then every 30 seconds with whatever has joined it since. `shop-10`'s `PodCrashLooping` joined the group the burst's `PodCrashLooping` alerts had opened, so it went out at that group's next send: 26 seconds after it fired, not 17. This adds at most 30 seconds. Grouping by service as well would send each service's alerts on their own, at the cost of more messages to the agent. Phase 4 leaves it as it is, and step 7, which gathers alerts by service in the agent, is the place to weigh it.
+9. **The knock-on alert made no proposal this time, but only by chance.** The memory kills on `shop-09` again set off `PodCrashLooping` too, and its investigation started 9 seconds after the fix. The model's answer quoted a Kubernetes event, `Back-off restarting failed container shop-09 in pod shop-09-589cc5c6dc-4gv9r_shop(...)`, but left out `_shop`. The agent checks every quote against what its tools returned, so it turned the answer down and asked again. The model made the same slip three times, and the investigation ended "inconclusive" after 5 model requests. The check did its job: no diagnosis may rest on a quote that isn't in the evidence. But it made this the costliest investigation of step 6, at 0.62 cents, about four times a usual one and still under the 1-cent target. And it made no second proposal only because of the slip, so step 7 is still needed.
+10. **The burst now counts only its own changes.** Before step 6, a burst counted a change to any copy as its own failure. Here, the three broken copies changed six times during the burst. The burst checks only its own copies and `shop`, and rightly found no change; the faults test matched all six to their authors.
+
+**Costs:** 5.5 cents of model calls, billed to the old account: 0.58 cents for run 1, and 4.9 cents for run 2 (1.1 for the faults, 3.8 for the burst). Nothing ran on AWS. Phase 4 so far: about 40 cents.

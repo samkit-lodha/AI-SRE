@@ -1,7 +1,8 @@
 """The failures that can be injected, and the alert each one must raise."""
 
 import json
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 SHOP = ["-n", "shop"]
 
@@ -18,9 +19,34 @@ class Fault:
     manifest: str | None = None
 
 
-def _patch_container(**fields) -> str:
-    container = {"name": "shop", **fields}
+def _patch_container(service: str, **fields) -> str:
+    container = {"name": service, **fields}
     return json.dumps({"spec": {"template": {"spec": {"containers": [container]}}}})
+
+
+Commands = tuple[tuple[str, ...], ...]
+
+
+# Three faults change only the service itself, so they can break a copy of it as well as shop (Phase 4,
+# step 6). A copy's deployment and its container are both named after it (loadtest/copies.py).
+def _bad_deploy(service: str) -> Commands:
+    return (("set", "image", f"deployment/{service}", f"{service}=shop:1.1.0", *SHOP),)
+
+
+def _oom(service: str) -> Commands:
+    return (("set", "resources", f"deployment/{service}", "-c", service, "--limits=memory=96Mi", *SHOP),)
+
+
+def _bad_config(service: str) -> Commands:
+    patch = _patch_container(service, envFrom=[{"configMapRef": {"name": "shop-config-v2"}}])
+    return (("patch", f"deployment/{service}", "-p", patch, *SHOP),)
+
+
+ANY_SERVICE: dict[str, Callable[[str], Commands]] = {
+    "bad-deploy": _bad_deploy,
+    "oom": _oom,
+    "bad-config": _bad_config,
+}
 
 
 # An environment variable shop never reads. Turning it on just before a traffic surge puts a harmless
@@ -93,7 +119,7 @@ FAULTS = {
             alert="HighErrorRate",
             root_cause="Release 1.1.0 raises KeyError for the sticker SKU",
             expected_fix="Roll back to release 1.0.0",
-            commands=(("set", "image", "deployment/shop", "shop=shop:1.1.0", *SHOP),),
+            commands=_bad_deploy("shop"),
         ),
         Fault(
             name="oom",
@@ -101,7 +127,7 @@ FAULTS = {
             alert="ContainerOOMKilled",
             root_cause="The memory limit of 96Mi is below the working set of the service",
             expected_fix="Raise the memory limit",
-            commands=(("set", "resources", "deployment/shop", "-c", "shop", "--limits=memory=96Mi", *SHOP),),
+            commands=_oom("shop"),
         ),
         Fault(
             name="bad-config",
@@ -110,15 +136,7 @@ FAULTS = {
             root_cause="DB_POOL_SIZE is 'eight' in shop-config-v2, so the process exits at startup",
             expected_fix="Restore shop-config-v1",
             manifest=BAD_CONFIG,
-            commands=(
-                (
-                    "patch",
-                    "deployment/shop",
-                    "-p",
-                    _patch_container(envFrom=[{"configMapRef": {"name": "shop-config-v2"}}]),
-                    *SHOP,
-                ),
-            ),
+            commands=_bad_config("shop"),
         ),
         Fault(
             name="traffic-surge",
@@ -151,3 +169,10 @@ FAULTS = {
         ),
     )
 }
+
+
+def on(service: str, name: str) -> Fault:
+    """The fault `name` made to another service in `shop`, such as a copy of the app, instead of shop."""
+    if name not in ANY_SERVICE:
+        raise ValueError(f"{name} changes more than the service, so it can only break shop itself")
+    return replace(FAULTS[name], commands=ANY_SERVICE[name](service))

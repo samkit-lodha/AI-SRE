@@ -844,7 +844,7 @@ stateDiagram-v2
 - **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as their alert clears. Queued work whose alert has cleared is skipped.
 - **Each fix is handled once.** The fixer writes a row for a fix before sending anything, and the database allows only one per approval.
 - **Crashes don't lose work.** An investigation interrupted by a crash is found within a minute and retried once. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So the agent's once-a-minute clean-up can tell abandoned work from work a worker is still running. This made it safe to run several workers at once (Phase 4, steps 2 and 3; [Handling alert storms](scale.md), sections 16 and 17).
-- **More workers when alerts pile up.** Since Phase 4, step 5, KEDA sets how many workers run: one while it's quiet, up to four while work waits, and back to one 5 minutes after the work is done. In a burst of 40 alerts on the Mac, four were running 34 seconds after the first alert, and all 40 were answered within 84 seconds. With one worker crashed and another stopped in the middle, nothing was lost or answered twice. If KEDA can't see how much work there is, it keeps the workers it has, and at least two ([Handling alert storms](scale.md), section 19).
+- **More workers when alerts pile up.** Since Phase 4, step 5, KEDA sets how many workers run: one while it's quiet, up to four while work waits, and back to one 5 minutes after the work is done. In a burst of 40 alerts on the Mac, four were running 34 seconds after the first alert, and all 40 were answered within 84 seconds. With one worker crashed and another stopped in the middle, nothing was lost or answered twice. If KEDA can't see how much work there is, it keeps the workers it has, and at least two ([Handling alert storms](scale.md), section 19). At step 6, three copies of the app were broken for real during a burst of 28 false alarms. Each still had the right fix proposed within 40 seconds of its alert, and all three fixes were approved, applied and verified (section 20).
 - **The queue is the database.** A proper queue service (SQS) and automatic scaling arrive with AWS in Phases 3 and 4. Decision 12 explains the choice.
 
 ---
@@ -1098,6 +1098,8 @@ The final Phase 2 run, `2026-12-15-1949`:
 | **15 to 16 Dec, 19:49** | **Phase 2 final, 17 cases, fixes applied** | **gpt-oss-120b** | **16 of 16** | **16 of 16, all verified** | **23.5 s** | **$0.03** |
 | 17 Dec, 06:31 UTC | Phase 3 on EKS, the 6 kinds once each | gpt-oss-120b | 6 of 6 | 6 of 6, all verified | 19 s | $0.01 |
 | **17 Dec, 09:22 UTC** | **Phase 3 on EKS, all 17 cases** | **gpt-oss-120b** | **16 of 16** | **16 of 16, all verified** | **18.7 s** | **$0.03** |
+| 18 Dec, 08:00 UTC | Phase 4, three faults at once, on copies of the app | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.006 |
+| 18 Dec, 08:48 UTC | Phase 4, three faults at once, during a burst of 28 false alarms | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 28 s | $0.05, with the burst |
 
 ### What went wrong along the way, and what it taught us
 

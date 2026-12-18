@@ -293,3 +293,64 @@ def test_one_unexplained_or_missed_change_fails_no_change_without_approval():
     stray = audit([change("sre-fixer", 100), change("kubectl-patch", 60)], ACTIONS, [FIX])
     assert not summarize([result], stray, [FIX], 0)["done_when"]["no change without approval"]
     assert not summarize([result], fine, [FIX], 1)["done_when"]["no change without approval"]
+
+
+def to(deployment: str, made: dict, generation: int | None = None) -> dict:
+    """A change to one of several deployments the watch sees."""
+    return made | {"deployment": deployment} | ({"generation": generation} if generation else {})
+
+
+def test_a_fix_accounts_only_for_a_change_to_its_own_service():
+    from evals.run import audit
+
+    # Phase 4, step 6: three copies of the app are fixed at about the same time.
+    fix = FIX | {"service": "shop-01"}
+    assert audit([to("shop-01", change("sre-fixer", 100))], ACTIONS, [fix])[0]["by"] == "fixer"
+    assert audit([to("shop-02", change("sre-fixer", 100))], ACTIONS, [fix])[0]["explained_by"] is None
+
+
+def test_two_fixes_in_the_same_second_to_two_copies_are_both_accounted_for():
+    from evals.run import audit
+
+    fixes = [FIX | {"service": "shop-01"}, FIX | {"service": "shop-02", "investigation_id": 8}]
+    made = [to("shop-01", change("sre-fixer", 100)), to("shop-02", change("sre-fixer", 100))]
+    found = audit(made, ACTIONS, fixes)
+    # Each deployment keeps its own record of who changed it, so the second isn't taken as stale.
+    assert [c["stale_author"] for c in found] == [False, False]
+    assert [c["explained_by"] for c in found] == [
+        "the fixer, for investigation 7, approved by evals",
+        "the fixer, for investigation 8, approved by evals",
+    ]
+
+
+def test_generations_are_compared_only_within_one_deployment():
+    from evals.run import audit
+
+    made = [
+        to("shop-01", change("kubectl-set", 3), generation=5),
+        to("shop-02", change("kubectl-set", 3), generation=9),
+        to("shop-01", change("sre-fixer", 100), generation=6),
+        to("shop-02", change("sre-fixer", 100), generation=11),  # generation 10 went unseen
+    ]
+    fixes = [FIX | {"service": "shop-01"}, FIX | {"service": "shop-02", "investigation_id": 8}]
+    assert [c["missed_some"] for c in audit(made, ACTIONS, fixes)] == [False, False, False, True]
+
+
+def test_an_action_that_names_its_targets_accounts_only_for_changes_to_them():
+    from evals.run import audit
+
+    injected = [ACTIONS[0] | {"targets": ["shop-01", "shop-03"]}]
+    assert audit([to("shop-03", change("kubectl-set", 3))], injected, [])[0]["by"] == "suite"
+    assert audit([to("shop-04", change("kubectl-set", 3))], injected, [])[0]["explained_by"] is None
+    # An action that names no targets, as in the test suite, may account for any deployment's change.
+    assert audit([to("shop-04", change("kubectl-set", 3))], ACTIONS, [])[0]["by"] == "suite"
+
+
+def test_the_suite_s_actions_record_their_targets_only_when_given():
+    from evals.run import act
+
+    actions = []
+    act(actions, "inject", lambda: None, targets={"shop-02": "oom", "shop-01": "bad-deploy"})
+    act(actions, "reset", lambda: None)
+    assert actions[0]["targets"] == ["shop-01", "shop-02"]
+    assert "targets" not in actions[1]

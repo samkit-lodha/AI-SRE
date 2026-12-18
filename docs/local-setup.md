@@ -90,6 +90,8 @@ kubectl --context kind-ai-sre -n sre get scaledobject,hpa
 
 With `make connect` running, `uv run loadtest burst` sends the burst of 40 alerts from [Handling alert storms](scale.md) and checks every target, including how soon a second worker starts and how soon they go back to one (section 19). It costs about 5 cents in model calls, and the hourly cap of 100 investigations allows about two bursts an hour.
 
+`uv run loadtest faults` breaks three copies for real, at once: a bad release, too little memory and a bad setting. It follows each through the agent's proposal, an approval made as a careful person would make it, the fixer and the verifier. Then it puts the copies back and checks every change Kubernetes recorded ([Handling alert storms](scale.md), section 20). It takes about 15 minutes and a cent or so. Each run must wait until the three copies have had no change for 35 minutes, so `--first-copy 4` or `--first-copy 8` uses three others. To break them during a burst, as section 20's run 2 did, start `uv run loadtest faults --first-copy 8`, and 20 seconds later, in another terminal, `uv run loadtest burst --copies 7`. Together they cost about 5 cents.
+
 **After updating from before Phase 4, step 5,** run `make keda` once, then `make agent`. `make agent` stops with a message if KEDA isn't installed.
 
 Alertmanager sends alerts to the agent with a secret token, so nothing else in the cluster can open incidents. `make up` creates it once and keeps it only in the cluster; there is nothing to set on your machine.

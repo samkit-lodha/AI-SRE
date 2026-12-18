@@ -2,6 +2,45 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-18: Phase 4, step 6: real faults at once
+
+Three copies of the app can now be broken at the same moment, and each fault followed from its alert to a verified fix, with every change to any deployment in `shop` matched to its author.
+
+**What changed**
+
+- **`uv run loadtest faults`** (`loadtest/real_faults.py`) breaks three copies in a row at once, chosen with `--first-copy`: a bad release, a memory limit set too low, and a bad setting. First it checks that:
+  - the copies have had no change for 35 minutes;
+  - nothing is waiting or running, and no alert is firing;
+  - there is room under the hourly cap;
+  - KEDA has its fewest workers.
+
+  Then one thread per copy waits for that copy's own investigation. It decides on the proposal, follows the fix through the fixer and the verifier, and grades the result. Afterwards the test puts the copies back, waits for their alerts to clear and checks every change. It saves `evals/results/faults-*.json`, with 7 targets.
+- **Faults on a copy** (`faults/catalog.py`, `on(service, name)`). The three faults that change only the service's own deployment can now be made to any copy. The other faults still break only `shop`.
+- **The test suite's steps are shared** (`evals/run.py`). Deciding and following a fix (`carry_out`) and grading (`graded`) are split out of `run_case`, so the suite and the new test run the same code. The check that the fixer is free now takes a service name.
+- **The audit covers every deployment in `shop`.** Changes are tracked per deployment. A fix matches only changes to its own service, and an action of the test's matches only the deployments it names. Older reports still read as `shop`.
+- **A burst checks only its own copies and `shop` for changes,** so it can run alongside the faults test.
+- **`copies.restore`** puts chosen copies back as they were made.
+- **Docs:** `docs/scale.md` (section 20), and notes in the local setup and the guide.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 492 pass, 33 new: faults on a copy match `shop`'s, and faults that change more than the service refuse a copy; the audit per deployment (a fix for another copy, two fixes in the same second, generations per deployment, an action's targets); the faults test's plan, following the latest try, naming pod alerts by container, the reset, and each of the 7 targets failing on its own; the burst counting changes only to its own copies |
+| The tests catch the faults | The 5 new audit tests failed against the previous `evals/run.py` |
+| `ruff check`, `ruff format --check` | Clean |
+| Run 1: three faults on their own (`faults-2026-12-18-0800`) | Right cause and fix for 3 of 3, approved, applied and verified for 3 of 3. 6 changes, all matched. Proposals 24 to 27 s after their alerts. One worker throughout. All 7 targets met. 0.58 cents |
+| Run 2: three faults during a burst of 28 (`faults-2026-12-18-0848`, `loadtest-2026-12-18-0848`) | The faults: 3 of 3 again, 6 changes all matched, proposals 26 to 40 s after their alerts, all 7 targets met, 1.1 cents. The burst: 28 of 28 answered within 89 s, none lost or answered twice, 4 workers, back to one 296 s after the last answer, all 10 targets met, 3.8 cents |
+
+**Failures and surprises**
+
+- **The first memory kill is recorded as "Error", not "OOMKilled".** This happened in both runs, about 5.5 minutes after the fault. So `ContainerOOMKilled` waits for the second kill, 11 minutes after the fault. The cause is the sample app's alert rule, which is left as it is.
+- **A knock-on `PodCrashLooping` from the memory fault was investigated too.** In run 1 it proposed raising the limit again, from 256 to 384 MiB. Nobody approved it, and it was cancelled when its alert cleared. In run 2 it made no proposal, but only because the model misquoted an event three times, which cost 0.62 cents. Step 7 is meant to fix this.
+- **An alert with the same name as a burst's alerts waits for the burst's group in Alertmanager.** That can add up to 30 s: here it was 26 s to reach the agent, instead of 17.
+- **The old burst would have failed alongside the faults test.** It counted the broken copies' changes as its own. Fixed before run 2.
+- **KEDA's operator restarted overnight** while the Mac slept, because it couldn't renew its lease in time. This is by design, and the workers were unaffected.
+- **Run 2 had to wait until 08:48**, 35 minutes after run 1's last change, so that the burst's copies would look untouched to the agent.
+
 ## 2026-12-17: Phase 4, step 5: KEDA on the Mac
 
 KEDA now sets how many workers run, from the work the agent publishes: one while it's quiet, up to four while work waits.

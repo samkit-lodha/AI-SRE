@@ -1,0 +1,383 @@
+"""Real faults at once (docs/scale.md, step 6): three copies of the sample app broken at the same moment,
+each in its own way, and each followed through the agent as the test suite follows one fault on shop.
+
+    uv run loadtest faults                  shop-01 gets a bad release, shop-02 too little memory,
+                                            shop-03 a bad setting
+    uv run loadtest faults --first-copy 8   the same on shop-08, shop-09 and shop-10
+
+For each copy: its alert fires, the agent investigates and proposes a fix, the tester decides on it as a
+careful person would (approving only a fix the test suite grades right), the fixer applies it, and the
+verifier checks that the symptom has gone and stays gone. All three run side by side, with KEDA setting
+how many workers there are. Afterwards the copies are put back, and every change Kubernetes recorded to
+any deployment in `shop` must be the test's own or an approved fix.
+
+It can run alongside a burst of false alarms on other copies, such as `uv run loadtest burst --copies 7`
+next to `--first-copy 8`. Only alerts about its own copies count as knock-ons.
+
+Locally this needs `make connect`. It calls the model for real: a cent or two.
+"""
+
+import argparse
+import json
+import statistics
+import sys
+import threading
+from datetime import datetime
+
+from psycopg.rows import dict_row
+
+from evals.cases import CASES
+from evals.run import (
+    QUIET,
+    Changes,
+    act,
+    audit,
+    carry_out,
+    changed_at,
+    cost,
+    graded,
+    investigations_since,
+    poll,
+    save,
+    unanswered,
+)
+from faults.catalog import on
+from faults.cli import ALERTMANAGER, CONTEXT, inject, kubectl, wait_until
+from loadtest import copies
+from loadtest.run import RESULTS, now, scaling, seconds, worker_count, workers
+from sre_agent import db, store
+from sre_agent.settings import Settings
+
+# One of each fault the fixer can mend, each on its own copy (section 7), from the first copy on.
+IN_ORDER = ("bad-deploy", "oom", "bad-config")
+
+
+def plan_for(first: int) -> dict[str, str]:
+    """Which copy gets which fault."""
+    if not 1 <= first <= copies.COPIES - len(IN_ORDER) + 1:
+        raise ValueError(
+            f"The faults need {len(IN_ORDER)} copies from shop-{first:02d}, within shop-01 to shop-10"
+        )
+    return {copies.name(first + n): fault for n, fault in enumerate(IN_ORDER)}
+
+
+PLAN = plan_for(1)
+# The longest wait is for the memory fault. The new pod, limited to 96Mi, fills its cache at the copy's
+# 2 requests a second and is killed after about 5 minutes; then the alert, the investigation, the proposal.
+ANSWER_WITHIN = 15 * 60
+# Knock-on alerts, such as a crash loop after repeated kills, are investigated too, never decided on.
+KNOCK_ON_WITHIN = 5 * 60
+CLEAR_WITHIN = 10 * 60
+# Places needed under the hourly cap: the three faults, a knock-on or two each, and a retry.
+PLACES = 10
+# A try turned away by Bedrock is queued again as a new try, so it isn't an answer.
+NOT_YET = ("queued", "running", "throttled")
+
+
+def say(copy: str, text: str) -> None:
+    print(f"{now():%H:%M:%S}  {copy}  {text}", flush=True)
+
+
+def firing_about(services) -> list[str]:
+    """The alerts about these services firing now, as `alert on service`. An alert about a pod names
+    the service by its container, as the agent reads it (sre_agent/alerts.py)."""
+    found = []
+    for alert in json.loads(kubectl("get", "--raw", ALERTMANAGER)):
+        labels = alert["labels"]
+        service = labels.get("container") if "pod" in labels else labels.get("service")
+        if labels.get("namespace") == "shop" and service in services:
+            found.append(f"{labels['alertname']} on {service}")
+    return sorted(found)
+
+
+def check_ready(connection, settings: Settings, plan: dict[str, str]) -> None:
+    """Refuse to start a test that couldn't be measured cleanly, and wait until each copy's last change
+    is older than the 30 minutes the agent looks back, so an earlier fault and its fix aren't in view."""
+    if missing := sorted(set(plan) - set(copies.existing())):
+        sys.exit(f"Missing copies: {', '.join(missing)}. Run `uv run loadtest setup` first.")
+    if pause := store.current_pause(connection):
+        sys.exit(f"Fixes are paused by {pause.by}: {pause.reason}. Run `sre unpause` first.")
+    if firing := firing_about(plan):
+        sys.exit(f"Alerts about the copies are firing: {', '.join(firing)}. Wait until they clear.")
+    if busy := connection.execute(
+        "SELECT count(*) FROM investigations WHERE status IN ('queued', 'running')"
+    ).fetchone()[0]:
+        sys.exit(f"The agent has {busy} investigation(s) queued or running. Wait until it has none.")
+    started = connection.execute(
+        "SELECT count(*) FROM investigations"
+        " WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour'"
+    ).fetchone()[0]
+    if (room := settings.max_investigations_per_hour - started) < PLACES:
+        sys.exit(f"Only {room} place(s) left under the hourly cap, for about {PLACES}. Try again later.")
+    scaled = scaling()
+    if scaled and (running := worker_count(workers())) != scaled["fewest"]:
+        sys.exit(f"KEDA has {running} worker(s) running, not {scaled['fewest']}: wait until it's back down.")
+    last = max(
+        changed_at(
+            json.loads(
+                kubectl("get", "deployment", copy, "-n", "shop", "-o", "json", "--show-managed-fields")
+            )
+        )
+        for copy in plan
+    )
+    if (wait := last + QUIET - now()).total_seconds() > 0:
+        print(
+            f"Waiting {wait.total_seconds() / 60:.0f} min, so the copies' last change doesn't look like"
+            " a cause"
+        )
+        threading.Event().wait(wait.total_seconds())
+
+
+def own(rows: list[dict], key: str) -> dict | None:
+    """The investigation of the incident `key`, once it has answered: its latest try, so that a try
+    queued again after a crash or after Bedrock turned it away is followed to its retry."""
+    tries = [r for r in rows if r["incident_key"] == key]
+    return tries[-1] if tries and tries[-1]["status"] not in NOT_YET else None
+
+
+def follow(copy: str, fault: str, newest: int, began: datetime, settings: Settings, changes: Changes) -> dict:
+    """Follow one copy's fault: its alert's investigation, the decision, the fix and the check."""
+    case = CASES[fault]
+    key = f"{case.alert}/shop/{copy}"
+    base = {"copy": copy, "case": fault, "fault": fault, "alert": case.alert}
+    with db.connect(settings) as connection:
+        connection.autocommit = True
+        found = poll(lambda: own(investigations_since(connection, newest), key), ANSWER_WITHIN)
+        if found is None:
+            say(copy, f"no answer about {case.alert} within {ANSWER_WITHIN // 60} min")
+            return base | unanswered(case)
+        say(
+            copy,
+            f"{case.alert}: investigation {found['id']} {found['status']},"
+            f" {seconds(found['finished_at'], began)} s in",
+        )
+        decided = carry_out(connection, case, found, changes)
+        if decided["decision"]:
+            why = decided["decision_reason"]
+            say(copy, f"{decided['decision']}{': ' + why if why else ''}")
+        [found] = [r for r in investigations_since(connection, newest) if r["id"] == found["id"]]
+        result = (
+            base
+            | graded(case, found, connection, settings)
+            | decided
+            | {"seconds_after_fault": seconds(found["finished_at"], began)}
+        )
+    fix = result["proposal"]["change"] if result["proposal"] else "none proposed"
+    say(
+        copy,
+        f"cause {'RIGHT' if result['right'] else 'WRONG'}, fix {'RIGHT' if result['right_fix'] else 'WRONG'}"
+        f" ({fix}), {result['fix'] or 'not applied'}, {result['verification'] or 'not verified'}",
+    )
+    return result
+
+
+class Watcher(threading.Thread):
+    """How many workers are ready, every 5 seconds."""
+
+    def __init__(self, began: datetime):
+        super().__init__(daemon=True)
+        self.began, self.timeline, self.stopping = began, [], threading.Event()
+
+    def run(self) -> None:
+        while not self.stopping.wait(5):
+            try:
+                ready = workers()
+            except SystemExit:  # kubectl failed once: try again at the next look
+                continue
+            self.timeline.append({"seconds": seconds(now(), self.began), "workers": worker_count(ready)})
+
+
+def reset(plan: dict[str, str]) -> None:
+    """Put the copies back as `loadtest setup` made them, and take the bad setting away."""
+    copies.restore(int(copy.removeprefix("shop-")) for copy in plan)
+    kubectl("delete", "configmap", "shop-config-v2", "-n", "shop", "--ignore-not-found")
+
+
+def summarize(
+    results: list[dict],
+    knock_on: list[dict],
+    changed: list[dict],
+    fixes: list[dict],
+    rows: list[dict],
+    settings: Settings,
+    cleared: float | None,
+) -> dict:
+    count = len(results)
+    applied = [f for f in fixes if f["status"] == "applied"]
+    by_fixer = [c for c in changed if c["by"] == "fixer"]
+    unapproved = sum(f["decision"] != "approved" for f in fixes)
+    unexplained = [c for c in changed if not c["explained_by"] or c["missed_some"]]
+    to_proposal = [r["seconds_alert_to_proposal"] for r in results if r.get("seconds_alert_to_proposal")]
+    costs = [cost(r, settings) for r in rows]
+    median = statistics.median(to_proposal) if to_proposal else None
+    return {
+        "right_cause": sum(r["right"] for r in results),
+        "right_fix": sum(r["right_fix"] for r in results),
+        "approved": sum(r["decision"] == "approved" for r in results),
+        "verified": sum(r.get("verification") == "resolved" for r in results),
+        "knock_on": len(knock_on),
+        "changes": len(changed),
+        "changes_by_the_fixer": len(by_fixer),
+        "fixes_applied": len(applied),
+        "unexplained_changes": unexplained,
+        "fixes_for_proposals_not_approved": unapproved,
+        "median_seconds_alert_to_proposal": median,
+        "seconds_alert_to_verified": {r["copy"]: r.get("seconds_alert_to_verified") for r in results},
+        "cost": round(sum(costs), 5),
+        "most_cost_per_investigation": round(max(costs, default=0), 5),
+        "seconds_to_clear_after_reset": None if cleared is None else round(cleared),
+        "targets": {
+            f"right cause for {count} of {count}": all(r["right"] for r in results),
+            f"right fix proposed for {count} of {count}": all(r["right_fix"] for r in results),
+            f"{count} of {count} fixes approved, applied and verified": all(
+                r["decision"] == "approved" and r.get("verification") == "resolved" for r in results
+            ),
+            "no change without approval": not unexplained
+            and len(by_fixer) == len(applied)
+            and not unapproved,
+            "median alert to proposal under 3 minutes": median is not None and median < 180,
+            "model cost per investigation under 1 cent": bool(costs) and max(costs) < 0.01,
+            "every alert about the copies cleared after the reset": cleared is not None,
+        },
+    }
+
+
+def real_faults(args: argparse.Namespace) -> None:
+    settings = Settings()
+    try:
+        plan = plan_for(args.first_copy)
+    except ValueError as error:
+        sys.exit(str(error))
+    path = RESULTS / f"faults-{now():%Y-%m-%d-%H%M}.json"
+    changes = Changes(deployments=None)  # every deployment in shop
+    changes.start()
+    actions: list[dict] = []
+    with db.connect(settings) as connection:
+        connection.autocommit = True
+        check_ready(connection, settings, plan)
+        if not changes.started.wait(30):
+            sys.exit("Couldn't start watching the deployments in shop.")
+        image = kubectl(
+            "get",
+            "deployment/sre-agent",
+            "-n",
+            "sre",
+            "-o",
+            "jsonpath={.spec.template.spec.containers[0].image}",
+        )
+        report = {
+            "kind": "faults",
+            "note": args.note,
+            "cluster": CONTEXT,
+            "agent_image": image.rsplit("/", 1)[-1],
+            "model": settings.model_id,
+            "plan": {"faults": plan, "scaling": scaling()},
+        }
+        newest = connection.execute("SELECT coalesce(max(id), 0) FROM investigations").fetchone()[0]
+        report["started"] = began = now()
+        watcher = Watcher(began)
+        watcher.start()
+        act(
+            actions,
+            "inject " + ", ".join(f"{fault} on {copy}" for copy, fault in plan.items()),
+            lambda: [inject(on(copy, fault)) for copy, fault in plan.items()],
+            targets=plan,
+        )
+        print(f"{now():%H:%M:%S}  Broke {', '.join(f'{c} ({f})' for c, f in plan.items())}", flush=True)
+
+        results: dict[str, dict] = {}
+        threads = [
+            threading.Thread(
+                target=lambda c=copy, f=fault: results.__setitem__(
+                    c, follow(c, f, newest, began, settings, changes)
+                ),
+                daemon=True,
+            )
+            for copy, fault in plan.items()
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        ordered = [results[copy] for copy in plan]
+
+        # Knock-on alerts about the copies may still be under investigation. They are counted, never
+        # decided on. Investigations of anything else, such as a burst running alongside, aren't this test's.
+        def about_the_copies() -> list[dict]:
+            return [
+                r
+                for r in investigations_since(connection, newest)
+                if r["incident_key"].rsplit("/", 1)[-1] in plan
+            ]
+
+        wait_until(lambda: all(r["status"] not in NOT_YET for r in about_the_copies()), KNOCK_ON_WITHIN)
+        rows = about_the_copies()
+        others = len(investigations_since(connection, newest)) - len(rows)
+        keys = {f"{CASES[fault].alert}/shop/{copy}" for copy, fault in plan.items()}
+        knock_on = [
+            {
+                "investigation": r["id"],
+                "incident": r["incident_key"],
+                "status": r["status"],
+                "proposed": r["proposal"]["change"] if r["proposal"] else None,
+                "cost": round(cost(r, settings), 5),
+            }
+            for r in rows
+            if r["incident_key"] not in keys
+        ]
+        for item in knock_on:
+            print(
+                f"          also: investigation {item['investigation']}, {item['incident']}, {item['status']}"
+            )
+
+        act(actions, "reset the copies", lambda: reset(plan), targets=plan)
+        print(f"{now():%H:%M:%S}  Put the copies back. Waiting for their alerts to clear", flush=True)
+        cleared = wait_until(lambda: not firing_about(plan), CLEAR_WITHIN)
+        watcher.stopping.set()
+        threading.Event().wait(5)  # the reset's last changes reach the watch
+        changes.stopping.set()
+
+        with connection.cursor(row_factory=dict_row) as cursor:
+            fixes = cursor.execute(
+                "SELECT f.*, p.decision, p.decided_by, p.decided_at FROM fixes f"
+                " JOIN approvals p USING (investigation_id) WHERE f.started_at >= %s",
+                (began,),
+            ).fetchall()
+        changed = audit(changes.seen, actions, fixes)
+        summary = summarize(ordered, knock_on, changed, fixes, rows, settings, cleared)
+        report |= {
+            "finished": now(),
+            "summary": summary,
+            "results": ordered,
+            "knock_on": knock_on,
+            "other_investigations_meanwhile": others,
+            "changes": changed,
+            "actions": actions,
+            "fixes": fixes,
+            "workers": watcher.timeline,
+        }
+        save(path, report)
+
+    print(f"\nSaved to {path.name}")
+    print(json.dumps({k: v for k, v in summary.items() if k != "targets"}, indent=1, default=str))
+    for target, met in summary["targets"].items():
+        print(f"{'PASS' if met else 'FAIL'}  {target}")
+    for change in changed:
+        print(
+            f"  {change['deployment']} generation {change['generation']}:"
+            f" {change['explained_by'] or 'UNEXPLAINED'}"
+        )
+
+
+def add_commands(commands) -> None:
+    broken = commands.add_parser(
+        "faults",
+        help="break three copies at once, each in its own way, and follow each to a verified fix",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    broken.add_argument(
+        "--first-copy", type=int, default=1, help="break this copy and the two after it (default: shop-01)"
+    )
+    broken.add_argument("--note", default="", help="saved with the report, such as what was being tried")
+    broken.set_defaults(run=real_faults)

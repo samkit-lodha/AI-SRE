@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -78,3 +79,30 @@ def test_faults_go_to_no_other_cluster(monkeypatch):
     monkeypatch.setattr(cli, "CONTEXT", "production")
     with pytest.raises(SystemExit, match="Faults go only to kind-ai-sre or eks-ai-sre"):
         cli.kubectl("get", "pods")
+
+
+def test_three_faults_can_break_a_copy_of_the_app_by_the_same_change():
+    from faults.catalog import ANY_SERVICE, on
+
+    assert set(ANY_SERVICE) == {"bad-deploy", "oom", "bad-config"}
+    for name in ANY_SERVICE:
+        assert on("shop", name) == FAULTS[name]  # shop's own faults are unchanged
+    assert on("shop-01", "bad-deploy").commands == (
+        ("set", "image", "deployment/shop-01", "shop-01=shop:1.1.0", "-n", "shop"),
+    )
+    assert on("shop-02", "oom").commands == (
+        ("set", "resources", "deployment/shop-02", "-c", "shop-02", "--limits=memory=96Mi", "-n", "shop"),
+    )
+    [patch] = on("shop-03", "bad-config").commands
+    assert patch[:2] == ("patch", "deployment/shop-03")
+    [container] = json.loads(patch[3])["spec"]["template"]["spec"]["containers"]
+    assert container == {"name": "shop-03", "envFrom": [{"configMapRef": {"name": "shop-config-v2"}}]}
+    assert on("shop-03", "bad-config").manifest == FAULTS["bad-config"].manifest
+
+
+@pytest.mark.parametrize("name", ["traffic-surge", "red-herring", "poisoned-log"])
+def test_faults_that_change_more_than_the_service_only_break_shop(name):
+    from faults.catalog import on
+
+    with pytest.raises(ValueError, match="only break shop"):
+        on("shop-01", name)

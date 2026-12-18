@@ -20,6 +20,8 @@ A burst can also stop a worker while it runs an investigation, to show that noth
     uv run loadtest drill   break something on purpose, and check that the alerts about the agent
                             itself reach people (drills.py)
     uv run loadtest panels  check that every query of the dashboard has data
+    uv run loadtest faults  break three copies at once, each in its own way, and follow each one to a
+                            verified fix (real_faults.py)
 """
 
 import argparse
@@ -561,6 +563,17 @@ def summarize(
     return alerts, summary
 
 
+def changed_deployments(before: dict[str, int], after: dict[str, int], alerted: set[str]) -> dict[str, list]:
+    """The deployments in `shop` whose spec changed during the burst, with their generations before and
+    after. Copies the burst sent no alert about are left out: they may be another test's, running
+    alongside (real_faults.py), which accounts for their changes itself."""
+    return {
+        name: [before.get(name), generation]
+        for name, generation in after.items()
+        if before.get(name) != generation and (name in alerted or not copies.NAME.fullmatch(name))
+    }
+
+
 def check_ready(connection, keys: list[str], count: int, settings: Settings) -> None:
     """Refuse to start a burst that couldn't be measured cleanly."""
     present = copies.existing()
@@ -680,12 +693,7 @@ def burst(args: argparse.Namespace) -> None:
             raise sender.error
         if scaled and not unfinished(rows, keys):
             follow_scale_down(timeline, began, scaled["fewest"], args.follow_scale_down_minutes)
-        after_generations = copies.generations()
-        changed = {
-            name: [before.get(name), generation]
-            for name, generation in after_generations.items()
-            if before.get(name) != generation
-        }
+        changed = changed_deployments(before, copies.generations(), set(pods))
         alerts, summary = summarize(
             planned,
             sent,
@@ -777,9 +785,10 @@ def main() -> None:
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")
     gone.set_defaults(run=clean)
-    from loadtest import drills  # here, as drills.py uses this module
+    from loadtest import drills, real_faults  # here, as both use this module
 
     drills.add_commands(commands)
+    real_faults.add_commands(commands)
     args = parser.parse_args()
     args.run(args)
 
