@@ -232,6 +232,10 @@ def investigations_since(connection: Connection, newest_id: int) -> list[dict]:
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
             "SELECT v.*, i.alert, i.key AS incident_key, i.started_at AS alert_started, p.proposal,"
+            # Every kind of alert in the incident: since step 7 of docs/scale.md, alerts about one service
+            # share an incident, which is named after the first of them.
+            " ARRAY(SELECT DISTINCT a.labels->>'alertname' FROM alerts a WHERE a.incident_id = i.id)"
+            " AS alert_names,"
             " p.requested_at,"
             " p.decision, p.decided_by, p.decided_at, p.reason AS decision_reason,"
             " f.status AS fix_status, f.reason AS fix_reason, f.started_at AS fix_started,"
@@ -245,6 +249,12 @@ def investigations_since(connection: Connection, newest_id: int) -> list[dict]:
             " WHERE v.id > %s ORDER BY v.id",
             (newest_id,),
         ).fetchall()
+
+
+def about(row: dict, alert: str, service: str = "shop") -> bool:
+    """Whether the investigation's incident is about this service and holds this alert. Grouped by
+    service, the incident may have opened with another alert about it, such as high latency."""
+    return row["incident_key"].rsplit("/", 1)[-1] == service and alert in (row["alert_names"] or [])
 
 
 def fixer_free(connection: Connection, service: str = "shop") -> datetime:
@@ -328,7 +338,7 @@ def run_case(
         false_alarm(settings, case.alert, started, started + timedelta(minutes=15))
 
     def answered() -> dict | None:
-        mine = [r for r in investigations_since(connection, newest_id) if r["alert"] == case.alert]
+        mine = [r for r in investigations_since(connection, newest_id) if about(r, case.alert)]
         return mine[0] if mine and mine[0]["status"] not in ("queued", "running") else None
 
     own = poll(answered, 600)

@@ -169,8 +169,8 @@ flowchart LR
 
 | Table | Holds |
 | --- | --- |
-| `incidents`, `alerts` | One incident per alert name on one service, with every alert grouped into it |
-| `investigations` | The queue and each investigation's result: diagnosis, quotes, problems, cost, symptom, embedding and the memories shown |
+| `incidents`, `alerts` | One incident per service, with every alert about it grouped into it (decision 42). With grouping off, one per alert name on one service, as before Phase 4, step 7 |
+| `investigations` | The queue and each investigation's result: the alerts it read, diagnosis, quotes, problems, cost, symptom, embedding and the memories shown |
 | `tool_calls` | Every tool call with its full result, numbered E1, E2 and on |
 | `approvals` | Each proposal, its 30-minute deadline, the decision, who made it and when |
 | `pauses` | Every use of the stop switch, with who started and ended it |

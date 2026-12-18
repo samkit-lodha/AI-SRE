@@ -4,7 +4,7 @@ A proposed fix pauses the investigation until a person decides, with its state s
 import json
 import operator
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Protocol, TypedDict
 
@@ -46,8 +46,31 @@ FIRST_CALLS_FOR: dict[str, tuple[tuple[str, dict], ...]] = {
 MAX_REJECTED_ANSWERS = 2
 
 
-def first_calls(alert: Alert) -> tuple[tuple[str, dict], ...]:
-    return FIRST_CALLS + FIRST_CALLS_FOR.get(alert.name, ())
+def first_calls(alert: Alert, others: Sequence[Alert] = ()) -> tuple[tuple[str, dict], ...]:
+    """The checks for every alert, then each kind's own, once each."""
+    calls = list(FIRST_CALLS)
+    for name in dict.fromkeys(a.name for a in (alert, *others)):
+        calls += [call for call in FIRST_CALLS_FOR.get(name, ()) if call not in calls]
+    return tuple(calls)
+
+
+# Added to the first message when an incident has several alerts. The system prompt stays as it was, so an
+# investigation of one alert reads exactly as before.
+SEVERAL = """\
+These {count} alerts about {service} are firing together, so they are investigated as one incident. \
+Find the cause behind them. If they have different causes, explain the most severe alert and say so."""
+
+
+def alerts_section(alert: Alert, others: Sequence[Alert]) -> str:
+    if not others:
+        return f"Alert:\n{json.dumps(alert.describe(), indent=1)}"
+    alerts = [alert, *others]
+    return "\n".join(
+        [
+            SEVERAL.format(count=len(alerts), service=alert.service),
+            f"Alerts:\n{json.dumps([a.describe() for a in alerts], indent=1)}",
+        ]
+    )
 
 
 SYSTEM = f"""\
@@ -147,6 +170,7 @@ def hints_section(hints: list[dict]) -> str:
 
 class State(TypedDict):
     alert: Alert
+    others: list[Alert]  # the incident's other alerts, read with the first. Missing in states saved before
     began: float  # time.time() when the investigation started
     messages: Annotated[list[dict], operator.add]
     calls: Annotated[list[ToolCall], operator.add]
@@ -202,11 +226,15 @@ class Agent:
         alert: Alert,
         thread: str | None = None,
         on_call: Callable[[ToolCall], None] = lambda call: None,
+        others: Sequence[Alert] = (),
     ) -> Investigation:
-        """Investigate one alert. `on_call` receives each tool call as soon as it finishes. If a fix is
-        proposed, the investigation pauses, and its state is saved under `thread` until resumed."""
+        """Investigate an alert, together with `others` about the same service, as one incident. `on_call`
+        receives each tool call as soon as it finishes. If a fix is proposed, the investigation pauses, and
+        its state is saved under `thread` until resumed. The fix and the memory of past incidents start
+        from the first alert; the diagnosis explains them all."""
         start = State(
             alert=alert,
+            others=list(others),
             began=time.time(),
             messages=[],
             calls=[],
@@ -287,14 +315,14 @@ class Agent:
             return call
 
         def gather(state: State) -> dict:
-            alert = state["alert"]
+            alert, others = state["alert"], state.get("others") or []
             calls = [
                 call_tool(name, {"service": alert.service} | extra, number)
-                for number, (name, extra) in enumerate(first_calls(alert), 1)
+                for number, (name, extra) in enumerate(first_calls(alert, others), 1)
             ]
             sections = [
                 f"Time now: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
-                f"Alert:\n{json.dumps(alert.describe(), indent=1)}",
+                alerts_section(alert, others),
                 *(
                     f"{call.id}, result of {call.tool} {json.dumps(call.arguments)}:\n{call.result}"
                     for call in calls
@@ -319,7 +347,7 @@ class Agent:
 
         def chosen(state: State) -> int:
             """Tool calls the model asked for, not counting the first checks."""
-            return len(state["calls"]) - len(first_calls(state["alert"]))
+            return len(state["calls"]) - len(first_calls(state["alert"], state.get("others") or []))
 
         def think(state: State) -> dict:
             out_of_budget = (

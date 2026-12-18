@@ -38,7 +38,7 @@ def waiting(connection, name="HighErrorRate") -> int:
         {},
         datetime(2026, 1, 1, tzinfo=UTC),
     )
-    store.receive(connection, alert)
+    store.receive(connection, alert, by_service=False)  # several incidents of shop, one per kind
     job = store.take_job(connection, "m", 20)
     diagnosis = Diagnosis(outcome="diagnosed", root_cause="Traffic tripled", confidence="high", evidence=[])
     store.finish(connection, job.investigation_id, Investigation(diagnosis, [], [], 5, 1, 0.1, proposal=FIX))

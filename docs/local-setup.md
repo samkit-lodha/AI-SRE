@@ -88,9 +88,18 @@ To see how many workers KEDA wants, and the work it sees for each:
 kubectl --context kind-ai-sre -n sre get scaledobject,hpa
 ```
 
-With `make connect` running, `uv run loadtest burst` sends the burst of 40 alerts from [Handling alert storms](scale.md) and checks every target, including how soon a second worker starts and how soon they go back to one (section 19). It costs about 5 cents in model calls, and the hourly cap of 100 investigations allows about two bursts an hour.
+With `make connect` running, `uv run loadtest burst` sends the burst of 40 alerts from [Handling alert storms](scale.md) and checks every target, including how soon a second worker starts and how soon they go back to one (section 19). Since step 7 the agent opens one incident per service, so the 40 alerts make 10 investigations, which cost about 1.5 cents. The hourly cap of 100 investigations then allows several bursts an hour.
 
-`uv run loadtest faults` breaks three copies for real, at once: a bad release, too little memory and a bad setting. It follows each through the agent's proposal, an approval made as a careful person would make it, the fixer and the verifier. Then it puts the copies back and checks every change Kubernetes recorded ([Handling alert storms](scale.md), section 20). It takes about 15 minutes and a cent or so. Each run must wait until the three copies have had no change for 35 minutes, so `--first-copy 4` or `--first-copy 8` uses three others. To break them during a burst, as section 20's run 2 did, start `uv run loadtest faults --first-copy 8`, and 20 seconds later, in another terminal, `uv run loadtest burst --copies 7`. Together they cost about 5 cents.
+To go back to one incident per kind of alert, as before step 7, turn grouping off on the agent's pod. The load tests read the setting from the cluster and score either way:
+
+```bash
+kubectl --context kind-ai-sre -n sre set env deployment/sre-agent SRE_GROUP_BY_SERVICE=false   # off: 40 investigations a burst, about 5 cents
+kubectl --context kind-ai-sre -n sre set env deployment/sre-agent SRE_GROUP_BY_SERVICE=true    # back on
+```
+
+`make agent` sets it back on, as `deploy/local/agent/agent.yaml` has it.
+
+`uv run loadtest faults` breaks three copies for real, at once: a bad release, too little memory and a bad setting. It follows each through the agent's proposal, an approval made as a careful person would make it, the fixer and the verifier. Then it puts the copies back and checks every change Kubernetes recorded ([Handling alert storms](scale.md), section 20). It takes about 15 minutes and a cent or so. Each run must wait until the three copies have had no change for 35 minutes, so `--first-copy 4` or `--first-copy 8` uses three others. To break them during a burst, as section 20's run 2 did, start `uv run loadtest faults --first-copy 8`, and 20 seconds later, in another terminal, `uv run loadtest burst --copies 7`. Together they cost about 2 cents. `--decide-after 90` makes the tester wait 90 seconds before deciding, as a person would, so that a fault's later alerts arrive while its proposal waits (section 21).
 
 **After updating from before Phase 4, step 5,** run `make keda` once, then `make agent`. `make agent` stops with a message if KEDA isn't installed.
 

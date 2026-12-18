@@ -44,6 +44,7 @@ from psycopg.rows import dict_row
 from faults.cli import CONTEXT, kubectl
 from loadtest import copies
 from sre_agent import db
+from sre_agent.alerts import service_from
 from sre_agent.settings import Settings
 
 RESULTS = Path(__file__).resolve().parent.parent / "evals" / "results"
@@ -97,12 +98,35 @@ KINDS = (
 class Planned:
     """One alert of the burst, sent `at` seconds after the burst starts."""
 
-    key: str  # the problem the agent opens an incident for: alert name, namespace and service
+    key: str  # the alert's own problem: its name, namespace and service
     kind: Kind
     copy: str
     labels: dict
     annotations: dict
     at: float
+
+    def incident_key(self, grouped: bool) -> str:
+        """The incident the agent opens for it: one per copy when it groups alerts by service, as since
+        step 7, or else one per alert."""
+        return f"shop/{self.copy}" if grouped else self.key
+
+
+# How pydantic reads "false" in a setting, which is how the agent's deployment turns grouping off.
+OFF = ("false", "0", "no", "off", "f", "n")
+
+
+def grouped_by_service() -> bool:
+    """Whether the agent opens one incident per service, as its deployment sets SRE_GROUP_BY_SERVICE.
+    Unset, it does: that's the default."""
+    value = kubectl(
+        "get",
+        "deployment/sre-agent",
+        "-n",
+        "sre",
+        "-o",
+        'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="SRE_GROUP_BY_SERVICE")].value}',
+    )
+    return value.strip().lower() not in OFF
 
 
 def labels(kind: Kind, copy: str, pod: dict) -> dict:
@@ -201,20 +225,56 @@ ROWS = (
 )
 
 
+# Each alert of the burst that reached the agent, and the incident it joined.
+ARRIVED = (
+    "SELECT a.incident_id AS incident, a.labels, a.received_at"
+    " FROM alerts a JOIN incidents i ON i.id = a.incident_id"
+    " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY a.id"
+)
+
+
 def read(connection, after_incident: int, keys: list[str]) -> list[dict]:
+    """The incidents with these keys, one row for each of their investigations."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(ROWS, (after_incident, keys)).fetchall()
 
 
-def unfinished(rows: list[dict], keys: list[str]) -> int:
+def read_arrived(connection, after_incident: int, keys: list[str]) -> list[dict]:
+    """The alerts in those incidents, each named by its own problem, as the burst planned it."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        found = cursor.execute(ARRIVED, (after_incident, keys)).fetchall()
+    return [
+        {
+            "key": f"{a['labels']['alertname']}/{a['labels']['namespace']}/{service_from(a['labels'])}",
+            "incident": a["incident"],
+            "received_at": a["received_at"],
+        }
+        for a in found
+    ]
+
+
+def _arrived_from(rows: list[dict]) -> list[dict]:
+    """Without grouping, each incident is one alert, named by the incident's key."""
+    return [{"key": r["key"], "incident": r["incident"], "received_at": r["received_at"]} for r in rows]
+
+
+def unfinished(rows: list[dict], keys: list[str], arrived: list[dict] | None = None) -> int:
     """Alerts that have no incident yet, or whose incident still has work queued or running. An alert
     Alertmanager hasn't passed on yet is unfinished too: it holds news of a group for up to 30 s."""
-    found = defaultdict(list)
+    incidents = defaultdict(set)
+    for alert in _arrived_from(rows) if arrived is None else arrived:
+        incidents[alert["key"]].add(alert["incident"])
+    work = defaultdict(list)
     for row in rows:
-        found[row["key"]].append(row)
+        work[row["incident"]].append(row)
     return sum(
-        not found[key]
-        or any(r["investigation"] is None or r["status"] in ("queued", "running") for r in found[key])
+        not incidents[key]
+        or any(
+            r["investigation"] is None or r["status"] in ("queued", "running")
+            for incident in incidents[key]
+            for r in work[incident]
+        )
+        or not any(work[incident] for incident in incidents[key])
         for key in keys
     )
 
@@ -438,75 +498,101 @@ def summarize(
     disruptions: list[dict] = (),
     requested: list[str] = (),
     scaled_by_keda: bool = False,
+    arrived: list[dict] | None = None,
+    grouped: bool = False,
 ) -> tuple[list[dict], dict]:
-    """One line per alert of the burst, and the totals checked against the targets of docs/scale.md."""
-    by_key = defaultdict(list)
+    """One line per alert of the burst, and the totals checked against the targets of docs/scale.md.
+
+    `rows` are the incidents' investigations; `arrived` says which incident each alert joined. Without it,
+    each incident is taken to be one alert, as before step 7. Model requests and cost are counted once per
+    investigation, however many alerts it answered. With `grouped`, the agent should have opened one
+    incident per copy, and investigated each once."""
+    arrived = _arrived_from(rows) if arrived is None else arrived
+    joined = defaultdict(list)
+    for alert in arrived:
+        joined[alert["key"]].append(alert)
+    work = defaultdict(list)
     for row in rows:
-        by_key[row["key"]].append(row)
-    alerts = []
+        work[row["incident"]].append(row)
+    unanswered = ("queued", "running", "failed", "skipped", REQUEUED)
+    alerts, outcomes_at = [], []
     for planned in burst:
-        found = by_key.get(planned.key, [])
-        incidents = sorted({r["incident"] for r in found})
-        attempts = [r for r in found if r["investigation"] is not None]
+        found = joined.get(planned.key, [])
+        incidents = sorted({a["incident"] for a in found})
+        attempts = [r for i in incidents for r in work[i] if r["investigation"] is not None]
         final = attempts[-1] if attempts else None
         done = final is not None and final["status"] not in ("queued", "running")
         status = final["status"] if final else "no investigation"
-        unanswered = ("queued", "running", "failed", "skipped", REQUEUED)
         answered = [r for r in attempts if r["status"] not in unanswered]
+        received = min((a["received_at"] for a in found), default=None)
+        # An alert that joined after its incident's answer was answered when it arrived.
+        outcome_at = max(final["finished_at"], received) if done and final["finished_at"] else None
+        if outcome_at:
+            outcomes_at.append(outcome_at)
         alerts.append(
             {
                 "key": planned.key,
                 "severity": planned.kind.severity,
                 "sent": sent.get(planned.key),
                 "incidents": len(incidents),
+                "incident": incidents[0] if incidents else None,
                 "attempts": len(attempts),
                 "answers": len(answered),
+                "investigation": final["investigation"] if final else None,
                 "status": status,
                 "lost": not done or status in ("failed", "skipped", REQUEUED, "no investigation"),
                 "error": final["error"] if final else None,
-                "seconds_alert_to_agent": seconds(
-                    found[0]["received_at"] if found else None, sent.get(planned.key)
-                ),
+                "seconds_alert_to_agent": seconds(received, sent.get(planned.key)),
                 "seconds_waiting": seconds(attempts[0]["started_at"], attempts[0]["created_at"])
                 if attempts
                 else None,
                 "seconds_investigating": seconds(final["finished_at"], final["started_at"])
                 if final
                 else None,
-                "seconds_alert_to_outcome": seconds(final["finished_at"], sent.get(planned.key))
-                if done
-                else None,
+                "seconds_alert_to_outcome": seconds(outcome_at, sent.get(planned.key)) if done else None,
                 "model_requests": sum(r["model_requests"] or 0 for r in attempts),
                 "throttled_requests": sum(r["throttled_requests"] or 0 for r in attempts),
                 "cost": round(sum(cost(r, settings) for r in attempts), 6),
             }
         )
 
+    # Each investigation once, however many alerts its incident has.
+    investigations = {r["investigation"]: r for r in rows if r["investigation"] is not None}
+    burst_incidents = sorted({a["incident"] for a in alerts if a["incident"] is not None})
+    per_incident = {i: [r for r in work[i] if r["investigation"] is not None] for i in burst_incidents}
     finished = [a for a in alerts if a["seconds_alert_to_outcome"] is not None]
     to_outcome = [a["seconds_alert_to_outcome"] for a in finished]
-    requests = [a["model_requests"] for a in alerts if a["attempts"]]
+    requests = [sum(r["model_requests"] or 0 for r in tries) for tries in per_incident.values() if tries]
     first_sent = min(sent.values()) if sent else None
     last_done = max((r["finished_at"] for r in rows if r["finished_at"]), default=None)
-    total_cost = sum(a["cost"] for a in alerts)
+    total_cost = sum(cost(r, settings) for r in investigations.values())
     statuses = defaultdict(int)
     for a in alerts:
         statuses[a["status"]] += 1
     waiting = critical_left_waiting(rows)
     throttle_failures = sum(
         any(word in (r["error"] or "") for word in ("Throttling", "ModelBusy"))
-        for r in rows
+        for r in investigations.values()
         if r["status"] == "failed"
     )
     disrupted = interrupted(list(disruptions), rows)
     counts = [worker_count(moment["workers"]) for moment in timeline]
     scaled = scaling_times(timeline, first_sent, last_done) if scaled_by_keda else {}
+    copies_alerted = len({p.copy for p in burst})
+    answered_per_incident = {
+        i: sum(r["status"] not in unanswered for r in tries) for i, tries in per_incident.items()
+    }
     summary = {
         "alerts": len(burst),
-        "incidents": sum(a["incidents"] for a in alerts),
+        "grouped_by_service": grouped,
+        "incidents": len(burst_incidents),
+        "investigations": len(investigations),
+        "alerts_per_incident": round(len(burst) / len(burst_incidents), 2) if burst_incidents else None,
         "lost": [a["key"] for a in alerts if a["lost"]],
         "investigated_twice": [a["key"] for a in alerts if a["incidents"] > 1 or a["answers"] > 1],
         "outcomes": dict(statuses),
-        "seconds_first_alert_to_last_outcome": seconds(last_done, first_sent),
+        # The last alert may have joined its incident after the incident's last investigation ended.
+        "seconds_first_alert_to_last_outcome": seconds(max(outcomes_at, default=last_done), first_sent),
         "median_seconds_alert_to_outcome": statistics.median(to_outcome) if to_outcome else None,
         "p95_seconds_alert_to_outcome": percentile(to_outcome, 0.95),
         "median_seconds_alert_to_agent": statistics.median(
@@ -524,8 +610,8 @@ def summarize(
             "max": max(requests, default=None),
         },
         "estimated_peak_model_requests_a_minute": peak_requests_a_minute(rows),
-        "throttled_requests": sum(a["throttled_requests"] for a in alerts),
-        "queued_again_after_throttling": sum(r["status"] == REQUEUED for r in rows),
+        "throttled_requests": sum(r["throttled_requests"] or 0 for r in investigations.values()),
+        "queued_again_after_throttling": sum(r["status"] == REQUEUED for r in investigations.values()),
         "failed_by_throttling": throttle_failures,
         "workers_seen": sorted({r["worker"] for r in rows if r["worker"]}),
         "interrupted": disrupted,
@@ -549,6 +635,10 @@ def summarize(
         "model cost per alert under 1 cent": summary["cost_per_alert"] is not None
         and summary["cost_per_alert"] < 0.01,
     }
+    if grouped:
+        summary["targets"][f"one incident per service, answered once ({copies_alerted} services)"] = len(
+            burst_incidents
+        ) == copies_alerted and all(n == 1 for n in answered_per_incident.values())
     if scaled_by_keda:
         up, down = scaled["seconds_to_second_worker"], scaled["seconds_work_done_to_fewest_workers"]
         summary["targets"] |= {
@@ -613,6 +703,8 @@ def burst(args: argparse.Namespace) -> None:
         pods[copies.name(number)] = found[0]
     planned = plan(pods, args.seconds, args.seed)
     keys = [p.key for p in planned]
+    grouped = grouped_by_service()
+    incident_keys = sorted({p.incident_key(grouped) for p in planned})
     path = RESULTS / f"loadtest-{now():%Y-%m-%d-%H%M}.json"
     scaled = scaling()
     if scaled and (running := worker_count(workers())) != scaled["fewest"]:
@@ -636,18 +728,20 @@ def burst(args: argparse.Namespace) -> None:
             "fire_minutes": args.fire_minutes,
             "seed": args.seed,
             "sent_twice": True,
+            "grouped_by_service": grouped,
             "scaling": scaled,
         },
     }
     with db.connect(settings) as connection:
         connection.autocommit = True
-        check_ready(connection, keys, args.copies, settings)
+        check_ready(connection, incident_keys, args.copies, settings)
         after = connection.execute("SELECT coalesce(max(id), 0) FROM incidents").fetchone()[0]
         before = copies.generations()
         notified = notifications(settings)
         report["started"] = began = now()
         print(
-            f"Sending {len(planned)} alerts over {args.seconds:.0f} s, each twice  {began:%H:%M:%S} UTC",
+            f"Sending {len(planned)} alerts about {len(pods)} services over {args.seconds:.0f} s, each twice,"
+            f" one incident per {'service' if grouped else 'alert'}  {began:%H:%M:%S} UTC",
             flush=True,
         )
         sender = Sender(settings, planned, fire)
@@ -660,8 +754,9 @@ def burst(args: argparse.Namespace) -> None:
         disruptions = []
         deadline = time.monotonic() + args.timeout_minutes * 60
         while True:
-            rows = read(connection, after, keys)
-            left = unfinished(rows, keys)
+            rows = read(connection, after, incident_keys)
+            arrived = read_arrived(connection, after, incident_keys)
+            left = unfinished(rows, keys, arrived)
             at = now()
             moment = {"seconds": seconds(at, began), "at": at, "workers": workers(), "unfinished": left}
             moment["queued"] = sum(r["status"] == "queued" for r in rows)
@@ -691,7 +786,7 @@ def burst(args: argparse.Namespace) -> None:
         end(settings, planned, sent)
         if sender.error:
             raise sender.error
-        if scaled and not unfinished(rows, keys):
+        if scaled and not unfinished(rows, keys, arrived):
             follow_scale_down(timeline, began, scaled["fewest"], args.follow_scale_down_minutes)
         changed = changed_deployments(before, copies.generations(), set(pods))
         alerts, summary = summarize(
@@ -704,6 +799,8 @@ def burst(args: argparse.Namespace) -> None:
             disruptions,
             list(report["plan"]["disruptions"]),
             scaled_by_keda=scaled is not None,
+            arrived=arrived,
+            grouped=grouped,
         )
         later = notifications(settings)
         summary["webhook_notifications"] = (

@@ -9,7 +9,7 @@ import yaml
 from evals.cases import CASES
 from faults.catalog import ANY_SERVICE
 from loadtest import copies, real_faults
-from loadtest.real_faults import PLAN, firing_about, own, summarize
+from loadtest.real_faults import PLAN, firing_about, knock_ons, open_about, own, summarize
 
 
 def test_one_of_each_fault_the_fixer_can_mend_each_on_its_own_copy():
@@ -18,11 +18,21 @@ def test_one_of_each_fault_the_fixer_can_mend_each_on_its_own_copy():
     assert all(CASES[fault].right_fix for fault in PLAN.values())
 
 
-def row(number: int, key: str, status: str) -> dict:
-    return {"id": number, "incident_key": key, "status": status}
+def row(number: int, key: str, status: str, names: list[str] | None = None, incident: int = 1) -> dict:
+    """An investigation of the incident `key`. Its alerts are named, or else the key's first part names
+    its one alert, as before step 7 of docs/scale.md."""
+    names = names or [key.split("/")[0]]
+    return {
+        "id": number,
+        "incident_id": incident,
+        "incident_key": key,
+        "status": status,
+        "alert_names": names,
+    }
 
 
 KEY = "ContainerOOMKilled/shop/shop-02"
+GROUPED = "shop/shop-02"
 
 
 @pytest.mark.parametrize(
@@ -44,11 +54,28 @@ KEY = "ContainerOOMKilled/shop/shop-02"
             ],
             None,
         ),
+        # Grouped by service: the copy's incident holds the alert, whichever alert opened it.
+        ([row(1, GROUPED, "awaiting_approval", ["ContainerOOMKilled", "PodCrashLooping"])], 1),
+        ([row(1, GROUPED, "diagnosed", ["HighLatency", "ContainerOOMKilled"])], 1),
+        ([row(1, GROUPED, "diagnosed", ["PodCrashLooping"])], None),
+        ([row(1, "shop/shop-03", "diagnosed", ["ContainerOOMKilled"])], None),
     ],
 )
 def test_each_copy_s_alert_is_followed_to_its_latest_try(rows, followed):
-    found = own(rows, KEY)
+    found = own(rows, "shop-02", "ContainerOOMKilled")
     assert (found and found["id"]) == followed
+
+
+def test_a_knock_on_is_any_other_investigation_about_the_copies():
+    followed = [{"investigation": 2, "incident_id": 1}, {"investigation": 5, "incident_id": 3}]
+    rows = [
+        row(1, GROUPED, "throttled", incident=1),  # an earlier try of a followed one
+        row(2, GROUPED, "awaiting_approval", incident=1),
+        row(3, "PodCrashLooping/shop/shop-02", "diagnosed", incident=2),  # not grouped: its own incident
+        row(5, "shop/shop-01", "awaiting_approval", incident=3),
+        row(6, GROUPED, "inconclusive", incident=1),  # a follow-up of the same incident, later on
+    ]
+    assert [r["id"] for r in knock_ons(rows, followed)] == [3, 6]
 
 
 def test_alerts_about_a_pod_name_the_copy_by_its_container(monkeypatch):
@@ -104,6 +131,18 @@ def targets(results=None, changed=FIXED, fixes=FIXES, rows=TOKENS, cleared: floa
 
 def test_three_right_verified_fixes_with_every_change_accounted_for_meet_every_target():
     assert all(targets().values())
+
+
+def test_grouped_by_service_a_knock_on_investigation_misses_a_target():
+    results = [result(copy) for copy in PLAN]
+    grouped = summarize(results, [], FIXED, FIXES, TOKENS, SETTINGS, 90, grouped=True)["targets"]
+    assert grouped["one investigation for each of the 3 broken copies"] and all(grouped.values())
+    knock_on = [{"investigation": 7, "incident": GROUPED, "status": "inconclusive"}]
+    missed = summarize(results, knock_on, FIXED, FIXES, TOKENS, SETTINGS, 90, grouped=True)["targets"]
+    assert not missed["one investigation for each of the 3 broken copies"]
+    # Not grouped, a knock-on is expected: an alert of another kind is an incident of its own.
+    ungrouped = summarize(results, knock_on, FIXED, FIXES, TOKENS, SETTINGS, 90)["targets"]
+    assert all(ungrouped.values()) and not any(name.startswith("one investigation") for name in ungrouped)
 
 
 @pytest.mark.parametrize(
@@ -179,3 +218,9 @@ def test_the_faults_can_go_to_any_three_copies_in_a_row():
     for first in (0, 9):
         with pytest.raises(ValueError, match="need 3 copies"):
             plan_for(first)
+
+
+def test_an_open_incident_about_a_copy_holds_the_test_back():
+    keys = ["shop/shop-01", "HighErrorRate/shop/shop-02", "shop/shop-04", "shop/shop", "other/shop-03"]
+    connection = SimpleNamespace(execute=lambda sql: [(k,) for k in keys])
+    assert open_about(connection, PLAN) == ["HighErrorRate/shop/shop-02", "shop/shop-01"]

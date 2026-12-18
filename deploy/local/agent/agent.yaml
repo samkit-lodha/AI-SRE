@@ -39,6 +39,12 @@ spec:
                 secretKeyRef:
                   name: sre-webhook
                   key: token
+            # One incident per service: every alert about a service joins its open incident, and one
+            # investigation reads them all (step 7 of docs/scale.md, decision 42). "false" goes back to
+            # one incident per kind of alert, as before. Only this pod reads it: the webhook opens the
+            # incidents, and the workers investigate whatever incident they are given.
+            - name: SRE_GROUP_BY_SERVICE
+              value: "true"
           ports:
             - name: http
               containerPort: 8000

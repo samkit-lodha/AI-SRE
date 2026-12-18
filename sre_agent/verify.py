@@ -1,7 +1,8 @@
 """Verification: after the fixer applies a fix, watch the symptom until it is gone, for up to 5 minutes.
 
 Every 15 seconds the agent checks three things. All of them only read:
-1. The alert's own condition, as Prometheus evaluates it, no longer holds for the service.
+1. The condition of every kind of alert in the incident, as Prometheus evaluates it, no longer holds for
+   the service. That includes alerts that joined the incident after the investigation.
 2. The rollout has finished: every pod the deployment wants is ready, on its latest version.
 3. The service is serving requests. Without requests, "no errors" would prove nothing.
 
@@ -12,6 +13,7 @@ to. No second fix is tried. Either way, the incident is remembered with its outc
 
 import logging
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC
 
@@ -62,23 +64,28 @@ def _about(labels: dict, service: str) -> bool:
         return False
 
 
-def look(sources: Sources, alert_name: str, service: str) -> Check:
-    """One check of the alert's condition, the rollout and the traffic."""
+def look(sources: Sources, alert_names: str | Sequence[str], service: str) -> Check:
+    """One check of the conditions of the incident's alerts, the rollout and the traffic."""
+    names = [alert_names] if isinstance(alert_names, str) else list(alert_names)
     wrong, fine = [], []
     try:
-        conditions = alert_conditions(sources, alert_name)
-        if not conditions:
-            wrong.append(f"Prometheus has no alert rule named {alert_name}, so the symptom can't be measured")
-        values = [
-            float(result["value"][1])
-            for query in conditions
-            for result in _query(sources, "/api/v1/query", {"query": query})["result"]
-            if result["metric"].get("namespace") == sources.namespace and _about(result["metric"], service)
-        ]
-        if values:
-            wrong.append(f"{alert_name}'s condition still holds, at {max(values):.3g}")
-        elif conditions:
-            fine.append(f"{alert_name}'s condition no longer holds")
+        for alert_name in names:
+            conditions = alert_conditions(sources, alert_name)
+            if not conditions:
+                wrong.append(
+                    f"Prometheus has no alert rule named {alert_name}, so the symptom can't be measured"
+                )
+            values = [
+                float(result["value"][1])
+                for query in conditions
+                for result in _query(sources, "/api/v1/query", {"query": query})["result"]
+                if result["metric"].get("namespace") == sources.namespace
+                and _about(result["metric"], service)
+            ]
+            if values:
+                wrong.append(f"{alert_name}'s condition still holds, at {max(values):.3g}")
+            elif conditions:
+                fine.append(f"{alert_name}'s condition no longer holds")
 
         deployment = read_deployment(sources, service)
         wanted, status = deployment.spec.replicas, deployment.status
@@ -124,7 +131,10 @@ def due(connection: Connection) -> dict | None:
     """The watched fix that was checked longest ago, if its next check is due."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT w.investigation_id, i.alert, f.service, f.action, f.before, f.finished_at AS applied_at"
+            "SELECT w.investigation_id, f.service, f.action, f.before, f.finished_at AS applied_at,"
+            # Every kind of alert the incident has had, including any that came after the investigation.
+            " ARRAY(SELECT DISTINCT a.labels ->> 'alertname' FROM alerts a WHERE a.incident_id = i.id"
+            "   ORDER BY 1) AS alerts"
             " FROM verifications w JOIN fixes f USING (investigation_id)"
             " JOIN investigations v ON v.id = w.investigation_id JOIN incidents i ON i.id = v.incident_id"
             " WHERE w.status = 'watching'"
@@ -221,7 +231,7 @@ def verify_once(connection: Connection, sources: Sources) -> bool:
     fix = due(connection)
     if fix is None:
         return False
-    check = look(sources, fix["alert"], fix["service"])
+    check = look(sources, fix["alerts"], fix["service"])
     if status := record(connection, fix, check, sources.namespace):
         level = logging.INFO if status == "resolved" else logging.WARNING
         log.log(level, "investigation=%d %s after the fix", fix["investigation_id"], status)

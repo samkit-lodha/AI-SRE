@@ -19,6 +19,15 @@ MAX_ATTEMPTS = 2
 MAX_THROTTLED = 10
 # How long a person has to decide on a proposed fix.
 DECISION_MINUTES = 30
+# Alerts that one cause sets off arrive within minutes of each other, at the pace of their rules. A new
+# kind of alert this long after an incident's latest investigation began is taken as news, and investigated
+# again if nothing else is under way for the incident (`follow_up`). Earlier, it is part of the same event.
+SAME_EVENT_MINUTES = 10
+# Work on an incident that a new alert mustn't duplicate: an investigation waiting or running, a proposal
+# waiting for a decision, an approved fix the fixer hasn't applied yet, or an applied fix being verified.
+UNDER_WAY = ("queued", "running", "awaiting_approval", "approved", "fix_applied")
+# The alerts an investigation is given, at most. A broken service rarely has more than four kinds.
+MAX_ALERTS_READ = 10
 
 # Postgres advisory locks, in the two-number form. The first number is this project's own, so they never
 # meet the migration lock in db.py, which uses the one-number form, or anyone else's.
@@ -31,12 +40,15 @@ INVESTIGATIONS = "hashtext('sre_agent.investigations')"
 @dataclass(frozen=True)
 class Job:
     investigation_id: int
-    alert: Alert
+    alert: Alert  # the incident's first alert still firing
+    others: tuple[Alert, ...] = ()  # the incident's other alerts firing when the investigation started
 
 
-def open_incident(connection: Connection, alert: Alert) -> tuple[int, bool]:
-    """Add the alert to the open incident for its problem, or open one. Returns the incident and
-    whether it is new. A repeated alert changes nothing."""
+def open_incident(connection: Connection, alert: Alert, by_service: bool = True) -> tuple[int, bool]:
+    """Add the alert to the open incident for its service, or for its kind of alert on its service if
+    `by_service` is off, or open one. Returns the incident and whether it is new. A repeated alert changes
+    nothing. A critical alert makes its incident critical, so it is investigated before warnings."""
+    key = alert.incident_key(by_service)
     with connection.transaction():
         # A later start means the alert stopped and came back, so the "resolved" message was lost.
         # Without this, the old incident would hide every future alert of the same kind.
@@ -57,7 +69,7 @@ def open_incident(connection: Connection, alert: Alert) -> tuple[int, bool]:
             " VALUES (%s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (key) WHERE resolved_at IS NULL DO NOTHING RETURNING id",
             (
-                alert.problem,
+                key,
                 alert.fingerprint,
                 alert.name,
                 alert.severity,
@@ -70,7 +82,7 @@ def open_incident(connection: Connection, alert: Alert) -> tuple[int, bool]:
             new[0]
             if new
             else connection.execute(
-                "SELECT id FROM incidents WHERE key = %s AND resolved_at IS NULL", (alert.problem,)
+                "SELECT id FROM incidents WHERE key = %s AND resolved_at IS NULL", (key,)
             ).fetchone()[0]
         )
         connection.execute(
@@ -78,6 +90,11 @@ def open_incident(connection: Connection, alert: Alert) -> tuple[int, bool]:
             " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (fingerprint) WHERE resolved_at IS NULL DO NOTHING",
             (incident_id, alert.fingerprint, Jsonb(alert.labels), Jsonb(alert.annotations), alert.started_at),
         )
+        if new is None and alert.severity == "critical":
+            connection.execute(
+                "UPDATE incidents SET severity = 'critical' WHERE id = %s AND severity <> 'critical'",
+                (incident_id,),
+            )
         return incident_id, new is not None
 
 
@@ -113,14 +130,56 @@ def sync(connection: Connection, namespace: str, firing: set[str], checked_at: d
     return cleared
 
 
-def receive(connection: Connection, alert: Alert) -> bool:
-    """Add the alert to an incident, and queue an investigation if the incident is new.
-    Returns False if the alert was repeated or joined an incident already open."""
+def receive(connection: Connection, alert: Alert, by_service: bool = True) -> bool:
+    """Add the alert to an incident, and queue an investigation if the incident is new, or if the alert is
+    news to an incident whose work is over (`follow_up`). Returns True if an investigation was queued:
+    False if the alert was repeated, or joined an incident whose investigation already covers it."""
     with connection.transaction():
-        incident_id, is_new = open_incident(connection, alert)
+        incident_id, is_new = open_incident(connection, alert, by_service)
         if is_new:
             _queue(connection, incident_id)
-        return is_new
+            return True
+        return bool(follow_up(connection, incident_id))
+
+
+def follow_up(connection: Connection, incident_id: int | None = None) -> int:
+    """Investigate an open incident again when a kind of alert it hadn't had before arrived at least
+    SAME_EVENT_MINUTES after its latest investigation began, and nothing is under way for it. The new
+    investigation reads every alert still firing. Checks one incident, or with no `incident_id`, every open
+    one: the agent's housekeeping does that each minute, for news that came while work was under way.
+    Returns how many were queued.
+
+    The incidents are locked first, so two alerts arriving at once, or the housekeeping and an alert,
+    can't both queue one. The lock allows alerts to be added to the incident meanwhile. The housekeeping
+    skips an incident that an alert has locked, as that alert's own check covers it; so it never waits
+    for the webhook, and the two can't deadlock."""
+    every = incident_id is None
+    with connection.transaction():
+        candidates = [
+            i
+            for (i,) in connection.execute(
+                "SELECT id FROM incidents WHERE resolved_at IS NULL"
+                " AND (%(id)s::bigint IS NULL OR id = %(id)s) ORDER BY id FOR NO KEY UPDATE"
+                + (" SKIP LOCKED" if every else ""),
+                {"id": incident_id},
+            )
+        ]
+        if not candidates:
+            return 0
+        return connection.execute(
+            "INSERT INTO investigations (incident_id, model, triggered_by)"
+            " SELECT i.id, '', 'alert' FROM incidents i"
+            " JOIN LATERAL (SELECT coalesce(started_at, created_at) AS began FROM investigations"
+            "   WHERE incident_id = i.id ORDER BY id DESC LIMIT 1) latest ON true"
+            " WHERE i.id = ANY(%(ids)s)"
+            "   AND NOT EXISTS (SELECT 1 FROM investigations v"
+            "     WHERE v.incident_id = i.id AND v.status = ANY(%(under_way)s))"
+            "   AND EXISTS (SELECT 1 FROM alerts a WHERE a.incident_id = i.id AND a.resolved_at IS NULL"
+            "     AND a.received_at >= latest.began + make_interval(mins => %(minutes)s)"
+            "     AND NOT EXISTS (SELECT 1 FROM alerts b WHERE b.incident_id = i.id AND b.id < a.id"
+            "       AND b.labels ->> 'alertname' = a.labels ->> 'alertname'))",
+            {"ids": candidates, "under_way": list(UNDER_WAY), "minutes": SAME_EVENT_MINUTES},
+        ).rowcount
 
 
 def _queue(connection: Connection, incident_id: int) -> None:
@@ -131,8 +190,10 @@ def _queue(connection: Connection, incident_id: int) -> None:
 
 
 def take_job(connection: Connection, model: str, max_per_hour: int, worker: str | None = None) -> Job | None:
-    """Claim the next queued investigation, critical alerts first, unless the hourly limit on model
-    spending is reached. Work whose alerts have already cleared is skipped, not investigated.
+    """Claim the next queued investigation, critical incidents first, unless the hourly limit on model
+    spending is reached. Work whose alerts have already cleared is skipped, not investigated. The job
+    carries every alert of the incident firing now, up to MAX_ALERTS_READ, and the investigation records
+    which they were.
 
     Many workers may call this at once. They take turns under a short lock, so two of them can't both
     take the last place under the hourly limit. The connection then holds the investigation's own lock
@@ -164,21 +225,33 @@ def take_job(connection: Connection, model: str, max_per_hour: int, worker: str 
             # and unlocked.
             connection.execute(f"SELECT pg_advisory_lock({INVESTIGATIONS}, %s)", (investigation_id,))
             locked = investigation_id
+            # Every alert of the incident firing now, oldest first. Alerts that join later are checked by
+            # the verifier, and may bring a new investigation once this one's work is over (`follow_up`).
+            firing = connection.execute(
+                "SELECT id, fingerprint, labels, annotations, started_at FROM alerts"
+                " WHERE incident_id = %s AND resolved_at IS NULL ORDER BY id LIMIT %s",
+                (incident_id, MAX_ALERTS_READ),
+            ).fetchall()
             connection.execute(
-                "UPDATE investigations SET status = 'running', started_at = now(), model = %s, worker = %s"
-                " WHERE id = %s",
-                (model, worker, investigation_id),
+                "UPDATE investigations SET status = 'running', started_at = now(), model = %s, worker = %s,"
+                " alerts_read = %s WHERE id = %s",
+                (model, worker, [row[0] for row in firing], investigation_id),
             )
-            alert = connection.execute(
-                "SELECT fingerprint, labels, annotations, started_at FROM incidents WHERE id = %s",
-                (incident_id,),
-            ).fetchone()
+            alerts = [Alert(*row[1:]) for row in firing] or [
+                # The last alert cleared just now. The incident's first alert still says what it was about.
+                Alert(
+                    *connection.execute(
+                        "SELECT fingerprint, labels, annotations, started_at FROM incidents WHERE id = %s",
+                        (incident_id,),
+                    ).fetchone()
+                )
+            ]
     except Exception:
         # A lock taken in a transaction outlasts it, even if it rolls back.
         if locked is not None and not connection.broken:
             release(connection, locked)
         raise
-    return Job(investigation_id, Alert(*alert))
+    return Job(investigation_id, alerts[0], tuple(alerts[1:]))
 
 
 def release(connection: Connection, investigation_id: int) -> None:
@@ -496,6 +569,8 @@ _SUMMARY = (
     "SELECT v.*, i.alert, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
     " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
     " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts,"
+    " ARRAY(SELECT DISTINCT a.labels ->> 'alertname' FROM alerts a WHERE a.incident_id = i.id)"
+    " AS alert_names,"
     " p.proposal, p.expires_at, p.expires_at - now() AS time_left,"
     " p.decision, p.decided_by, p.decided_at, p.reason,"
     " f.status AS fix_status, f.reason AS fix_reason, f.fixer, f.finished_at AS fixed_at,"

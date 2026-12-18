@@ -50,13 +50,16 @@ def sync_alerts(connection: psycopg.Connection, settings: Settings) -> None:
 
 
 def housekeeping(connection: psycopg.Connection, settings: Settings) -> None:
-    """The once-a-minute chores: clear alerts that stopped, close proposals nobody decided on, and take
-    back investigations whose worker stopped."""
+    """The once-a-minute chores: clear alerts that stopped, close proposals nobody decided on, take back
+    investigations whose worker stopped, and investigate again incidents with news that came while work
+    on them was under way."""
     sync_alerts(connection, settings)
     if closed := store.close_undecided(connection):
         log.info("%d proposed fix(es) closed without a decision", closed)
     if recovered := store.recover(connection):
         log.warning("%d investigation(s) whose worker stopped were queued again or given up", recovered)
+    if followed := store.follow_up(connection):
+        log.info("%d incident(s) investigated again: a new kind of alert came after their work", followed)
 
 
 def keep_house(settings: Settings, stopping: threading.Event) -> None:
@@ -149,9 +152,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 if payload.get("status") == "resolved":
                     store.resolve_alert(connection, alert.fingerprint)
-                elif store.receive(connection, alert):
+                elif store.receive(connection, alert, settings.group_by_service):
                     opened += 1
-                    log.info("incident opened problem=%s severity=%s", alert.problem, alert.severity)
+                    log.info(
+                        "investigation queued incident=%s alert=%s severity=%s",
+                        alert.incident_key(settings.group_by_service),
+                        alert.name,
+                        alert.severity,
+                    )
         return {"opened": opened}
 
     return app

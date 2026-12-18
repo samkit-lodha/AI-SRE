@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from sre_agent import server, store, worker
+from sre_agent import db, server, store, worker
 from sre_agent.agent import Investigation
 from sre_agent.alerts import parse
 from sre_agent.diagnosis import Diagnosis
@@ -50,34 +50,44 @@ def test_a_repeated_alert_is_investigated_once(connection):
 def test_an_alert_that_comes_back_is_new_even_if_resolved_was_never_received(connection):
     store.receive(connection, parse(payload()))
     assert store.receive(connection, parse(payload(minutes=30))) is True
-    assert open_incidents(connection) == [("HighErrorRate/shop/shop", 1)]
+    assert open_incidents(connection) == [("shop/shop", 1)]
     assert statuses(connection) == ["queued", "queued"]
 
 
 def test_alerts_about_each_pod_are_one_incident(connection):
     assert store.receive(connection, parse(pod_alert("a", "shop-1"))) is True
     assert store.receive(connection, parse(pod_alert("b", "shop-2"))) is False
-    assert open_incidents(connection) == [("ContainerOOMKilled/shop/shop", 2)]
+    assert open_incidents(connection) == [("shop/shop", 2)]
     assert statuses(connection) == ["queued"]
 
 
-def test_other_alerts_or_services_are_other_incidents(connection):
-    store.receive(connection, parse(payload("f1")))
-    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
-    store.receive(connection, parse(payload("f3", service="cart")))
+def test_every_kind_of_alert_about_a_service_is_one_incident(connection):
+    assert store.receive(connection, parse(payload("f1"))) is True
+    assert store.receive(connection, parse(payload("f2", alertname="HighLatency"))) is False
+    assert store.receive(connection, parse(pod_alert("a", "shop-1"))) is False
+    assert store.receive(connection, parse(payload("f3", service="cart"))) is True
+    assert open_incidents(connection) == [("shop/shop", 3), ("shop/cart", 1)]
+    assert statuses(connection) == ["queued", "queued"]
+
+
+def test_without_grouping_each_kind_of_alert_on_a_service_is_an_incident_of_its_own(connection):
+    store.receive(connection, parse(payload("f1")), by_service=False)
+    store.receive(connection, parse(payload("f2", alertname="HighLatency")), by_service=False)
+    store.receive(connection, parse(payload("f3", service="cart")), by_service=False)
     assert [key for key, _ in open_incidents(connection)] == [
         "HighErrorRate/shop/shop",
         "HighLatency/shop/shop",
         "HighErrorRate/shop/cart",
     ]
+    assert statuses(connection) == ["queued", "queued", "queued"]
 
 
 def test_an_incident_ends_when_all_its_alerts_have_cleared(connection):
     store.receive(connection, parse(pod_alert("a", "shop-1")))
-    store.receive(connection, parse(pod_alert("b", "shop-2")))
+    store.receive(connection, parse(payload("f1")))
     store.resolve_alert(connection, "a")
-    assert open_incidents(connection) == [("ContainerOOMKilled/shop/shop", 1)]
-    store.resolve_alert(connection, "b")
+    assert open_incidents(connection) == [("shop/shop", 1)]
+    store.resolve_alert(connection, "f1")
     assert open_incidents(connection) == []
     # The same problem later is a new incident with its own investigation.
     assert store.receive(connection, parse(pod_alert("c", "shop-3"))) is True
@@ -91,13 +101,12 @@ def test_alerts_that_alertmanager_no_longer_reports_are_cleared(connection):
     store.receive(connection, parse(payload("f3", namespace="other")))  # not this namespace
 
     assert store.sync(connection, "shop", {"f1"}, checked_at) == 1
-    keys = [key for key, _ in open_incidents(connection)]
-    assert keys == ["HighErrorRate/shop/shop", "HighLatency/shop/shop", "HighErrorRate/other/shop"]
+    assert open_incidents(connection) == [("shop/shop", 2), ("other/shop", 1)]
 
 
 def test_work_whose_alerts_cleared_in_the_queue_is_skipped(connection):
     store.receive(connection, parse(payload("f1")))
-    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
+    store.receive(connection, parse(payload("f2", alertname="HighLatency", service="cart")))
     store.resolve_alert(connection, "f1")
     assert store.take_job(connection, "m", 20).alert.name == "HighLatency"
     assert statuses(connection) == ["skipped", "running"]
@@ -105,16 +114,44 @@ def test_work_whose_alerts_cleared_in_the_queue_is_skipped(connection):
 
 def test_critical_alerts_are_investigated_first(connection):
     store.receive(connection, parse(payload("f1", alertname="HighLatency", severity="warning")))
-    store.receive(connection, parse(payload("f2", severity="critical")))
-    assert store.take_job(connection, "m", 20).alert.name == "HighErrorRate"
+    store.receive(connection, parse(payload("f2", severity="critical", service="cart")))
+    assert store.take_job(connection, "m", 20).alert.service == "cart"
+
+
+def test_a_critical_alert_that_joins_makes_its_incident_critical(connection):
+    cart = payload("f1", alertname="HighLatency", severity="warning", service="cart")
+    store.receive(connection, parse(cart))
+    store.receive(connection, parse(payload("f2", alertname="HighLatency", severity="warning")))
+    store.receive(connection, parse(payload("f3", severity="critical")))
+    job = store.take_job(connection, "m", 20)
+    assert (job.alert.service, job.alert.name, [a.name for a in job.others]) == (
+        "shop",
+        "HighLatency",
+        ["HighErrorRate"],
+    )
 
 
 def test_jobs_are_taken_once_in_order(connection):
     store.receive(connection, parse(payload("f1")))
-    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
+    store.receive(connection, parse(payload("f2", alertname="HighLatency", service="cart")))
     names = [store.take_job(connection, "m", 20).alert.name for _ in range(2)]
     assert names == ["HighErrorRate", "HighLatency"]
     assert store.take_job(connection, "m", 20) is None
+
+
+def test_the_job_carries_every_alert_firing_and_the_investigation_records_them(connection):
+    store.receive(connection, parse(payload("f1")))
+    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
+    store.receive(connection, parse(pod_alert("a", "shop-1")))
+    store.resolve_alert(connection, "f2")
+    job = store.take_job(connection, "m", 20)
+    assert (job.alert.fingerprint, [a.fingerprint for a in job.others]) == ("f1", ["a"])
+    read = connection.execute(
+        "SELECT array_agg(a.fingerprint ORDER BY a.id) FROM investigations v"
+        " JOIN alerts a ON a.id = ANY(v.alerts_read) WHERE v.id = %s",
+        (job.investigation_id,),
+    ).fetchone()[0]
+    assert read == ["f1", "a"]
 
 
 def test_the_hourly_limit_leaves_work_in_the_queue(connection):
@@ -145,6 +182,7 @@ class FakeAgent:
     def __init__(self, *outcomes, requests=(0, 0)):
         self.outcomes = list(outcomes)
         self.resumed = []
+        self.given = []  # the alerts each investigation was given: the first, and the others
         self.model = Model(requests)
 
     def next(self):
@@ -153,7 +191,8 @@ class FakeAgent:
             raise outcome
         return outcome
 
-    def investigate(self, alert, thread, on_call):
+    def investigate(self, alert, thread, on_call, others=()):
+        self.given.append((alert, list(others)))
         self.model.send()
         return self.next()
 
@@ -174,6 +213,14 @@ def test_the_worker_saves_results_and_survives_errors(connection, settings):
     assert worker.work_once(connection, agent, settings) is True
     assert worker.work_once(connection, agent, settings) is False
     assert statuses(connection) == ["failed", "inconclusive"]
+
+
+def test_the_worker_gives_the_agent_every_alert_of_the_incident(connection, settings):
+    store.receive(connection, parse(payload("f1")))
+    store.receive(connection, parse(pod_alert("a", "shop-1")))
+    agent = FakeAgent(Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1))
+    worker.work_once(connection, agent, settings)
+    assert [(a.fingerprint, [o.fingerprint for o in others]) for a, others in agent.given] == [("f1", ["a"])]
 
 
 def test_each_investigation_records_its_model_requests_even_if_it_fails(connection, settings):
@@ -298,6 +345,85 @@ def test_a_decision_that_cant_be_carried_out_is_recorded_and_not_retried(connect
     assert statuses(connection) == ["failed"]
 
 
+# A new kind of alert after an incident's work is over (store.follow_up).
+
+
+def finished(connection, status="inconclusive", minutes_ago=0) -> int:
+    """An incident about shop, whose investigation began `minutes_ago` and is now `status`. Its alert
+    arrived just before the investigation began, as it always does."""
+    store.receive(connection, parse(payload("f1")))
+    job = store.take_job(connection, "m", 20)
+    store.finish(connection, job.investigation_id, Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1))
+    earlier = "make_interval(mins => %(minutes)s)"
+    connection.execute(
+        f"UPDATE investigations SET status = %(status)s, created_at = created_at - {earlier},"
+        f" started_at = started_at - {earlier} WHERE id = %(id)s",
+        {"status": status, "minutes": minutes_ago, "id": job.investigation_id},
+    )
+    connection.execute(f"UPDATE alerts SET received_at = received_at - {earlier}", {"minutes": minutes_ago})
+    return job.investigation_id
+
+
+def test_alerts_that_join_while_the_investigation_runs_start_nothing_new(connection):
+    store.receive(connection, parse(payload("f1")))
+    store.take_job(connection, "m", 20)
+    assert store.receive(connection, parse(payload("f2", alertname="HighLatency"))) is False
+    assert statuses(connection) == ["running"]
+
+
+def test_a_new_kind_of_alert_soon_after_the_investigation_is_part_of_the_same_event(connection):
+    finished(connection, minutes_ago=9)
+    assert store.receive(connection, parse(payload("f2", alertname="HighLatency"))) is False
+    assert store.follow_up(connection) == 0
+    assert statuses(connection) == ["inconclusive"]
+
+
+def test_a_new_kind_of_alert_later_is_investigated_again_with_every_alert(connection):
+    finished(connection, minutes_ago=11)
+    assert store.receive(connection, parse(payload("f2", alertname="HighLatency"))) is True
+    assert statuses(connection) == ["inconclusive", "queued"]
+    job = store.take_job(connection, "m", 20)
+    assert (job.alert.name, [a.name for a in job.others]) == ("HighErrorRate", ["HighLatency"])
+
+
+def test_the_same_kind_of_alert_again_later_is_not_news(connection):
+    finished(connection, minutes_ago=11)
+    assert store.receive(connection, parse(payload("f2", instance="shop-b:8000"))) is False
+    assert statuses(connection) == ["inconclusive"]
+
+
+@pytest.mark.parametrize(
+    ("under_way", "over"),
+    [("awaiting_approval", "rejected"), ("approved", "fix_refused"), ("fix_applied", "unresolved")],
+)
+def test_news_that_comes_while_work_is_under_way_is_investigated_once_it_is_over(connection, under_way, over):
+    investigation = finished(connection, under_way, minutes_ago=11)
+    assert store.receive(connection, parse(payload("f2", alertname="HighLatency"))) is False
+    assert store.follow_up(connection) == 0
+    connection.execute("UPDATE investigations SET status = %s WHERE id = %s", (over, investigation))
+    assert store.follow_up(connection) == 1
+    assert store.follow_up(connection) == 0  # the new investigation is under way
+    assert statuses(connection) == [over, "queued"]
+
+
+def test_an_incident_that_has_ended_is_not_followed_up(connection):
+    finished(connection, minutes_ago=11)
+    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
+    store.resolve_alert(connection, "f1")
+    store.resolve_alert(connection, "f2")
+    assert store.follow_up(connection) == 0
+
+
+def test_the_housekeeping_passes_over_an_incident_an_alert_is_being_filed_in(connection, settings):
+    investigation = finished(connection, "awaiting_approval", minutes_ago=11)
+    store.receive(connection, parse(payload("f2", alertname="HighLatency")))
+    connection.execute("UPDATE investigations SET status = 'rejected' WHERE id = %s", (investigation,))
+    with db.connect(settings) as webhook, webhook.transaction():
+        webhook.execute("SELECT id FROM incidents FOR NO KEY UPDATE")
+        assert store.follow_up(connection) == 0  # at once: it doesn't wait for the lock
+    assert store.follow_up(connection) == 1
+
+
 def signed(settings) -> dict:
     return {"Authorization": f"Bearer {settings.webhook_token.get_secret_value()}"}
 
@@ -318,6 +444,21 @@ def test_webhook(connection, settings, monkeypatch):
         client.post("/alerts", json={"alerts": [payload("f1", status="resolved")]}, headers=signed(settings))
         assert client.post("/alerts", json={"nonsense": 1}, headers=signed(settings)).status_code == 422
     assert open_incidents(connection) == []
+
+
+@pytest.mark.parametrize(("by_service", "opened"), [(True, 1), (False, 2)])
+def test_the_webhook_groups_alerts_by_service_unless_told_not_to(
+    connection, settings, monkeypatch, by_service, opened
+):
+    monkeypatch.setattr(server, "keep_house", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.verify, "watch", lambda settings, stopping: stopping.wait())
+    monkeypatch.setattr(server.decisions, "watch", lambda settings, stopping: stopping.wait())
+    configured = settings.model_copy(update={"group_by_service": by_service})
+    messages = [payload("f1"), payload("f2", alertname="HighLatency")]
+    with TestClient(server.create_app(configured)) as client:
+        response = client.post("/alerts", json={"alerts": messages}, headers=signed(settings))
+    assert response.json() == {"opened": opened}
+    assert len(open_incidents(connection)) == opened
 
 
 @pytest.mark.parametrize("wrong", ["missing", "wrong", "without Bearer"])

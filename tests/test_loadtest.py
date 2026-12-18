@@ -46,7 +46,7 @@ def test_the_burst_uses_the_real_alert_rules_and_severities():
     assert {(k.name, k.severity) for k in KINDS} == {(r["alert"], r["labels"]["severity"]) for r in rules}
 
 
-def test_each_alert_is_a_problem_of_its_own_as_the_agent_sees_it():
+def test_each_alert_is_named_and_grouped_as_the_agent_does_it():
     burst = plan(PODS, 60, seed=4)
     assert len(burst) == 40 and len({p.key for p in burst}) == 40
     assert all(0 <= p.at < 60 for p in burst)
@@ -58,7 +58,12 @@ def test_each_alert_is_a_problem_of_its_own_as_the_agent_sees_it():
             "annotations": {},
             "startsAt": T0.isoformat(),
         }
-        assert parse(payload).problem == planned.key
+        alert = parse(payload)
+        assert alert.problem == planned.key
+        assert alert.incident_key(by_service=False) == planned.incident_key(grouped=False) == planned.key
+        assert alert.incident_key(by_service=True) == planned.incident_key(grouped=True)
+    # Grouped by service, the 40 alerts are 10 incidents: one for each copy.
+    assert {p.incident_key(grouped=True) for p in burst} == {f"shop/{copy}" for copy in PODS}
     oom = next(p for p in burst if p.key == "ContainerOOMKilled/shop/shop-07")
     assert oom.labels["pod"] == "shop-07-abc-7" and oom.labels["reason"] == "OOMKilled"
     assert oom.annotations == {"summary": "shop-07-abc-7 was killed for exceeding its memory limit"}
@@ -254,3 +259,69 @@ def test_a_burst_checks_for_changes_to_its_own_copies_and_shop_only():
     # shop-08 is broken and fixed by a test running alongside, which audits it itself.
     assert changed_deployments(before, after, alerted) == {"shop": [7, 8], "shop-01": [1, 2]}
     assert changed_deployments(before, after, alerted | {"shop-08"})["shop-08"] == [1, 3]
+
+
+def arrival(planned, incident, seconds_after):
+    return {"key": planned.key, "incident": incident, "received_at": T0 + timedelta(seconds=seconds_after)}
+
+
+def test_grouped_alerts_share_their_incident_and_its_one_investigation():
+    burst = plan({"shop-01": PODS["shop-01"], "shop-02": PODS["shop-02"]}, 8, seed=1)
+    ones = [p for p in burst if p.copy == "shop-01"]
+    twos = [p for p in burst if p.copy == "shop-02"]
+    sent = {p.key: T0 for p in burst}
+    rows = [
+        row("shop/shop-01", 1, 1, "inconclusive", started=2, finished=20),
+        row("shop/shop-02", 2, 2, "diagnosed", started=3, finished=25),
+    ]
+    # Three alerts about shop-01 joined before its investigation ended, and one 40 s after: it was
+    # answered as it arrived, by the incident's outcome.
+    arrived = [arrival(p, 1, n) for n, p in enumerate(ones[:3])] + [arrival(ones[3], 1, 40)]
+    arrived += [arrival(p, 2, n) for n, p in enumerate(twos)]
+    alerts, summary = summarize(burst, sent, rows, {}, [], Settings(), arrived=arrived, grouped=True)
+    assert (summary["alerts"], summary["incidents"], summary["investigations"]) == (8, 2, 2)
+    assert summary["alerts_per_incident"] == 4 and summary["grouped_by_service"]
+    assert summary["lost"] == [] and summary["investigated_twice"] == []
+    late = next(a for a in alerts if a["key"] == ones[3].key)
+    assert (late["incident"], late["investigation"], late["seconds_alert_to_outcome"]) == (1, 1, 40)
+    # The burst lasts until that alert's outcome, after every investigation had ended.
+    assert summary["seconds_first_alert_to_last_outcome"] == 40
+    assert next(a for a in alerts if a["key"] == ones[0].key)["seconds_alert_to_outcome"] == 20
+    # Model requests and cost are counted once for each investigation, not once for each alert.
+    assert summary["model_requests_per_investigation"]["median"] == 4
+    one = 6000 * Settings().input_price + 1000 * Settings().output_price + 100 * Settings().embedding_price
+    assert summary["cost"] == round(2 * one / 1_000_000, 4)
+    assert summary["targets"]["one incident per service, answered once (2 services)"]
+
+
+def test_a_service_investigated_twice_fails_the_grouped_target():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    rows = [
+        row("shop/shop-01", 1, 1, "inconclusive"),
+        row("shop/shop-01", 1, 2, "inconclusive", queued=10, started=11, finished=19),
+    ]
+    arrived = [arrival(p, 1, 0) for p in burst]
+    _, summary = summarize(
+        burst, {p.key: T0 for p in burst}, rows, {}, [], Settings(), arrived=arrived, grouped=True
+    )
+    assert summary["investigated_twice"] == [p.key for p in burst]
+    assert not summary["targets"]["one incident per service, answered once (1 services)"]
+    # Without grouping the target isn't set at all.
+    _, ungrouped = summarize(burst, {p.key: T0 for p in burst}, rows, {}, [], Settings(), arrived=arrived)
+    assert not any(check.startswith("one incident per service") for check in ungrouped["targets"])
+
+
+def test_a_grouped_alert_is_unfinished_until_it_arrives_and_its_incident_has_an_outcome():
+    burst = plan({"shop-01": PODS["shop-01"], "shop-02": PODS["shop-02"]}, 8, seed=1)
+    keys = [p.key for p in burst]
+    ones = [p for p in burst if p.copy == "shop-01"]
+    twos = [p for p in burst if p.copy == "shop-02"]
+    rows = [
+        row("shop/shop-01", 1, 1, "inconclusive"),
+        row("shop/shop-02", 2, 2, "running", finished=None),
+    ]
+    # One alert about shop-01 hasn't reached the agent yet; shop-02's investigation still runs.
+    arrived = [arrival(p, 1, 0) for p in ones[:3]] + [arrival(p, 2, 0) for p in twos]
+    assert unfinished(rows, keys, arrived) == 1 + 4
+    rows[1] |= {"status": "diagnosed", "finished_at": T0 + timedelta(seconds=9)}
+    assert unfinished(rows, keys, arrived + [arrival(ones[3], 1, 30)]) == 0

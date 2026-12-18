@@ -17,12 +17,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 11 | Evidence checked in code | Accepted |
 | 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35; its one worker superseded by 38 |
 | 13 | gpt-oss-120b as the first model | Accepted |
-| 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted |
+| 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted; one incident per alert name superseded by 42, one per service |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
 | 16 | Fixes proposed in a separate, short model call, then checked and described by code | Accepted |
 | 17 | Approving in a terminal, and a pause that refuses rather than holds | Accepted, superseded in part by 32 |
 | 18 | A separate fixer, with its own identity, that checks every approved fix again | Accepted |
-| 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted |
+| 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted; since 42, every alert's condition in the incident |
 | 20 | Incident memory: only judged outcomes, matched by symptom, shown as hints | Accepted |
 | 21 | A test suite that decides like a careful person, and checks every change against Kubernetes' own record | Accepted |
 | 22 | Terraform for everything on AWS, with its state in S3 | Accepted |
@@ -45,6 +45,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS, to be applied at step 11 |
 | 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
 | 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
+| 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -170,6 +171,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** one incident per Alertmanager alert, which gave one memory problem two investigations; grouping only by time, which could let an old, stale incident swallow a new problem; relying on "resolved" messages alone, since a lost one blocked new alerts in Phase 1.
 - **Why:** from Phase 2 each incident can lead to a fix that a person approves. One problem must give one proposal, not one per pod.
 - **Cost:** two separate problems with the same alert on the same service at the same time look like one. If the agent can't reach Alertmanager, incidents stay open until their "resolved" messages arrive.
+- **Superseded in part by 42** (2026-12-18): an incident is now one service, not one alert name on one service, and a new kind of alert can start a second investigation of an open incident. Alertmanager still decides what fires, and the rest stands.
 
 ## 15. A proposed fix pauses the investigation, saved by LangGraph in Postgres
 
@@ -243,6 +245,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A slow fix that only clears in the last minute is handed to a person, even though it worked.
   - A fix applied while the agent is down for more than 5 minutes is not watched at all.
   - The undo command assumes the container is named after the service, as it is in `shop`.
+- **Changed by 42** (2026-12-18): the first question is asked of every kind of alert in the incident, including those that joined after the investigation. The fix is resolved only once all their conditions have cleared.
 
 ## 20. Incident memory: only judged outcomes, matched by symptom, shown as hints
 
@@ -817,3 +820,28 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Three more pods on each cluster, asking for 0.3 CPU and 300 MiB between them.
   - KEDA runs on Kubernetes 1.37 untested by its makers. Step 11 checks again.
   - A burst is seen about 5 seconds later than planned.
+
+## 42. One incident per service, and a new investigation only for news
+
+- **Date:** 2026-12-18
+- **Chosen** (built in Phase 4, step 7; `docs/scale.md`, section 21):
+  - **An incident is one service:** its key is namespace and service (`Alert.incident_key`). Every alert about the service joins its open incident. A critical alert that joins makes the incident critical.
+  - **One investigation reads every alert firing when it starts,** up to 10. The first stays the main alert, for memory and the fix proposer. The others go into the model's first message, with a note to find the cause behind them all. With one alert, the message is unchanged.
+  - **An alert that arrives while work is under way starts nothing new.** Under way: an investigation waiting or running, a proposal waiting, an approved fix not yet applied, or an applied fix being verified. The verifier checks every kind of alert in the incident, including those that joined later.
+  - **A new investigation only for news:** a kind of alert the incident hasn't had, arriving at least 10 minutes after the incident's latest investigation began, with nothing under way. It's checked when the alert arrives and every minute in housekeeping, under a row lock on the incident.
+  - **A setting turns it off:** `SRE_GROUP_BY_SERVICE=false` gives one incident per kind of alert, as before.
+- **Rejected:**
+  - **Grouping by cause across services,** such as one bad setting on ten services. Telling one cause from ten needs the investigations' answers, and the plan keeps it out of Phase 4.
+  - **Investigating every new kind of alert again, whenever it comes.** That's what made the second proposal at step 6. Alerts from one cause arrive within a minute or two of each other.
+  - **Never investigating an open incident again.** A second problem on the same service, or one the first answer missed, would go unexamined for as long as the first alert kept firing.
+  - **Grouping in Alertmanager instead, by service.** Alertmanager would send each service's alerts in one message, but the agent would still open one incident per kind of alert, and it would send more messages in a storm. Its grouping stays by name and namespace; it only sets when messages go out.
+  - **A new investigation for each alert that joins while a proposal waits,** to update the proposal. The proposal would change under the person deciding on it.
+- **Why:** one broken service gets one investigation, one proposal and one fix, however many alerts it sets off. The 10 minutes separate one event's alerts from news, and the lock keeps two alerts arriving at once from starting two investigations.
+- **Measured, step 7, on the Mac** (`docs/scale.md`, section 21):
+  - The burst of 40 alerts on 10 copies gave 10 incidents and 10 investigations. It met all 11 targets, with nothing lost or answered twice, at 1.3 cents against 4.6 cents at step 5 (`loadtest-2026-12-18-1002`).
+  - Three real faults, twice, met all 8 targets (`faults-2026-12-18-1008`, `faults-2026-12-18-1022`). With the tester deciding after 90 seconds, the memory fault's `PodCrashLooping` alert joined its incident while the proposal waited. That gave one investigation and one proposal, where step 6 had two, and the verifier checked both alerts.
+  - Each investigation in the burst read the 1 to 3 alerts firing when it started. The rest arrived later and were covered by its answer.
+- **Cost:**
+  - One investigation reads more: a longer first message, and a few more first checks.
+  - Alerts that join late aren't read by the investigation, only checked by the verifier. If the first answer is wrong and the new alert shows it, the next investigation waits until the work is over and 10 minutes have passed.
+  - Ten services broken by one cause still give ten investigations.

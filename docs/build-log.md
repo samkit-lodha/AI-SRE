@@ -2,6 +2,43 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-18: Phase 4, step 7: one investigation per broken service
+
+An incident is now one service. Every alert about a service joins its open incident, and one investigation reads them all, so a broken service gets one proposal however many alerts it sets off.
+
+**What changed**
+
+- **The incident's key** is namespace and service (`Alert.incident_key`), instead of alert name, namespace and service. A critical alert that joins makes its incident critical.
+- **The worker is given every alert firing** in the incident, up to 10, and the investigation records them (`investigations.alerts_read`, migration 013). The first is the main alert. The others go into the model's first message with a note, and each kind's first checks are made once. One alert reads exactly as before.
+- **A new investigation only for news** (`store.follow_up`): a kind of alert the incident hasn't had, arriving at least 10 minutes after its latest investigation began, with nothing under way. It's checked when an alert arrives and every minute in housekeeping, under a row lock on the incident. The housekeeping skips incidents an alert has locked.
+- **The verifier checks every kind of alert in the incident,** including those that joined later.
+- **`SRE_GROUP_BY_SERVICE`** turns grouping off. It's on by default, and set on the agent's pod explicitly.
+- **`sre investigate` and `sre show`** give and list an incident's alerts.
+- **The load tests** read the setting from the cluster and score the incidents either way:
+  - The burst matches each alert to the incident it joined, and counts cost and model requests once per investigation. Grouped, it has an 11th target: one incident per service, answered once.
+  - The faults test finds each copy's investigation by the alerts in its incident. Grouped, it has an 8th target: one investigation per broken copy. It also waits for open incidents about its copies to close, and has `--decide-after`, a wait before deciding.
+  - The test suite finds its cases the same way.
+- **Docs:** `docs/scale.md` (section 21), decision 42, notes on decisions 14 and 19, the guide, the local setup and the scope.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 523 pass, 31 new: incidents per service and per kind; a joining critical alert; the job carrying every alert; the agent reading several alerts, one alert unchanged, and a paused investigation of several carrying on; each follow-up rule; the housekeeping passing over a locked incident; the verifier checking every alert; the webhook with grouping on and off; the burst's and the faults test's scoring when grouped. Older tests that count incidents per alert turn grouping off |
+| `ruff check`, `ruff format --check` | Clean |
+| The burst of 40, grouped (`loadtest-2026-12-18-1002`) | 10 incidents of 4 alerts, 10 investigations, none lost or answered twice. 3 workers, back to one 299 s after the last investigation. Median alert to answer 17.5 s. All 11 targets met. 1.3 cents, against 4.6 at step 5 |
+| Three real faults, grouped (`faults-2026-12-18-1008`) | 3 of 3 right, approved, applied and verified, 6 changes all matched, no knock-on investigation. All 8 targets met. 0.45 cents. The memory fix went in before the crash loop alert could fire |
+| The same, deciding after 90 s (`faults-2026-12-18-1022`) | 3 of 3 again, all 8 targets met, 0.47 cents. `PodCrashLooping` joined the memory incident while its proposal waited: one investigation and one proposal, where step 6 had two. The verifier checked both alerts |
+
+**Failures and surprises**
+
+- **The full test run hung** at first. The stand-in agents in the worker tests didn't take the new `others` argument, so the worker kept failing, and the stopping test never stopped. Fixed in the stand-ins.
+- **A follow-up test passed for the wrong reason** at first. It moved only the investigation back in time, so the first alert itself looked like news. The test now moves the alerts back too, as they really arrive first.
+- **The burst's report undercounted its length,** giving 48.5 s instead of 73.0 s, because it counted only when investigations ended. Fixed for later runs, with a test.
+- **Most alerts arrive after their investigation has started:** 17 of the burst's 40 were read. The rest are covered by the answer, and checked by the verifier if a fix goes in.
+- **A quick approval hid the two-alert case** in the first faults run: the fix went in 12 s after the memory alert, before the crash loop alert fired. Hence `--decide-after`.
+- **The first memory kill was recorded as "Error" again** in both runs, so each memory alert came 11 minutes after its fault.
+
 ## 2026-12-18: Phase 4, step 6: real faults at once
 
 Three copies of the app can now be broken at the same moment, and each fault followed from its alert to a verified fix, with every change to any deployment in `shop` matched to its author.

@@ -111,6 +111,18 @@ def test_the_alerts_own_condition_is_checked_for_this_service_only(cluster, aler
         assert check.seen[0].startswith(f"{alert}'s condition still holds, at ")
 
 
+def test_every_kind_of_alert_in_the_incident_is_checked(cluster):
+    names = ["ContainerOOMKilled", "HighErrorRate"]
+    assert verify.look(cluster.sources(), names, "shop").seen[:2] == [
+        "ContainerOOMKilled's condition no longer holds",
+        "HighErrorRate's condition no longer holds",
+    ]
+    cluster.results = {OOM_RULE: [series(1, pod="shop-5d-x", container="shop", service="ksm")]}
+    check = verify.look(cluster.sources(), names, "shop")
+    assert not check.clear
+    assert check.seen == ["ContainerOOMKilled's condition still holds, at 1"]
+
+
 def _rollout_stuck(cluster):
     cluster.deployment.status.ready_replicas = 1
 
@@ -174,11 +186,12 @@ def test_the_undo_command_puts_back_what_was_there(action, before, command):
 # The watch, against the database.
 
 
-def applied(connection, name="HighErrorRate", minutes_ago=0, status="applied") -> int:
-    """An investigation of the alert `name`, whose rollback from revision 94 the fixer handled minutes_ago."""
+def applied(connection, name="HighErrorRate", minutes_ago=0, status="applied", by_service=False) -> int:
+    """An investigation of the alert `name`, whose rollback from revision 94 the fixer handled minutes_ago.
+    By default each kind of alert is an incident of its own, so that shop can have several."""
     labels = {"alertname": name, "namespace": "shop", "service": "shop"}
     alert = Alert(f"fp-{name}", labels, {}, datetime.now(UTC))
-    store.receive(connection, alert)
+    store.receive(connection, alert, by_service)
     job = store.take_job(connection, "m", 20)
     diagnosis = Diagnosis(outcome="diagnosed", root_cause="shop:1.1.0 fails", confidence="high", evidence=[])
     proposal = {
@@ -222,6 +235,14 @@ def test_only_fixes_just_applied_are_watched(connection):
     applied(connection, "PodCrashLooping", status="refused")
     assert verify.start(connection) == 1
     assert verify.due(connection)["investigation_id"] == just
+
+
+def test_alerts_that_joined_the_incident_after_its_investigation_are_verified_too(connection):
+    applied(connection, by_service=True)
+    labels = {"alertname": "PodCrashLooping", "namespace": "shop", "pod": "shop-1", "container": "shop"}
+    assert store.receive(connection, Alert("fp-crash", labels, {}, datetime.now(UTC))) is False
+    verify.start(connection)
+    assert verify.due(connection)["alerts"] == ["HighErrorRate", "PodCrashLooping"]
 
 
 def test_a_fix_is_resolved_once_the_symptom_stays_gone_for_a_minute(connection):

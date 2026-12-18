@@ -61,7 +61,12 @@ def work_once(
         queue.done(message)
     if job is None:
         return False
-    log.info("investigation=%d started alert=%s", job.investigation_id, job.alert.name)
+    log.info(
+        "investigation=%d started alert=%s%s",
+        job.investigation_id,
+        job.alert.name,
+        f" with {len(job.others)} more" if job.others else "",
+    )
     try:
         busy = _investigate(connection, agent, job)
     finally:
@@ -84,6 +89,7 @@ def _investigate(connection: psycopg.Connection, agent: Agent, job: store.Job) -
                 job.alert,
                 store.thread(job.investigation_id),
                 lambda call: store.save_call(connection, job.investigation_id, call),
+                others=job.others,
             )
         finally:
             store.record_requests(

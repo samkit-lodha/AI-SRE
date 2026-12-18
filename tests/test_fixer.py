@@ -122,8 +122,9 @@ def alert(name="HighErrorRate") -> Alert:
 
 
 def proposed(connection, sources, alert_name="HighErrorRate", **fields) -> int:
-    """An investigation whose fix, described by the real code, waits for a decision."""
-    store.receive(connection, alert(alert_name))
+    """An investigation whose fix, described by the real code, waits for a decision. Each kind of alert
+    is an incident of its own here, so that one service can have several."""
+    store.receive(connection, alert(alert_name), by_service=False)
     job = store.take_job(connection, "m", 20)
     form = fixes.Form(reason="r", expected="e", **fields)
     proposal = fixes.describe(form, fixes.read_service(sources, "shop"))

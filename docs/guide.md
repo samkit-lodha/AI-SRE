@@ -296,7 +296,7 @@ Alertmanager sends a message to the agent's address, `http://sre-agent.sre.svc.c
 
 ### Step 2: Triage
 
-In one database transaction, the agent saves an **incident** and a **queued investigation**. An incident is one alert name on one service, so if more alerts arrive about the same problem, such as one per pod, they join it instead of starting more work. Critical incidents are investigated first. Every minute the agent also asks Alertmanager what is still firing, and work whose alert has cleared is skipped. Section 12 has the details.
+In one database transaction, the agent saves an **incident** and a **queued investigation**. An incident is one service, so if more alerts arrive about it, such as one per pod, or a crash loop after a memory kill, they join it instead of starting more work. (Before Phase 4, step 7, an incident was one alert name on one service.) Critical incidents are investigated first. Every minute the agent also asks Alertmanager what is still firing, and work whose alert has cleared is skipped. Section 12 has the details.
 
 ### Step 3: The basics, gathered by code
 
@@ -838,13 +838,13 @@ stateDiagram-v2
 
 ### Rules that keep it tidy
 
-- **One problem, one investigation.** An incident is one alert name on one service. When out of memory kills both pods, Alertmanager sends two alerts, and they join one incident: investigation 105 says "2 alerts grouped in this incident". In Phase 1 that gave two investigations. The database enforces it, so even two messages arriving at the same instant can't both start work.
+- **One broken service, one investigation.** Since Phase 4, step 7, an incident is one service. Every alert about it joins its open incident, and one investigation reads them all. When memory kills set off both `ContainerOOMKilled` and `PodCrashLooping` on a service, the agent makes one investigation and one proposal, not two. Before step 7, an incident was one alert name on one service. That already joined repeated alerts, such as the same alert from both pods (investigation 105 says "2 alerts grouped in this incident"), but not different kinds. An alert that arrives while the service is being worked on starts nothing new: it's checked by the verifier with the rest. A new kind of alert 10 minutes or more after the last investigation began is taken as news, and investigated again once nothing is under way. The database enforces all of it, so even two messages arriving at the same instant can't both start work. `SRE_GROUP_BY_SERVICE=false` goes back to one incident per kind of alert ([Handling alert storms](scale.md), section 21).
 - **Alertmanager decides what still fires.** Every minute the agent asks it, and clears alerts it no longer reports. A lost "resolved" message can't keep an incident open forever.
 - **Waiting doesn't block.** While a fix waits for a person, the investigation's state is saved in the database and the worker carries on with other alerts. When the decision comes, it picks up exactly where it stopped. This was tested by restarting the agent while a proposal was waiting: the new copy carried on 0.6 seconds after the approval.
-- **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as their alert clears. Queued work whose alert has cleared is skipped.
+- **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as every alert in their incident clears. Queued work whose alerts have cleared is skipped.
 - **Each fix is handled once.** The fixer writes a row for a fix before sending anything, and the database allows only one per approval.
 - **Crashes don't lose work.** An investigation interrupted by a crash is found within a minute and retried once. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So the agent's once-a-minute clean-up can tell abandoned work from work a worker is still running. This made it safe to run several workers at once (Phase 4, steps 2 and 3; [Handling alert storms](scale.md), sections 16 and 17).
-- **More workers when alerts pile up.** Since Phase 4, step 5, KEDA sets how many workers run: one while it's quiet, up to four while work waits, and back to one 5 minutes after the work is done. In a burst of 40 alerts on the Mac, four were running 34 seconds after the first alert, and all 40 were answered within 84 seconds. With one worker crashed and another stopped in the middle, nothing was lost or answered twice. If KEDA can't see how much work there is, it keeps the workers it has, and at least two ([Handling alert storms](scale.md), section 19). At step 6, three copies of the app were broken for real during a burst of 28 false alarms. Each still had the right fix proposed within 40 seconds of its alert, and all three fixes were approved, applied and verified (section 20).
+- **More workers when alerts pile up.** Since Phase 4, step 5, KEDA sets how many workers run: one while it's quiet, up to four while work waits, and back to one 5 minutes after the work is done. In a burst of 40 alerts on the Mac, four were running 34 seconds after the first alert, and all 40 were answered within 84 seconds. With one worker crashed and another stopped in the middle, nothing was lost or answered twice. If KEDA can't see how much work there is, it keeps the workers it has, and at least two ([Handling alert storms](scale.md), section 19). At step 6, three copies of the app were broken for real during a burst of 28 false alarms. Each still had the right fix proposed within 40 seconds of its alert, and all three fixes were approved, applied and verified (section 20). Since step 7, a burst of 40 alerts on 10 services makes 10 investigations, not 40, and needed 3 workers (section 21).
 - **The queue is the database.** A proper queue service (SQS) and automatic scaling arrive with AWS in Phases 3 and 4. Decision 12 explains the choice.
 
 ---
@@ -1100,6 +1100,8 @@ The final Phase 2 run, `2026-12-15-1949`:
 | **17 Dec, 09:22 UTC** | **Phase 3 on EKS, all 17 cases** | **gpt-oss-120b** | **16 of 16** | **16 of 16, all verified** | **18.7 s** | **$0.03** |
 | 18 Dec, 08:00 UTC | Phase 4, three faults at once, on copies of the app | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.006 |
 | 18 Dec, 08:48 UTC | Phase 4, three faults at once, during a burst of 28 false alarms | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 28 s | $0.05, with the burst |
+| 18 Dec, 10:08 UTC | Phase 4, step 7: three faults at once, one incident per service | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.005 |
+| 18 Dec, 10:22 UTC | Phase 4, step 7: the same, deciding after 90 s; the memory fault's two alerts gave one proposal | gpt-oss-120b | 3 of 3 | 3 of 3, all verified | 25 s | $0.005 |
 
 ### What went wrong along the way, and what it taught us
 

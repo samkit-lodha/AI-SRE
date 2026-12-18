@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -40,6 +40,7 @@ This page explains the problem with a worked example, what stands in the way in 
 18. [Step 4: watching the agent itself](#18-step-4-watching-the-agent-itself)
 19. [Step 5: KEDA on the Mac](#19-step-5-keda-on-the-mac)
 20. [Step 6: real faults at once](#20-step-6-real-faults-at-once)
+21. [Step 7: one investigation per broken service](#21-step-7-one-investigation-per-broken-service)
 
 ## 1. The problem in one example
 
@@ -111,7 +112,7 @@ Reading the code shows eight things that make "just run more workers" unsafe or 
 | 7 | The spending cap is 20 an hour | `settings.py` | Any burst over 20 waits up to an hour (section 1) |
 | 8 | Two alerts with one cause become two incidents | An incident is one alert name on one service | A bad deploy sets off both `HighErrorRate` and `HighLatency`: two investigations and two proposals for one rollback. The fixer refuses the second, since it allows one change to a service every 10 minutes, so it's safe but wasteful |
 
-Items 1 to 7 are fixed in Phase 4: items 2 to 6 were fixed at step 2 (section 16), and item 7 at step 1. Item 8 was to be measured first, then decided (section 9, choice 5). With the extension, it's fixed too, at step 7 (section 15).
+Items 1 to 7 are fixed in Phase 4: items 2 to 6 were fixed at step 2 (section 16), and item 7 at step 1. Item 8 was to be measured first, then decided (section 9, choice 5). With the extension, it's fixed too, at step 7 (section 21). There, the case with two alerts on one service was the memory fault, which sets off `ContainerOOMKilled` and then `PodCrashLooping`. The bad release here sets off only `HighErrorRate`.
 
 ## 4. The design
 
@@ -342,7 +343,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | **Done 17 Dec** (section 18): 6 alerts, one more than planned, each set off in a drill and at people within 30 s to 2.5 min of its condition; none became an incident. A burst of 12 showed on every panel |
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | **Done 17 Dec** (section 19): from one worker to four 34 s after the first alert, 40 of 40 answered within 84 s, back to one 5 min after; all 10 targets met; with a worker crashed and one stopped, all 12 met |
 | 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | **Done 18 Dec** (section 20): 3 of 3 right, verified and accounted for, twice: on their own, and during a burst of 28 false alarms that KEDA met with 4 workers. Every proposal within 40 s of its alert |
-| 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | |
+| 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | **Done 18 Dec on the Mac** (section 21): 40 alerts on 10 copies gave 10 investigations, all 11 targets met. A memory fault's two alerts gave one proposal; the bad release sets off only one alert here. EKS at step 11 |
 | 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | |
 | 9 | **A second, smaller model:** measure, then decide (section 15, A5) | The 17-case result with gpt-oss-20b is recorded. It takes overflow only if it matches gpt-oss-120b | |
 | 10 | **Two clusters on the Mac** (section 15, B1 to B6). A second kind cluster with its own fixer | Every target for part 3 in section 6 met | |
@@ -665,6 +666,7 @@ sequenceDiagram
   - A setting turns grouping off, so the worker tests can still make 40 investigations from 40 alerts. It's also a way back.
   - The exact rules for an alert that arrives while its service is being investigated, or after, are settled at the step, with tests.
 - **Tested:** the 40-alert burst gives 10 investigations, each listing its 4 alerts. A bad deploy that sets off both `HighErrorRate` and `HighLatency` gives one proposal, not two (section 3, item 8).
+- **Done at step 7** (section 21). The rules for later alerts are there, with examples. The two alerts on one service came from the memory fault, since the bad release here sets off only `HighErrorRate`. Each incident lists its 4 alerts; each investigation read the ones firing when it started.
 
 **A2. No central part that runs as a single copy.** Step 8.
 - **Several active copies:** the webhook, the relay and the workers. Each piece of work is already claimed once (`SKIP LOCKED`), or will be after step 2.
@@ -1688,3 +1690,248 @@ The faults met all 7 targets, as in run 1. The burst met all 10 of its own. Next
 10. **The burst now counts only its own changes.** Before step 6, a burst counted a change to any copy as its own failure. Here, the three broken copies changed six times during the burst. The burst checks only its own copies and `shop`, and rightly found no change; the faults test matched all six to their authors.
 
 **Costs:** 5.5 cents of model calls, billed to the old account: 0.58 cents for run 1, and 4.9 cents for run 2 (1.1 for the faults, 3.8 for the burst). Nothing ran on AWS. Phase 4 so far: about 40 cents.
+
+## 21. Step 7: one investigation per broken service
+
+A broken service rarely sets off just one alert. When a pod is killed for using too much memory, `ContainerOOMKilled` fires, and seconds later, as Kubernetes keeps restarting it, `PodCrashLooping` fires too. Until step 7, an incident was one kind of alert on one service. So those two alerts were two incidents, investigated separately, and each could propose a fix. That happened at step 6: the second investigation ran just after the first fix was applied, saw the crash loop, and proposed raising the memory limit again (section 20, finding 4).
+
+Step 7 makes an incident one service. Every alert about a service joins that service's open incident, and one investigation reads them all.
+
+**In short: 40 alerts on 10 services now give 10 investigations, not 40. A memory fault that sets off two alerts on one service gives one investigation and one proposal, not two.**
+- **The burst** met all 11 of its targets. It cost 1.3 cents, against 4.6 cents for 40 investigations at step 5, and was answered sooner.
+- **Two runs of three real faults** each met all 8 of their targets: the right cause and the right fix for all six faults, all six fixes approved, applied and verified, and every change accounted for.
+- **The two-alert case:** in the second run, the tester waited 90 seconds before deciding, as a person would. The memory fault's crash loop alert joined its incident while the proposal waited, instead of starting a second investigation. The verifier then checked both alerts.
+
+The step cost 2.2 cents.
+
+### The rules, with examples
+
+Each rule below is tested on its own in `tests/test_queue.py`, `tests/test_agent.py` and `tests/test_verify.py`.
+
+**1. An alert joins the open incident for its service.** An incident is now named by namespace and service, not by alert name, namespace and service. An alert about a pod names its service by the pod's container, as it did before (step 1).
+
+| Alerts | Before step 7 | Since step 7 |
+| --- | --- | --- |
+| `ContainerOOMKilled` on `shop-09`, then `PodCrashLooping` on `shop-09` | 2 incidents: `ContainerOOMKilled/shop/shop-09` and `PodCrashLooping/shop/shop-09` | **1 incident**, `shop/shop-09`, with 2 alerts |
+| `HighErrorRate` on `shop`, and `HighErrorRate` on `cart` | 2 incidents | 2 incidents: `shop/shop` and `shop/cart` |
+| The same alert sent again, as Alertmanager does every 30 seconds | Nothing new | Nothing new |
+| The burst: 4 kinds of alert on each of 10 copies | 40 incidents, 40 investigations | **10 incidents, 10 investigations** |
+
+The incident keeps the name of the alert that opened it, as its title.
+
+**2. A critical alert makes its incident critical.** Critical incidents are investigated first (step 2). If `HighLatency`, a warning, opens an incident and `HighErrorRate`, a critical alert, joins it, the incident becomes critical. Any of its work still waiting moves ahead of the warnings.
+
+**3. The investigation reads every alert firing when it starts.** That's up to 10 alerts. The first is the main one: memory and the fix proposer still work from it, as before. The others go into the model's first message with a note:
+
+> These 2 alerts about shop-09 are firing together, so they are investigated as one incident. Find the cause behind them. If they have different causes, explain the most severe alert and say so.
+
+The agent also makes the first checks for each kind of alert, once each. With one alert, the first message is exactly what it was before step 7. The investigation records which alerts it read (`investigations.alerts_read`), and `sre show` lists the incident's alerts.
+
+**4. An alert that arrives while the service is being worked on starts nothing new.** It joins the incident, and the work already under way covers it. "Under way" means any of:
+- an investigation waiting or running;
+- a proposal waiting for a decision;
+- an approved fix the fixer hasn't applied yet;
+- an applied fix the verifier is still checking.
+
+The verifier checks every kind of alert in the incident, including those that joined after the investigation. A fix counts as working only once all their conditions have cleared and stayed clear for a minute.
+
+**5. A new kind of alert 10 minutes or more after the last investigation began is investigated again.** By then it's probably news: a second problem, or one the first answer didn't explain. The new investigation reads every alert still firing. Three things must all be true:
+- the incident is still open;
+- the alert is of a kind the incident hasn't had;
+- it arrived at least 10 minutes after the incident's latest investigation began.
+
+Alerts from one cause arrive within a minute or two of each other, at the pace of their rules (section 20, finding 2), so 10 minutes separates the same event from news. If work is under way when the news comes, the news waits. The agent's housekeeping checks every minute, and starts the new investigation once the work is over: for example, once a proposal is rejected, or a fix fails its check.
+
+**6. The same kind of alert again is not news.** A second `HighErrorRate` on `shop`, from another pod, joins the incident and changes nothing. The incident's investigation was about that kind of alert already.
+
+**7. Grouping can be turned off.** `SRE_GROUP_BY_SERVICE=false` on the agent's pod goes back to one incident per kind of alert. Only that pod reads it: the webhook opens the incidents, and the workers investigate whatever incident they're given. The load tests read the setting from the cluster, and score the incidents either way.
+
+```mermaid
+flowchart TD
+    a["An alert arrives"] --> repeat{"Sent before,<br/>still firing?"}
+    repeat -->|yes| nothing["Nothing new"]
+    repeat -->|no| open{"Is its service's<br/>incident open?"}
+    open -->|no| new["Open an incident for the service,<br/>queue an investigation"]
+    open -->|yes| join["The alert joins the incident.<br/>A critical alert makes it critical"]
+    join --> kind{"A kind of alert<br/>the incident hasn't had?"}
+    kind -->|no| covered["Covered by the incident's<br/>investigation"]
+    kind -->|yes| late{"10 minutes or more after<br/>the latest investigation began?"}
+    late -->|no| same["Same event: covered,<br/>and checked by the verifier"]
+    late -->|yes| busy{"Work under way?"}
+    busy -->|no| again["Queue an investigation<br/>of every alert still firing"]
+    busy -->|yes| wait["Wait. Housekeeping checks<br/>each minute, and queues it<br/>once the work is over"]
+```
+
+**Two alerts arriving at once can't both start an investigation.** Before deciding, the check locks the incident's row in Postgres. The lock still lets alerts join. The housekeeping skips an incident that an alert is being filed in, since that alert's own check covers it, so it never waits for the webhook.
+
+**What isn't grouped.** Alerts about different services stay apart, even with one cause, such as a bad setting pushed to ten services. Ten services give ten investigations, each of which can find the same cause on its own service. Grouping across services needs a way to tell one cause from many, and isn't in Phase 4.
+
+### What was built
+
+| Part | File | What it does |
+| --- | --- | --- |
+| The incident's name | `sre_agent/alerts.py`: `Alert.incident_key` | Namespace and service, or the old alert name, namespace and service with grouping off |
+| Joining, and news | `sre_agent/store.py`: `open_incident`, `receive`, `follow_up` | An alert joins its service's open incident, and a critical one makes it critical. `follow_up` queues a new investigation for news (rules 5 and 6), when an alert arrives and every minute in housekeeping (`sre_agent/server.py`) |
+| What a worker is given | `store.take_job`, `sre_agent/worker.py` | Every alert of the incident firing now, up to 10, oldest first. The investigation records their ids in `alerts_read` (migration `013_one_incident_per_service.sql`) |
+| Reading several alerts | `sre_agent/agent.py` | The note and the alerts in the first message, and each kind's first checks once. One alert reads exactly as before |
+| Checking every alert | `sre_agent/verify.py` | Each check looks at the condition of every kind of alert in the incident, and says which still hold |
+| The setting | `sre_agent/settings.py`, `deploy/local/agent/agent.yaml` | `SRE_GROUP_BY_SERVICE`, on by default and set on the agent's pod explicitly. The EKS files reuse it |
+| The command line | `sre_agent/cli.py` | `sre investigate` gives the agent every alert firing about the service, and `sre show` lists an incident's alerts |
+| The load tests | `loadtest/run.py`, `loadtest/real_faults.py`, `evals/run.py` | They read the setting from the cluster. A burst matches each alert to the incident it joined, and counts cost and model requests once per investigation. With grouping on, the burst has an 11th target, one incident per service answered once, and the faults test an 8th, one investigation per broken copy. The test suite and the faults test find a case's investigation by the alerts in its incident, not by the alert that opened it. The faults test also waits for any open incident about its copies to close, since a fault's alert would join it, and `--decide-after` makes the tester wait before deciding, as a person would |
+
+The unit tests went from 492 to 523. They cover each rule above, with grouping on and off. Tests written before step 7 that count one incident per kind of alert now turn grouping off, and still pass.
+
+### Run 1: the burst of 40, grouped by service
+
+```
+uv run loadtest burst
+```
+
+(`loadtest-2026-12-18-1002`)
+
+This was the same burst as steps 1 to 5: 40 false alarms, the 4 kinds of alert on each of the 10 copies, in a shuffled order over 60 seconds, each sent twice. The agent opened one incident for each copy, and investigated each once. All 40 ended "inconclusive", with no proposal, as false alarms should.
+
+| | Step 5: one incident per alert (`loadtest-2026-12-17-1959`) | **Step 7: one incident per service** (`loadtest-2026-12-18-1002`) |
+| --- | --- | --- |
+| Incidents | 40 | **10, of 4 alerts each** |
+| Investigations | 40 | **10** |
+| Lost, investigated twice | 0, 0 | **0, 0** |
+| Workers | 1, then 4 from 34 s, then 1 | **1, then 3 from 34 s, then 1** |
+| First alert until the last answer | 84 s | **73 s** (finding 4) |
+| Alert to answer: median, 95th percentile | 24 s, 38 s | **17.5 s, 33 s** |
+| Time waiting in the queue, median | 6.6 s | **4.7 s** |
+| One investigation, median | 4.5 s | **7.0 s** |
+| Model requests in the busiest minute, estimated | 49 | **12** |
+| Back to one worker, after the last investigation | 305 s | **299 s** |
+| Cost | 4.6 cents, 0.12 cents an alert | **1.3 cents, 0.03 cents an alert** |
+| Targets in section 6 that apply | all 10 met | **all 11 met**, with the new one: one incident per service, answered once |
+
+An alert that joined its incident after the incident's investigation had ended counts as answered when it joined: the incident's answer already covers it.
+
+**What each investigation read.** A worker takes an incident's work within seconds of its first alert, so most of a copy's alerts came after its investigation had started:
+
+| When the alert joined its incident | Alerts | Read by the investigation? |
+| --- | --- | --- |
+| Before the investigation started | 17 | Yes |
+| While it ran | 4 | No: covered by its answer |
+| After it ended | 19 | No: covered by its answer |
+
+Each investigation read 1 to 3 alerts, 1.7 on average. `shop-10` shows how:
+
+```mermaid
+gantt
+    title shop-10 in the burst, 18 December (UTC)
+    dateFormat HH:mm:ss.SSS
+    axisFormat %H:%M:%S
+    section Alerts reaching the agent
+    PodCrashLooping opens shop/shop-10      :milestone, 10:02:20.897, 0s
+    ContainerOOMKilled joins                :milestone, 10:02:22.386, 0s
+    HighLatency joins                       :milestone, 10:02:34.386, 0s
+    HighErrorRate joins                     :milestone, 10:03:19.393, 0s
+    section The investigation
+    waiting for a worker                    :10:02:20.897, 10:02:38.780
+    reading the 3 alerts firing             :10:02:38.780, 10:02:52.283
+```
+
+`HighErrorRate` about `shop-10` was sent at 10:02:49.9, while the investigation ran. It joined Alertmanager's group of `HighErrorRate` alerts, which goes out every 30 seconds, so it reached the agent 29.5 s later, after the investigation had ended. Grouped by kind of alert, it would have started a fifth investigation of `shop-10`.
+
+### Run 2: three real faults, grouped by service
+
+```
+uv run loadtest faults --first-copy 4
+```
+
+(`faults-2026-12-18-1008`)
+
+The faults of section 20, on `shop-04`, `shop-05` and `shop-06`, which step 6 never broke. One worker throughout.
+
+| | `shop-04`: a bad release | `shop-05`: too little memory | `shop-06`: a bad setting |
+| --- | --- | --- | --- |
+| Its alert, reaching the agent | `HighErrorRate`, 10:10:40.2 | `ContainerOOMKilled`, 10:20:10.2, 11 minutes after the fault (the first kill was recorded as "Error" again: section 20, finding 3) | `PodCrashLooping`, 10:10:00.2 |
+| Cause and fix, graded | **right**, **right** | **right**, **right** | **right**, **right** |
+| **Alert to proposal** | **23.4 s** | **25.7 s** | **25.1 s** |
+| Fix applied | 10:10:53.3 | 10:20:22.1 | 10:10:12.8 |
+| Alert to verified | 143 s | 110 s | 223 s |
+| Alerts in its incident | 1 | 1 | 1 |
+| Model requests, cost | 2, 0.15 cents | 2, 0.16 cents | 2, 0.15 cents |
+
+All 8 targets were met, with the new one: one investigation for each of the 3 broken copies. 6 changes, all matched to the test or an approved fix. 0.45 cents.
+
+**But it didn't test two alerts on one service.** The tester approves within seconds, and the memory fix was applied 12 seconds after its alert. The new pod started with enough memory before the crash loop alert could fire. At step 6, that alert came 20 and 35 seconds after the memory alert, and each time it was investigated on its own. So run 3 had the tester wait before deciding, as a person would.
+
+### Run 3: the same faults, with a person's pause before deciding
+
+```
+uv run loadtest faults --first-copy 1 --decide-after 90
+```
+
+(`faults-2026-12-18-1022`)
+
+`--decide-after` is new at step 7. With it, the tester waits 90 seconds before deciding on each proposal, as a person would, so the fixes go in later. Run 3 broke `shop-01`, `shop-02` and `shop-03`, last changed by step 6's run 1 at 08:12. The memory fault on `shop-02` went like this:
+
+```mermaid
+gantt
+    title shop-02 in run 3, 18 December (UTC)
+    dateFormat HH:mm:ss.SSS
+    axisFormat %H:%M:%S
+    section Alerts reaching the agent
+    ContainerOOMKilled opens shop/shop-02   :milestone, 10:34:10.242, 0s
+    PodCrashLooping joins, starts nothing   :milestone, 10:34:30.236, 0s
+    section The work
+    investigation 475                       :10:34:11.885, 10:34:18.664
+    the proposal waits for the tester       :10:34:18.664, 10:35:50.337
+    the fixer raises the limit              :10:35:50.337, 10:35:52.404
+    the verifier checks both alerts         :10:35:53.835, 10:37:14.011
+```
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 10:22:57 | **`shop-01`, `shop-02` and `shop-03` were broken at once** |
+| 10:33:53.6 | `ContainerOOMKilled` on `shop-02` fired, at the second kill, 11 minutes after the fault (finding 7) |
+| 10:34:10.2 | It reached the agent and opened the incident `shop/shop-02` |
+| 10:34:13.6 | `PodCrashLooping` on `shop-02` fired, 20 s after the memory alert, as at step 6 |
+| 10:34:18.7 | **Proposal:** raise the memory limit from 96 MiB to 256 MiB, 25.1 s after the alert. The investigation had read the one alert in the incident |
+| 10:34:30.2 | `PodCrashLooping` reached the agent and **joined `shop/shop-02`. Nothing new was investigated**: the proposal was waiting, which is work under way (rule 4). At step 6, this alert's own investigation proposed raising the limit a second time |
+| 10:35:50.3 | The tester approved the proposal, after its 90 seconds |
+| 10:35:52.4 | The fixer raised the limit |
+| 10:37:14.0 | **Verified:** "ContainerOOMKilled's condition no longer holds; PodCrashLooping's condition no longer holds; all 1 pods ready on the latest version; serving 2.0 requests per second". Both had been clear since 10:36:09, 17 s after the fix |
+
+The memory fault, before and after step 7:
+
+| | Step 6, run 1 (`faults-2026-12-18-0800`) | Step 6, run 2 (`faults-2026-12-18-0848`) | **Step 7, run 3** (`faults-2026-12-18-1022`) |
+| --- | --- | --- | --- |
+| Its alerts | `ContainerOOMKilled`, then `PodCrashLooping` 35 s later | The same, 20 s apart | **The same, 20 s apart** |
+| Incidents | 2 | 2 | **1, with both alerts** |
+| Investigations | 2 | 2 | **1** |
+| Proposals | 2: raise the limit to 256 MiB, then again to 384 MiB | 1, but only because the second investigation misquoted an event three times (section 20, finding 9) | **1** |
+| What the verifier checked | `ContainerOOMKilled` | `ContainerOOMKilled` | **Both alerts** |
+| Model cost | 0.30 cents | 0.79 cents | **0.16 cents** |
+
+All three faults in run 3:
+
+| | `shop-01`: a bad release | `shop-02`: too little memory | `shop-03`: a bad setting |
+| --- | --- | --- | --- |
+| Alerts in its incident | `HighErrorRate` | **`ContainerOOMKilled`, `PodCrashLooping`** | `PodCrashLooping` |
+| Cause and fix, graded | **right**, **right** | **right**, **right** | **right**, **right** |
+| **Alert to proposal** | **25.7 s** | **25.1 s** | **24.4 s** |
+| Proposal to approval: the 90 s, and the tester's own look | 95.1 s | 91.7 s | 96.2 s |
+| Alert to verified | 252 s | 200 s | 314 s |
+| Model requests, cost | 2, 0.15 cents | 2, 0.16 cents | 2, 0.15 cents |
+
+All 8 targets were met again. 6 changes, all matched to the test or an approved fix. One worker throughout, and 0.47 cents.
+
+### What step 7 found
+
+1. **One investigation per service, as planned.** The burst's 40 alerts gave 10 investigations. Model requests in the busiest minute fell from 49 to 12, and the cost from 4.6 to 1.3 cents. KEDA needed 3 workers, not 4. In a storm, that leaves more of Bedrock's 100 requests a minute for other work.
+2. **Most of a service's alerts arrive after its investigation has started.** In the burst, only 17 of the 40 alerts were read by their investigation. The other 23 came while it ran or after it had ended.
+   - **Why:** a worker takes an incident's work within seconds, but a fault's alerts arrive over a minute or more. Each comes at its own rule's pace (section 20, finding 2). Each kind also goes out in its own Alertmanager group, after 10 seconds or at the group's next 30-second send.
+   - **So:** an investigation mostly explains its first alert. The later ones are covered by its answer, and if a fix goes in, the verifier checks them too.
+   - **Not done:** holding each investigation back to gather more alerts would add that minute to every answer. Step 7 doesn't do it. It's the knob to try if a first alert turns out to mislead.
+3. **A quick decision can hide the second alert.** In run 2, the memory fix went in 12 seconds after its alert, and the crash loop alert never fired. Showing the two-alert case needed a person's pause. In run 3, with 90 seconds, the crash loop alert fired 20 s after the memory alert, as at step 6, and joined its incident.
+4. **The burst's report undercounted its length.** It gave 48.5 s from the first alert to the last answer, because it counted only when investigations ended. But 19 alerts joined their incidents after that. From the report's own lines for each alert, the true figure is 73.0 s, still well within the 2.5-minute target. `loadtest/run.py` now counts the last alert's outcome, and a test fails on the old count. The saved report is left as it ran.
+5. **"Critical alerts first" says less with grouping.** Each copy got three critical kinds of alert, so all 10 incidents were critical by the end, and the check had no warnings to compare them with. The order itself is unchanged since step 2. A critical alert that joins moves its incident's waiting work ahead of the warnings, and a test covers it.
+6. **Alertmanager's grouping stays as it is** (section 20, finding 8). Alertmanager groups alerts by name and namespace, and that only sets when messages go out. Grouping by service there too wouldn't work for alerts about pods: their `service` label names the metrics collector, and only the agent maps them to the app by their container. The agent's own grouping decides the incidents.
+7. **The first memory kill was recorded as "Error" again, in both runs.** Each memory alert came 11 minutes after its fault, at the second kill, as in section 20, finding 3. That's four times out of four.
+8. **One investigation takes a little longer, and costs the same.** In the burst, the median was 7.0 s, against 4.5 s at step 5. Each still made 1 or 2 model requests, with about 5,200 input tokens, against about 5,400 in the bursts of 17 December. The answers still came sooner overall, as there was less waiting.
+
+**Costs:** 2.2 cents of model calls, billed to the old account: 1.3 cents for the burst, 0.45 for run 2 and 0.47 for run 3. Nothing ran on AWS. Phase 4 so far: about 42 cents.

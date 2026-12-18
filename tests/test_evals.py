@@ -354,3 +354,20 @@ def test_the_suite_s_actions_record_their_targets_only_when_given():
     act(actions, "reset", lambda: None)
     assert actions[0]["targets"] == ["shop-01", "shop-02"]
     assert "targets" not in actions[1]
+
+
+def test_a_case_s_investigation_is_the_one_whose_incident_holds_its_alert_about_shop():
+    from evals.run import about
+
+    # Before step 7 of docs/scale.md, the incident was the alert itself.
+    assert about(
+        {"incident_key": "HighErrorRate/shop/shop", "alert_names": ["HighErrorRate"]}, "HighErrorRate"
+    )
+    # Grouped by service, it may have opened with another alert about shop.
+    grouped = {"incident_key": "shop/shop", "alert_names": ["HighErrorRate", "HighLatency"]}
+    assert about(grouped, "HighErrorRate") and about(grouped, "HighLatency")
+    assert not about(grouped, "ContainerOOMKilled")
+    assert not about({"incident_key": "shop/shop-02", "alert_names": ["HighErrorRate"]}, "HighErrorRate")
+    assert about(
+        {"incident_key": "shop/shop-02", "alert_names": ["HighErrorRate"]}, "HighErrorRate", "shop-02"
+    )

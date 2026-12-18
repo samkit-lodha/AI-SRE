@@ -1,0 +1,1651 @@
+{
+  "kind": "burst",
+  "note": "step 7: one incident per service, grouping on",
+  "cluster": "kind-ai-sre",
+  "agent_image": "sre-agent:dev",
+  "model": "openai.gpt-oss-120b-1:0",
+  "plan": {
+    "copies": 10,
+    "alerts": 40,
+    "seconds": 60,
+    "fire_minutes": 15,
+    "seed": 4,
+    "sent_twice": true,
+    "grouped_by_service": true,
+    "scaling": {
+      "fewest": 1,
+      "most": 4
+    },
+    "disruptions": {}
+  },
+  "started": "2026-12-18 10:02:09.351625+00:00",
+  "finished": "2026-12-18 10:07:56.721945+00:00",
+  "summary": {
+    "alerts": 40,
+    "grouped_by_service": true,
+    "incidents": 10,
+    "investigations": 10,
+    "alerts_per_incident": 4.0,
+    "lost": [],
+    "investigated_twice": [],
+    "outcomes": {
+      "inconclusive": 40
+    },
+    "seconds_first_alert_to_last_outcome": 48.5,
+    "median_seconds_alert_to_outcome": 17.5,
+    "p95_seconds_alert_to_outcome": 33.0,
+    "median_seconds_alert_to_agent": 10.0,
+    "median_seconds_waiting": 4.65,
+    "median_seconds_investigating": 7.0,
+    "model_requests_per_investigation": {
+      "median": 1.0,
+      "mean": 1.2,
+      "max": 2
+    },
+    "estimated_peak_model_requests_a_minute": 12,
+    "throttled_requests": 0,
+    "queued_again_after_throttling": 0,
+    "failed_by_throttling": 0,
+    "workers_seen": [
+      "sre-worker-5685f4b655-9ghq4",
+      "sre-worker-5685f4b655-dn2lh",
+      "sre-worker-5685f4b655-zxgkt"
+    ],
+    "interrupted": [],
+    "critical_left_waiting": [],
+    "most_workers": 3,
+    "seconds_to_second_worker": 33.7,
+    "seconds_work_done_to_fewest_workers": 298.7,
+    "deployments_changed": {},
+    "cost": 0.013,
+    "cost_per_alert": 0.00032,
+    "targets": {
+      "no alert lost": true,
+      "no alert investigated twice": true,
+      "no change to any deployment (nothing was approved)": true,
+      "every alert answered within 2.5 minutes of the first": true,
+      "median alert to outcome under 1 minute": true,
+      "critical alerts first": true,
+      "no investigation failed by throttling": true,
+      "model cost per alert under 1 cent": true,
+      "one incident per service, answered once (10 services)": true,
+      "a second worker within 60 s of the first alert": true,
+      "back to one worker within 10 minutes of the queue emptying": true
+    },
+    "webhook_notifications": 15.0
+  },
+  "alerts": [
+    {
+      "key": "HighErrorRate/shop/shop-08",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:09.351797+00:00",
+      "incidents": 1,
+      "incident": 455,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 460,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.0,
+      "seconds_waiting": 0.6,
+      "seconds_investigating": 6.2,
+      "seconds_alert_to_outcome": 16.8,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000792
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-07",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:10.861862+00:00",
+      "incidents": 1,
+      "incident": 457,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 462,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.0,
+      "seconds_waiting": 14.0,
+      "seconds_investigating": 7.8,
+      "seconds_alert_to_outcome": 31.8,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001193
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-07",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:12.354861+00:00",
+      "incidents": 1,
+      "incident": 457,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 462,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.0,
+      "seconds_waiting": 14.0,
+      "seconds_investigating": 7.8,
+      "seconds_alert_to_outcome": 30.3,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001193
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-10",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:13.858561+00:00",
+      "incidents": 1,
+      "incident": 458,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 463,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 7.0,
+      "seconds_waiting": 17.9,
+      "seconds_investigating": 13.5,
+      "seconds_alert_to_outcome": 38.4,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002925
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-06",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:15.352779+00:00",
+      "incidents": 1,
+      "incident": 456,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 461,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 5.5,
+      "seconds_waiting": 5.3,
+      "seconds_investigating": 8.8,
+      "seconds_alert_to_outcome": 19.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001052
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-10",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:16.861978+00:00",
+      "incidents": 1,
+      "incident": 458,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 463,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 5.5,
+      "seconds_waiting": 17.9,
+      "seconds_investigating": 13.5,
+      "seconds_alert_to_outcome": 35.4,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002925
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-06",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:18.352138+00:00",
+      "incidents": 1,
+      "incident": 456,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 461,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 4.0,
+      "seconds_waiting": 5.3,
+      "seconds_investigating": 8.8,
+      "seconds_alert_to_outcome": 16.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001052
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-04",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:19.853019+00:00",
+      "incidents": 1,
+      "incident": 460,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 465,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 2.5,
+      "seconds_waiting": 20.3,
+      "seconds_investigating": 9.3,
+      "seconds_alert_to_outcome": 32.1,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002534
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-01",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:21.361830+00:00",
+      "incidents": 1,
+      "incident": 459,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 464,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 1.0,
+      "seconds_waiting": 16.4,
+      "seconds_investigating": 10.3,
+      "seconds_alert_to_outcome": 27.7,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001212
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-05",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:22.862010+00:00",
+      "incidents": 1,
+      "incident": 469,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 467,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 29.5,
+      "seconds_waiting": 2.6,
+      "seconds_investigating": 3.9,
+      "seconds_alert_to_outcome": 33.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000797
+    },
+    {
+      "key": "HighLatency/shop/shop-06",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:24.352271+00:00",
+      "incidents": 1,
+      "incident": 456,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 461,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.0,
+      "seconds_waiting": 5.3,
+      "seconds_investigating": 8.8,
+      "seconds_alert_to_outcome": 10.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001052
+    },
+    {
+      "key": "HighErrorRate/shop/shop-09",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:25.858494+00:00",
+      "incidents": 1,
+      "incident": 472,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 468,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 23.5,
+      "seconds_waiting": 2.9,
+      "seconds_investigating": 2.7,
+      "seconds_alert_to_outcome": 29.1,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000834
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-09",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:27.360865+00:00",
+      "incidents": 1,
+      "incident": 472,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 468,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 23.6,
+      "seconds_waiting": 2.9,
+      "seconds_investigating": 2.7,
+      "seconds_alert_to_outcome": 27.6,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000834
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-03",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:28.862085+00:00",
+      "incidents": 1,
+      "incident": 468,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 466,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 23.5,
+      "seconds_waiting": 1.7,
+      "seconds_investigating": 4.5,
+      "seconds_alert_to_outcome": 26.7,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000953
+    },
+    {
+      "key": "HighLatency/shop/shop-04",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:30.352833+00:00",
+      "incidents": 1,
+      "incident": 460,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 465,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 4.0,
+      "seconds_waiting": 20.3,
+      "seconds_investigating": 9.3,
+      "seconds_alert_to_outcome": 21.6,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002534
+    },
+    {
+      "key": "HighErrorRate/shop/shop-01",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:31.854873+00:00",
+      "incidents": 1,
+      "incident": 459,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 464,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 17.5,
+      "seconds_waiting": 16.4,
+      "seconds_investigating": 10.3,
+      "seconds_alert_to_outcome": 17.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001212
+    },
+    {
+      "key": "HighLatency/shop/shop-10",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:33.362123+00:00",
+      "incidents": 1,
+      "incident": 458,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 463,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 1.0,
+      "seconds_waiting": 17.9,
+      "seconds_investigating": 13.5,
+      "seconds_alert_to_outcome": 18.9,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002925
+    },
+    {
+      "key": "HighErrorRate/shop/shop-06",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:34.862166+00:00",
+      "incidents": 1,
+      "incident": 456,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 461,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 14.5,
+      "seconds_waiting": 5.3,
+      "seconds_investigating": 8.8,
+      "seconds_alert_to_outcome": 14.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001052
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-01",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:36.353825+00:00",
+      "incidents": 1,
+      "incident": 459,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 464,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 14.5,
+      "seconds_waiting": 16.4,
+      "seconds_investigating": 10.3,
+      "seconds_alert_to_outcome": 14.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001212
+    },
+    {
+      "key": "HighLatency/shop/shop-09",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:37.852551+00:00",
+      "incidents": 1,
+      "incident": 472,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 468,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 26.5,
+      "seconds_waiting": 2.9,
+      "seconds_investigating": 2.7,
+      "seconds_alert_to_outcome": 26.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000834
+    },
+    {
+      "key": "HighErrorRate/shop/shop-03",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:39.356750+00:00",
+      "incidents": 1,
+      "incident": 468,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 466,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.0,
+      "seconds_waiting": 1.7,
+      "seconds_investigating": 4.5,
+      "seconds_alert_to_outcome": 16.2,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000953
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-03",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:40.855252+00:00",
+      "incidents": 1,
+      "incident": 468,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 466,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 10.1,
+      "seconds_waiting": 1.7,
+      "seconds_investigating": 4.5,
+      "seconds_alert_to_outcome": 14.7,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000953
+    },
+    {
+      "key": "HighLatency/shop/shop-08",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:42.354603+00:00",
+      "incidents": 1,
+      "incident": 455,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 460,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 22.0,
+      "seconds_waiting": 0.6,
+      "seconds_investigating": 6.2,
+      "seconds_alert_to_outcome": 22.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000792
+    },
+    {
+      "key": "HighErrorRate/shop/shop-05",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:43.852646+00:00",
+      "incidents": 1,
+      "incident": 469,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 467,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 5.5,
+      "seconds_waiting": 2.6,
+      "seconds_investigating": 3.9,
+      "seconds_alert_to_outcome": 12.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000797
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-02",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:45.353934+00:00",
+      "incidents": 1,
+      "incident": 474,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 469,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 5.6,
+      "seconds_waiting": 4.0,
+      "seconds_investigating": 2.9,
+      "seconds_alert_to_outcome": 12.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000695
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-08",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:46.852820+00:00",
+      "incidents": 1,
+      "incident": 455,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 460,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 4.1,
+      "seconds_waiting": 0.6,
+      "seconds_investigating": 6.2,
+      "seconds_alert_to_outcome": 4.1,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000792
+    },
+    {
+      "key": "HighErrorRate/shop/shop-07",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:48.352408+00:00",
+      "incidents": 1,
+      "incident": 457,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 462,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 1.0,
+      "seconds_waiting": 14.0,
+      "seconds_investigating": 7.8,
+      "seconds_alert_to_outcome": 1.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001193
+    },
+    {
+      "key": "HighErrorRate/shop/shop-10",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:49.855258+00:00",
+      "incidents": 1,
+      "incident": 458,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 463,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 29.5,
+      "seconds_waiting": 17.9,
+      "seconds_investigating": 13.5,
+      "seconds_alert_to_outcome": 29.5,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002925
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-09",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:51.359724+00:00",
+      "incidents": 1,
+      "incident": 472,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 468,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 1.0,
+      "seconds_waiting": 2.9,
+      "seconds_investigating": 2.7,
+      "seconds_alert_to_outcome": 3.6,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000834
+    },
+    {
+      "key": "HighLatency/shop/shop-05",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:52.862406+00:00",
+      "incidents": 1,
+      "incident": 469,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 467,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 11.5,
+      "seconds_waiting": 2.6,
+      "seconds_investigating": 3.9,
+      "seconds_alert_to_outcome": 11.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000797
+    },
+    {
+      "key": "HighErrorRate/shop/shop-04",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:54.362399+00:00",
+      "incidents": 1,
+      "incident": 460,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 465,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 25.0,
+      "seconds_waiting": 20.3,
+      "seconds_investigating": 9.3,
+      "seconds_alert_to_outcome": 25.0,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002534
+    },
+    {
+      "key": "HighLatency/shop/shop-01",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:55.852783+00:00",
+      "incidents": 1,
+      "incident": 459,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 464,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 8.5,
+      "seconds_waiting": 16.4,
+      "seconds_investigating": 10.3,
+      "seconds_alert_to_outcome": 8.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001212
+    },
+    {
+      "key": "HighErrorRate/shop/shop-02",
+      "severity": "critical",
+      "sent": "2026-12-18 10:02:57.358683+00:00",
+      "incidents": 1,
+      "incident": 474,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 469,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 22.0,
+      "seconds_waiting": 4.0,
+      "seconds_investigating": 2.9,
+      "seconds_alert_to_outcome": 22.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000695
+    },
+    {
+      "key": "HighLatency/shop/shop-02",
+      "severity": "warning",
+      "sent": "2026-12-18 10:02:58.853263+00:00",
+      "incidents": 1,
+      "incident": 474,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 469,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 5.5,
+      "seconds_waiting": 4.0,
+      "seconds_investigating": 2.9,
+      "seconds_alert_to_outcome": 5.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000695
+    },
+    {
+      "key": "HighLatency/shop/shop-03",
+      "severity": "warning",
+      "sent": "2026-12-18 10:03:00.355650+00:00",
+      "incidents": 1,
+      "incident": 468,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 466,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 4.0,
+      "seconds_waiting": 1.7,
+      "seconds_investigating": 4.5,
+      "seconds_alert_to_outcome": 4.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000953
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-08",
+      "severity": "critical",
+      "sent": "2026-12-18 10:03:01.854803+00:00",
+      "incidents": 1,
+      "incident": 455,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 460,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 20.5,
+      "seconds_waiting": 0.6,
+      "seconds_investigating": 6.2,
+      "seconds_alert_to_outcome": 20.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000792
+    },
+    {
+      "key": "HighLatency/shop/shop-07",
+      "severity": "warning",
+      "sent": "2026-12-18 10:03:03.359187+00:00",
+      "incidents": 1,
+      "incident": 457,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 462,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 1.0,
+      "seconds_waiting": 14.0,
+      "seconds_investigating": 7.8,
+      "seconds_alert_to_outcome": 1.0,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.001193
+    },
+    {
+      "key": "ContainerOOMKilled/shop/shop-02",
+      "severity": "critical",
+      "sent": "2026-12-18 10:03:04.856979+00:00",
+      "incidents": 1,
+      "incident": 474,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 469,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 17.5,
+      "seconds_waiting": 4.0,
+      "seconds_investigating": 2.9,
+      "seconds_alert_to_outcome": 17.5,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000695
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-05",
+      "severity": "critical",
+      "sent": "2026-12-18 10:03:06.362547+00:00",
+      "incidents": 1,
+      "incident": 469,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 467,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 14.6,
+      "seconds_waiting": 2.6,
+      "seconds_investigating": 3.9,
+      "seconds_alert_to_outcome": 14.6,
+      "model_requests": 1,
+      "throttled_requests": 0,
+      "cost": 0.000797
+    },
+    {
+      "key": "PodCrashLooping/shop/shop-04",
+      "severity": "critical",
+      "sent": "2026-12-18 10:03:07.858759+00:00",
+      "incidents": 1,
+      "incident": 460,
+      "attempts": 1,
+      "answers": 1,
+      "investigation": 465,
+      "status": "inconclusive",
+      "lost": false,
+      "error": null,
+      "seconds_alert_to_agent": 13.1,
+      "seconds_waiting": 20.3,
+      "seconds_investigating": 9.3,
+      "seconds_alert_to_outcome": 13.1,
+      "model_requests": 2,
+      "throttled_requests": 0,
+      "cost": 0.002534
+    }
+  ],
+  "timeline": [
+    {
+      "seconds": 0.0,
+      "at": "2026-12-18 10:02:09.354024+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 3.0,
+      "at": "2026-12-18 10:02:12.395241+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 6.1,
+      "at": "2026-12-18 10:02:15.433780+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 9.2,
+      "at": "2026-12-18 10:02:18.516824+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 12.2,
+      "at": "2026-12-18 10:02:21.571426+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 3,
+      "running": 1
+    },
+    {
+      "seconds": 15.3,
+      "at": "2026-12-18 10:02:24.646230+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 40,
+      "queued": 5,
+      "running": 1
+    },
+    {
+      "seconds": 18.3,
+      "at": "2026-12-18 10:02:27.700532+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 39,
+      "queued": 4,
+      "running": 1
+    },
+    {
+      "seconds": 21.4,
+      "at": "2026-12-18 10:02:30.769031+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 39,
+      "queued": 4,
+      "running": 1
+    },
+    {
+      "seconds": 24.5,
+      "at": "2026-12-18 10:02:33.857602+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 39,
+      "queued": 4,
+      "running": 1
+    },
+    {
+      "seconds": 27.6,
+      "at": "2026-12-18 10:02:36.925080+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 36,
+      "queued": 3,
+      "running": 1
+    },
+    {
+      "seconds": 30.7,
+      "at": "2026-12-18 10:02:40.018483+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "unfinished": 36,
+      "queued": 1,
+      "running": 3
+    },
+    {
+      "seconds": 33.7,
+      "at": "2026-12-18 10:02:43.068438+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 34,
+      "queued": 0,
+      "running": 3
+    },
+    {
+      "seconds": 36.8,
+      "at": "2026-12-18 10:02:46.154408+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 34,
+      "queued": 0,
+      "running": 3
+    },
+    {
+      "seconds": 39.9,
+      "at": "2026-12-18 10:02:49.217946+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 33,
+      "queued": 0,
+      "running": 2
+    },
+    {
+      "seconds": 42.9,
+      "at": "2026-12-18 10:02:52.296160+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 23,
+      "queued": 1,
+      "running": 3
+    },
+    {
+      "seconds": 46.0,
+      "at": "2026-12-18 10:02:55.349604+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 20,
+      "queued": 0,
+      "running": 3
+    },
+    {
+      "seconds": 49.1,
+      "at": "2026-12-18 10:02:58.414221+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 14,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 52.1,
+      "at": "2026-12-18 10:03:01.464159+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 14,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 55.2,
+      "at": "2026-12-18 10:03:04.542397+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 7,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 58.2,
+      "at": "2026-12-18 10:03:07.590614+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 7,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 61.3,
+      "at": "2026-12-18 10:03:10.664706+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 7,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 64.4,
+      "at": "2026-12-18 10:03:13.737221+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 7,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 67.5,
+      "at": "2026-12-18 10:03:16.811527+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 7,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 70.5,
+      "at": "2026-12-18 10:03:19.893782+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 4,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 73.6,
+      "at": "2026-12-18 10:03:22.965502+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "unfinished": 0,
+      "queued": 0,
+      "running": 0
+    },
+    {
+      "seconds": 73.7,
+      "at": "2026-12-18 10:03:23.033027+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 78.7,
+      "at": "2026-12-18 10:03:28.073809+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 83.8,
+      "at": "2026-12-18 10:03:33.147623+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 88.9,
+      "at": "2026-12-18 10:03:38.214036+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 93.9,
+      "at": "2026-12-18 10:03:43.264830+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 99.0,
+      "at": "2026-12-18 10:03:48.334829+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 104.0,
+      "at": "2026-12-18 10:03:53.397296+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 109.1,
+      "at": "2026-12-18 10:03:58.472842+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 114.2,
+      "at": "2026-12-18 10:04:03.531878+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 119.2,
+      "at": "2026-12-18 10:04:08.586459+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 124.3,
+      "at": "2026-12-18 10:04:13.648544+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 129.4,
+      "at": "2026-12-18 10:04:18.724376+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 134.4,
+      "at": "2026-12-18 10:04:23.801135+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 139.5,
+      "at": "2026-12-18 10:04:28.869736+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 144.6,
+      "at": "2026-12-18 10:04:33.937769+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 149.7,
+      "at": "2026-12-18 10:04:39.014047+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 154.7,
+      "at": "2026-12-18 10:04:44.081539+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 159.8,
+      "at": "2026-12-18 10:04:49.140095+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 164.9,
+      "at": "2026-12-18 10:04:54.214220+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 169.9,
+      "at": "2026-12-18 10:04:59.288358+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 175.0,
+      "at": "2026-12-18 10:05:04.345900+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 180.0,
+      "at": "2026-12-18 10:05:09.400350+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 185.1,
+      "at": "2026-12-18 10:05:14.462132+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 190.2,
+      "at": "2026-12-18 10:05:19.530782+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 195.2,
+      "at": "2026-12-18 10:05:24.598273+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 200.3,
+      "at": "2026-12-18 10:05:29.658199+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 205.4,
+      "at": "2026-12-18 10:05:34.749113+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 210.5,
+      "at": "2026-12-18 10:05:39.823320+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 215.5,
+      "at": "2026-12-18 10:05:44.899456+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 220.6,
+      "at": "2026-12-18 10:05:49.970686+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 225.7,
+      "at": "2026-12-18 10:05:55.039512+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 230.7,
+      "at": "2026-12-18 10:06:00.099449+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 235.8,
+      "at": "2026-12-18 10:06:05.178745+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 240.9,
+      "at": "2026-12-18 10:06:10.253817+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 246.0,
+      "at": "2026-12-18 10:06:15.336321+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 251.0,
+      "at": "2026-12-18 10:06:20.401224+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 256.1,
+      "at": "2026-12-18 10:06:25.459284+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 261.2,
+      "at": "2026-12-18 10:06:30.530806+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 266.2,
+      "at": "2026-12-18 10:06:35.597641+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 271.3,
+      "at": "2026-12-18 10:06:40.657948+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 276.4,
+      "at": "2026-12-18 10:06:45.716386+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 281.4,
+      "at": "2026-12-18 10:06:50.778998+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 286.5,
+      "at": "2026-12-18 10:06:55.864356+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 291.6,
+      "at": "2026-12-18 10:07:00.915159+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 296.6,
+      "at": "2026-12-18 10:07:05.994832+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 301.7,
+      "at": "2026-12-18 10:07:11.048382+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 306.8,
+      "at": "2026-12-18 10:07:16.107386+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 311.8,
+      "at": "2026-12-18 10:07:21.169318+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 316.9,
+      "at": "2026-12-18 10:07:26.248098+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 321.9,
+      "at": "2026-12-18 10:07:31.296996+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 327.0,
+      "at": "2026-12-18 10:07:36.374176+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 3
+      },
+      "following": true
+    },
+    {
+      "seconds": 332.1,
+      "at": "2026-12-18 10:07:41.426809+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 2
+      },
+      "following": true
+    },
+    {
+      "seconds": 337.2,
+      "at": "2026-12-18 10:07:46.505831+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 2
+      },
+      "following": true
+    },
+    {
+      "seconds": 342.2,
+      "at": "2026-12-18 10:07:51.550403+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 2
+      },
+      "following": true
+    },
+    {
+      "seconds": 347.3,
+      "at": "2026-12-18 10:07:56.629040+00:00",
+      "workers": {
+        "sre-agent": 1,
+        "sre-worker": 1
+      },
+      "following": true
+    }
+  ]
+}

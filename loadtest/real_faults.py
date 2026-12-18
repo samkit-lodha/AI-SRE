@@ -30,6 +30,7 @@ from evals.cases import CASES
 from evals.run import (
     QUIET,
     Changes,
+    about,
     act,
     audit,
     carry_out,
@@ -44,7 +45,7 @@ from evals.run import (
 from faults.catalog import on
 from faults.cli import ALERTMANAGER, CONTEXT, inject, kubectl, wait_until
 from loadtest import copies
-from loadtest.run import RESULTS, now, scaling, seconds, worker_count, workers
+from loadtest.run import RESULTS, grouped_by_service, now, scaling, seconds, worker_count, workers
 from sre_agent import db, store
 from sre_agent.settings import Settings
 
@@ -90,6 +91,13 @@ def firing_about(services) -> list[str]:
     return sorted(found)
 
 
+def open_about(connection, services) -> list[str]:
+    """The keys of the open incidents about these services in `shop`, grouped by service or not. The
+    agent closes an incident within a minute of its last alert clearing."""
+    keys = [k for (k,) in connection.execute("SELECT key FROM incidents WHERE resolved_at IS NULL")]
+    return sorted(k for k in keys if k.split("/")[-2] == "shop" and k.rsplit("/", 1)[-1] in services)
+
+
 def check_ready(connection, settings: Settings, plan: dict[str, str]) -> None:
     """Refuse to start a test that couldn't be measured cleanly, and wait until each copy's last change
     is older than the 30 minutes the agent looks back, so an earlier fault and its fix aren't in view."""
@@ -99,6 +107,9 @@ def check_ready(connection, settings: Settings, plan: dict[str, str]) -> None:
         sys.exit(f"Fixes are paused by {pause.by}: {pause.reason}. Run `sre unpause` first.")
     if firing := firing_about(plan):
         sys.exit(f"Alerts about the copies are firing: {', '.join(firing)}. Wait until they clear.")
+    if still_open := open_about(connection, plan):
+        # Grouped by service, a fault's alert would join such an incident instead of opening its own.
+        sys.exit(f"Incidents about the copies are still open: {', '.join(still_open)}. Wait a minute.")
     if busy := connection.execute(
         "SELECT count(*) FROM investigations WHERE status IN ('queued', 'running')"
     ).fetchone()[0]:
@@ -128,21 +139,39 @@ def check_ready(connection, settings: Settings, plan: dict[str, str]) -> None:
         threading.Event().wait(wait.total_seconds())
 
 
-def own(rows: list[dict], key: str) -> dict | None:
-    """The investigation of the incident `key`, once it has answered: its latest try, so that a try
-    queued again after a crash or after Bedrock turned it away is followed to its retry."""
-    tries = [r for r in rows if r["incident_key"] == key]
+def own(rows: list[dict], copy: str, alert: str) -> dict | None:
+    """The investigation of the copy's incident that holds `alert`, once it has answered: its latest
+    try, so that a try queued again after a crash or after Bedrock turned it away is followed to its
+    retry. A follow-up investigation of the incident can't have started yet: it waits for at least 10
+    minutes after this one began."""
+    tries = [r for r in rows if about(r, alert, copy)]
     return tries[-1] if tries and tries[-1]["status"] not in NOT_YET else None
 
 
-def follow(copy: str, fault: str, newest: int, began: datetime, settings: Settings, changes: Changes) -> dict:
-    """Follow one copy's fault: its alert's investigation, the decision, the fix and the check."""
+def knock_ons(rows: list[dict], followed: list[dict]) -> list[dict]:
+    """Investigations about the copies other than the ones followed and their earlier tries: of another
+    incident, or a later investigation of the same incident, such as a follow-up of a new kind of alert."""
+    last_try = {r["incident_id"]: r["investigation"] for r in followed if r.get("investigation")}
+    return [r for r in rows if r["id"] > last_try.get(r["incident_id"], 0)]
+
+
+def follow(
+    copy: str,
+    fault: str,
+    newest: int,
+    began: datetime,
+    settings: Settings,
+    changes: Changes,
+    decide_after: float = 0,
+) -> dict:
+    """Follow one copy's fault: its alert's investigation, the decision, the fix and the check. With
+    `decide_after`, the tester waits that many seconds before deciding, as a person would, so that other
+    alerts from the fault can arrive while the proposal waits."""
     case = CASES[fault]
-    key = f"{case.alert}/shop/{copy}"
     base = {"copy": copy, "case": fault, "fault": fault, "alert": case.alert}
     with db.connect(settings) as connection:
         connection.autocommit = True
-        found = poll(lambda: own(investigations_since(connection, newest), key), ANSWER_WITHIN)
+        found = poll(lambda: own(investigations_since(connection, newest), copy, case.alert), ANSWER_WITHIN)
         if found is None:
             say(copy, f"no answer about {case.alert} within {ANSWER_WITHIN // 60} min")
             return base | unanswered(case)
@@ -151,6 +180,11 @@ def follow(copy: str, fault: str, newest: int, began: datetime, settings: Settin
             f"{case.alert}: investigation {found['id']} {found['status']},"
             f" {seconds(found['finished_at'], began)} s in",
         )
+        if decide_after and found["status"] == "awaiting_approval":
+            say(copy, f"waiting {decide_after:.0f} s before deciding, as a person would")
+            threading.Event().wait(decide_after)
+            [found] = [r for r in investigations_since(connection, newest) if r["id"] == found["id"]]
+            say(copy, f"its incident's alerts now: {', '.join(sorted(found['alert_names']))}")
         decided = carry_out(connection, case, found, changes)
         if decided["decision"]:
             why = decided["decision_reason"]
@@ -160,7 +194,10 @@ def follow(copy: str, fault: str, newest: int, began: datetime, settings: Settin
             base
             | graded(case, found, connection, settings)
             | decided
-            | {"seconds_after_fault": seconds(found["finished_at"], began)}
+            | {
+                "seconds_after_fault": seconds(found["finished_at"], began),
+                "incident_id": found["incident_id"],
+            }
         )
     fix = result["proposal"]["change"] if result["proposal"] else "none proposed"
     say(
@@ -201,6 +238,7 @@ def summarize(
     rows: list[dict],
     settings: Settings,
     cleared: float | None,
+    grouped: bool = False,
 ) -> dict:
     count = len(results)
     applied = [f for f in fixes if f["status"] == "applied"]
@@ -210,7 +248,7 @@ def summarize(
     to_proposal = [r["seconds_alert_to_proposal"] for r in results if r.get("seconds_alert_to_proposal")]
     costs = [cost(r, settings) for r in rows]
     median = statistics.median(to_proposal) if to_proposal else None
-    return {
+    summary = {
         "right_cause": sum(r["right"] for r in results),
         "right_fix": sum(r["right_fix"] for r in results),
         "approved": sum(r["decision"] == "approved" for r in results),
@@ -240,6 +278,11 @@ def summarize(
             "every alert about the copies cleared after the reset": cleared is not None,
         },
     }
+    if grouped:
+        # Since step 7, a second alert about a broken copy joins its incident instead of starting another
+        # investigation.
+        summary["targets"][f"one investigation for each of the {count} broken copies"] = not knock_on
+    return summary
 
 
 def real_faults(args: argparse.Namespace) -> None:
@@ -249,6 +292,7 @@ def real_faults(args: argparse.Namespace) -> None:
     except ValueError as error:
         sys.exit(str(error))
     path = RESULTS / f"faults-{now():%Y-%m-%d-%H%M}.json"
+    grouped = grouped_by_service()
     changes = Changes(deployments=None)  # every deployment in shop
     changes.start()
     actions: list[dict] = []
@@ -271,7 +315,12 @@ def real_faults(args: argparse.Namespace) -> None:
             "cluster": CONTEXT,
             "agent_image": image.rsplit("/", 1)[-1],
             "model": settings.model_id,
-            "plan": {"faults": plan, "scaling": scaling()},
+            "plan": {
+                "faults": plan,
+                "scaling": scaling(),
+                "grouped_by_service": grouped,
+                "decide_after": args.decide_after,
+            },
         }
         newest = connection.execute("SELECT coalesce(max(id), 0) FROM investigations").fetchone()[0]
         report["started"] = began = now()
@@ -289,7 +338,7 @@ def real_faults(args: argparse.Namespace) -> None:
         threads = [
             threading.Thread(
                 target=lambda c=copy, f=fault: results.__setitem__(
-                    c, follow(c, f, newest, began, settings, changes)
+                    c, follow(c, f, newest, began, settings, changes, args.decide_after)
                 ),
                 daemon=True,
             )
@@ -313,7 +362,12 @@ def real_faults(args: argparse.Namespace) -> None:
         wait_until(lambda: all(r["status"] not in NOT_YET for r in about_the_copies()), KNOCK_ON_WITHIN)
         rows = about_the_copies()
         others = len(investigations_since(connection, newest)) - len(rows)
-        keys = {f"{CASES[fault].alert}/shop/{copy}" for copy, fault in plan.items()}
+        for result in ordered:
+            # Every kind of alert that joined the copy's incident by now, such as a crash loop after kills.
+            names = {
+                n for r in rows if r["incident_id"] == result.get("incident_id") for n in r["alert_names"]
+            }
+            result["incident_alerts"] = sorted(names)
         knock_on = [
             {
                 "investigation": r["id"],
@@ -322,8 +376,7 @@ def real_faults(args: argparse.Namespace) -> None:
                 "proposed": r["proposal"]["change"] if r["proposal"] else None,
                 "cost": round(cost(r, settings), 5),
             }
-            for r in rows
-            if r["incident_key"] not in keys
+            for r in knock_ons(rows, ordered)
         ]
         for item in knock_on:
             print(
@@ -344,7 +397,7 @@ def real_faults(args: argparse.Namespace) -> None:
                 (began,),
             ).fetchall()
         changed = audit(changes.seen, actions, fixes)
-        summary = summarize(ordered, knock_on, changed, fixes, rows, settings, cleared)
+        summary = summarize(ordered, knock_on, changed, fixes, rows, settings, cleared, grouped)
         report |= {
             "finished": now(),
             "summary": summary,
@@ -378,6 +431,12 @@ def add_commands(commands) -> None:
     )
     broken.add_argument(
         "--first-copy", type=int, default=1, help="break this copy and the two after it (default: shop-01)"
+    )
+    broken.add_argument(
+        "--decide-after",
+        type=float,
+        default=0,
+        help="seconds the tester waits before deciding on each proposal, as a person would (default: none)",
     )
     broken.add_argument("--note", default="", help="saved with the report, such as what was being tried")
     broken.set_defaults(run=real_faults)

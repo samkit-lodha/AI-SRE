@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -161,6 +162,56 @@ def test_extra_first_checks_dont_use_up_the_models_tool_calls(fake_tools):
     result = agent.Agent(model, None, 1, 60).investigate(latency)
     assert len(result.calls) == len(agent.first_calls(latency)) + 1
     assert model.forced == [None, agent.SUBMIT]
+
+
+class Listening(ScriptedModel):
+    """Also keeps the first message it was sent."""
+
+    def reply(self, system, messages, tools, must_use=None):
+        self.first = getattr(self, "first", None) or messages[0]["content"][0]["text"]
+        return super().reply(system, messages, tools, must_use)
+
+
+def pod_alert(name: str) -> Alert:
+    labels = {"alertname": name, "namespace": "shop", "pod": "shop-1", "container": "shop", "service": "ksm"}
+    return Alert(f"f-{name}", labels, {"summary": f"{name} summary"}, datetime(2026, 1, 1, tzinfo=UTC))
+
+
+def test_several_alerts_about_a_service_are_read_together_with_each_kinds_first_checks_once(fake_tools):
+    others = [pod_alert("ContainerOOMKilled"), pod_alert("PodCrashLooping"), pod_alert("ContainerOOMKilled")]
+    model = Listening([("get_logs", {"minutes": 1})], [(agent.SUBMIT, GOOD)])
+    result = agent.Agent(model, None, 1, 60).investigate(ALERT, others=others)
+
+    assert "These 4 alerts about shop are firing together" in model.first
+    assert all(name in model.first for name in ("HighErrorRate", "ContainerOOMKilled", "PodCrashLooping"))
+    expected = agent.first_calls(ALERT, others)
+    assert (
+        expected
+        == agent.FIRST_CALLS
+        + agent.FIRST_CALLS_FOR["ContainerOOMKilled"]
+        + (agent.FIRST_CALLS_FOR["PodCrashLooping"])
+    )
+    # The extra first checks don't use up the model's one tool call.
+    assert [(c.tool, c.arguments) for c in result.calls[: len(expected)]] == [
+        (name, {"service": "shop"} | extra) for name, extra in expected
+    ]
+    assert len(result.calls) == len(expected) + 1
+    assert model.forced == [None, agent.SUBMIT]
+
+
+def test_one_alert_is_shown_exactly_as_before(fake_tools):
+    model = Listening([(agent.SUBMIT, GOOD)])
+    agent.Agent(model, None, 12, 60).investigate(ALERT)
+    assert f"Alert:\n{json.dumps(ALERT.describe(), indent=1)}" in model.first
+    assert "firing together" not in model.first
+
+
+def test_a_paused_investigation_of_several_alerts_carries_on(fake_tools):
+    saver = InMemorySaver(serde=agent.SERIALIZER)
+    paused = pausing_agent(saver).investigate(ALERT, "t1", others=[pod_alert("PodCrashLooping")])
+    assert paused.waiting
+    decision = {"decision": "approved", "by": "sam", "reason": None}
+    assert pausing_agent(saver).resume("t1", decision).decision == decision
 
 
 def test_a_repeated_call_points_to_the_first_result(fake_tools):

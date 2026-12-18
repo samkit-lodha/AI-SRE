@@ -67,7 +67,11 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
     if row is None:
         sys.exit(f"There is no investigation {investigation_id}")
     print(f"\nInvestigation {row['id']}: {row['alert']}, {row['status'].upper()}")
-    grouped = f", {row['alerts']} alerts grouped in this incident" if row["alerts"] > 1 else ""
+    grouped = (
+        f", {row['alerts']} alerts grouped in this incident: {', '.join(row['alert_names'])}"
+        if row["alerts"] > 1
+        else ""
+    )
     print(f"Severity: {row['severity']}{grouped}")
     if row["error"]:
         print(row["error"])
@@ -381,9 +385,17 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             checkpointer=saved,
             recall=memory.Memory(TitanEmbedder(settings.embedding_model_id), connection),
         )
-        incident, _ = store.open_incident(connection, alert)
+        others = [
+            other
+            for other in firing
+            if settings.group_by_service and other is not alert and other.service == alert.service
+        ]
+        incident, _ = store.open_incident(connection, alert, settings.group_by_service)
+        for other in others:
+            store.open_incident(connection, other, settings.group_by_service)
         investigation = store.start_manual(connection, incident, model.model_id)
-        print(f"Incident {incident}, investigation {investigation}: {alert.name} on {alert.service}")
+        also = f", with {len(others)} more alert(s) about it" if others else ""
+        print(f"Incident {incident}, investigation {investigation}: {alert.name} on {alert.service}{also}")
 
         def on_call(call: ToolCall) -> None:
             store.save_call(connection, investigation, call)
@@ -391,7 +403,7 @@ def run_investigation(settings: Settings, name: str | None) -> None:
 
         try:
             # A paused investigation is carried on by the agent in the cluster, once decided.
-            result = agent.investigate(alert, store.thread(investigation), on_call)
+            result = agent.investigate(alert, store.thread(investigation), on_call, others=others)
         except BaseException as error:
             store.record_requests(connection, investigation, model.requests, model.throttled)
             store.fail(connection, investigation, f"{type(error).__name__}: {error}")

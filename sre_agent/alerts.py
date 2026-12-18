@@ -31,8 +31,13 @@ class Alert:
 
     @property
     def problem(self) -> str:
-        """Alerts with the same problem belong to one incident, for example one alert per pod."""
+        """One kind of alert on one service, for example one alert per pod."""
         return f"{self.name}/{self.labels['namespace']}/{self.service}"
+
+    def incident_key(self, by_service: bool = True) -> str:
+        """The open incident this alert joins. By service, every alert about a service is one incident,
+        whatever its kind. Otherwise each kind of alert on a service is an incident of its own."""
+        return f"{self.labels['namespace']}/{self.service}" if by_service else self.problem
 
     @property
     def severity(self) -> str:

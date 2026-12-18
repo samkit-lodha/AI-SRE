@@ -226,9 +226,9 @@ class StopsMidway(FakeAgent):
         super().__init__(*outcomes)
         self.stopping = stopping
 
-    def investigate(self, alert, thread, on_call):
+    def investigate(self, alert, thread, on_call, others=()):
         self.stopping.set()
-        return super().investigate(alert, thread, on_call)
+        return super().investigate(alert, thread, on_call, others)
 
 
 def test_a_worker_told_to_stop_finishes_its_investigation_and_takes_no_more(
@@ -316,7 +316,9 @@ def test_the_agent_s_housekeeping_takes_back_work_whose_worker_is_gone(connectio
     live.close()
 
 
-@pytest.mark.parametrize("failing", ["UPDATE investigations SET status = 'running'", "SELECT fingerprint"])
+@pytest.mark.parametrize(
+    "failing", ["SELECT id, fingerprint", "UPDATE investigations SET status = 'running'"]
+)
 def test_a_claim_that_fails_lets_go_of_its_lock(connection, settings, failing, monkeypatch):
     """If anything goes wrong after the investigation's lock is taken, the lock isn't left behind."""
     queue_alerts(connection, 1)

@@ -154,7 +154,7 @@ ROLLBACK = {
 
 def proposed(connection, symptom: str | None, name="HighErrorRate", fingerprint="f1") -> int:
     """An investigation that described its incident as `symptom` and proposed ROLLBACK."""
-    store.receive(connection, alert(name, fingerprint=fingerprint))
+    store.receive(connection, alert(name, fingerprint=fingerprint), by_service=False)  # one per kind
     job = store.take_job(connection, "m", 20)
     found = recollection(symptom) if symptom else None
     store.finish(

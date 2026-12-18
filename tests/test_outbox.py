@@ -241,7 +241,7 @@ DONE = Investigation(INCONCLUSIVE, [], [], 5, 1, 0.1)
 
 def test_a_message_brings_the_most_urgent_work_not_the_one_it_names(connection, settings):
     store.receive(connection, parse(payload("f1", alertname="HighLatency", severity="warning")))
-    store.receive(connection, parse(payload("f2", severity="critical")))
+    store.receive(connection, parse(payload("f2", severity="critical", service="cart")))
     fake = FakeSqs()
     queue = outbox.SqsQueue(URL, fake)
     agent = FakeAgent(DONE)

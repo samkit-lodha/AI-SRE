@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Caps model spending if alerts come in a flood. The rest wait in the queue. At about 0.2 US cents an
     # investigation, 100 an hour costs at most about 20 cents an hour (decision 35).
     max_investigations_per_hour: int = 100
+    # One incident, and one investigation, per broken service, whatever kinds of alert it sets off
+    # (docs/scale.md, step 7). Off, each kind of alert on a service is an incident of its own, as before
+    # step 7: the load test uses that to make one investigation per alert. Only the agent's pod reads it.
+    group_by_service: bool = True
     # The name this worker records on the investigations it takes: its pod's name, given by Kubernetes
     # (worker.yaml). It shows which worker ran what, and lets the load test stop the one that is busy.
     worker_name: str | None = None
