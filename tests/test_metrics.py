@@ -260,8 +260,9 @@ def test_the_agent_ignores_alerts_about_itself_even_if_sent_to_it(connection, se
     assert connection.execute("SELECT count(*) FROM incidents").fetchone()[0] == 0
 
 
-def test_every_number_the_alerts_and_the_dashboard_use_exists(connection, settings):
-    """A misspelt metric would leave an alert silent, or a panel empty, without any error."""
+def test_every_number_the_alerts_the_dashboard_and_keda_use_exists(connection, settings):
+    """A misspelt metric would leave an alert silent, a panel empty, or the workers unscaled, without any
+    error."""
     url = "https://sqs.ap-southeast-2.amazonaws.com/111122223333/q"  # AWS's example account number
     ours = {re.sub(r"\{.*", "", name) for name in render(connection, settings, queue_url=url)}
     ours |= {re.sub(r"_(bucket|sum|count)$", "", name) for name in ours}
@@ -270,6 +271,8 @@ def test_every_number_the_alerts_and_the_dashboard_use_exists(connection, settin
     panels = json.loads(dashboard["data"]["ai-sre-bursts.json"])["panels"]
     queries = [rule["expr"] for rule in rules()]
     queries += [target["expr"] for panel in panels for target in panel["targets"]]
+    scaling = yaml.safe_load((DEPLOY / "agent" / "scaling.yaml").read_text())
+    queries += [trigger["metadata"]["query"] for trigger in scaling["spec"]["triggers"]]
     for query in queries:
         for name in re.findall(r"\b(sre_[a-z_]+|kube_[a-z_]+|up|ALERTS)\b", query):
             assert name in ours or name in others, (name, query)

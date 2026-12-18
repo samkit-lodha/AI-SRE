@@ -844,6 +844,7 @@ stateDiagram-v2
 - **Nothing waits forever.** Undecided proposals expire after 30 minutes, and are cancelled as soon as their alert clears. Queued work whose alert has cleared is skipped.
 - **Each fix is handled once.** The fixer writes a row for a fix before sending anything, and the database allows only one per approval.
 - **Crashes don't lose work.** An investigation interrupted by a crash is found within a minute and retried once. While a worker runs an investigation, its database connection holds a lock on it, and the lock ends when the connection does. So the agent's once-a-minute clean-up can tell abandoned work from work a worker is still running. This made it safe to run several workers at once (Phase 4, steps 2 and 3; [Handling alert storms](scale.md), sections 16 and 17).
+- **More workers when alerts pile up.** Since Phase 4, step 5, KEDA sets how many workers run: one while it's quiet, up to four while work waits, and back to one 5 minutes after the work is done. In a burst of 40 alerts on the Mac, four were running 34 seconds after the first alert, and all 40 were answered within 84 seconds. With one worker crashed and another stopped in the middle, nothing was lost or answered twice. If KEDA can't see how much work there is, it keeps the workers it has, and at least two ([Handling alert storms](scale.md), section 19).
 - **The queue is the database.** A proper queue service (SQS) and automatic scaling arrive with AWS in Phases 3 and 4. Decision 12 explains the choice.
 
 ---
@@ -1290,7 +1291,7 @@ Being clear about limits is part of the design.
 | Two alerts with one cause, such as out of memory and the crash loop it causes, become two incidents | Two proposals for one problem. The fixer's 10-minute rule refuses the second | Later |
 | A fix that doesn't work is handed to a person, never undone automatically | Recovery waits for someone | By design, until test results support more |
 | Logs of deleted pods are lost | Evidence can disappear after a rollback | Later |
-| One worker | An alert burst queues up | Phase 4: KEDA adds workers as the queue grows, with load tests |
+| One worker | An alert burst queues up | Phase 4: KEDA adds workers as work waits. Done on the Mac at step 5 (1 to 4 workers); on EKS at step 11 |
 
 The road ahead:
 

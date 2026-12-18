@@ -61,6 +61,12 @@ WORKERS = ("sre-agent", "sre-worker")
 SLACK = timedelta(seconds=1)
 # What a worker's investigation shows once Bedrock turned it away and it went back in the queue.
 REQUEUED = "throttled"
+# With KEDA setting how many workers run (step 5), the targets of docs/scale.md, section 6: a second worker
+# within a minute of the first alert, and back to one within 10 minutes of the work running out. After
+# the last answer, the burst follows the workers until they are back to the fewest, or this long.
+SECOND_WORKER_WITHIN = 60
+BACK_TO_FEWEST_WITHIN = 600
+FOLLOW_SCALE_DOWN_MINUTES = 12
 
 
 @dataclass(frozen=True)
@@ -213,7 +219,8 @@ def unfinished(rows: list[dict], keys: list[str]) -> int:
 
 def workers() -> dict[str, int]:
     """The ready pods of each program that runs investigations. Until the worker has a deployment of
-    its own (step 3 of docs/scale.md), it is a thread of the agent: one."""
+    its own (step 3 of docs/scale.md), it is a thread of the agent: one. A pod that is stopping isn't
+    counted."""
     found = json.loads(kubectl("get", "deployments", "-n", "sre", "-o", "json"))["items"]
     return {
         d["metadata"]["name"]: d["status"].get("readyReplicas", 0)
@@ -294,6 +301,52 @@ def interrupted(disruptions: list[dict], rows: list[dict]) -> list[dict]:
             }
         )
     return found
+
+
+def scaling() -> dict | None:
+    """KEDA's rule for the workers (deploy/local/agent/scaling.yaml): the fewest and the most it runs.
+    None if there is no rule, as before step 5, or no KEDA."""
+    try:
+        found = json.loads(kubectl("get", "scaledobject", "sre-worker", "-n", "sre", "-o", "json"))
+    except SystemExit:  # kubectl's failures arrive as SystemExit: not found, or no such kind
+        return None
+    return {"fewest": found["spec"].get("minReplicaCount", 0), "most": found["spec"].get("maxReplicaCount")}
+
+
+def scaling_times(timeline: list[dict], first_sent: datetime | None, last_done: datetime | None) -> dict:
+    """When KEDA scaled: seconds from the first alert to a second worker being ready, and from the work
+    running out (the last answer) to the workers being back to the fewest. None for what wasn't seen."""
+    up = next((m["at"] for m in timeline if worker_count(m["workers"]) >= 2), None)
+    fewest = min((worker_count(m["workers"]) for m in timeline), default=None)
+    down = next(
+        (
+            m["at"]
+            for m in timeline
+            if last_done and m["at"] >= last_done and worker_count(m["workers"]) <= (fewest or 1)
+        ),
+        None,
+    )
+    return {
+        "seconds_to_second_worker": seconds(up, first_sent),
+        "seconds_work_done_to_fewest_workers": seconds(down, last_done),
+    }
+
+
+def follow_scale_down(timeline: list[dict], began: datetime, fewest: int, minutes: float) -> None:
+    """After the burst, note the workers until KEDA has them back to the fewest, or the time is up."""
+    deadline, shown = time.monotonic() + minutes * 60, 0.0
+    print(f"Following the workers until they're back to {fewest} (at most {minutes:.0f} min)", flush=True)
+    while True:
+        at = now()
+        moment = {"seconds": seconds(at, began), "at": at, "workers": workers(), "following": True}
+        timeline.append(moment)
+        count = worker_count(moment["workers"])
+        if time.monotonic() - shown >= 30 or count <= fewest:
+            shown = time.monotonic()
+            print(f"  {moment['seconds']:>6.0f} s  workers {count}", flush=True)
+        if count <= fewest or time.monotonic() > deadline:
+            return
+        time.sleep(5)
 
 
 def worker_count(ready: dict[str, int]) -> int:
@@ -382,6 +435,7 @@ def summarize(
     settings: Settings,
     disruptions: list[dict] = (),
     requested: list[str] = (),
+    scaled_by_keda: bool = False,
 ) -> tuple[list[dict], dict]:
     """One line per alert of the burst, and the totals checked against the targets of docs/scale.md."""
     by_key = defaultdict(list)
@@ -443,6 +497,7 @@ def summarize(
     )
     disrupted = interrupted(list(disruptions), rows)
     counts = [worker_count(moment["workers"]) for moment in timeline]
+    scaled = scaling_times(timeline, first_sent, last_done) if scaled_by_keda else {}
     summary = {
         "alerts": len(burst),
         "incidents": sum(a["incidents"] for a in alerts),
@@ -474,6 +529,7 @@ def summarize(
         "interrupted": disrupted,
         "critical_left_waiting": waiting,
         "most_workers": max(counts, default=None),
+        **scaled,
         "deployments_changed": changed,
         "cost": round(total_cost, 4),
         "cost_per_alert": round(total_cost / len(burst), 5) if burst else None,
@@ -491,6 +547,13 @@ def summarize(
         "model cost per alert under 1 cent": summary["cost_per_alert"] is not None
         and summary["cost_per_alert"] < 0.01,
     }
+    if scaled_by_keda:
+        up, down = scaled["seconds_to_second_worker"], scaled["seconds_work_done_to_fewest_workers"]
+        summary["targets"] |= {
+            "a second worker within 60 s of the first alert": up is not None and up <= SECOND_WORKER_WITHIN,
+            "back to one worker within 10 minutes of the queue emptying": down is not None
+            and down <= BACK_TO_FEWEST_WITHIN,
+        }
     for item in disrupted:
         summary["targets"][EXPECTED[item["kind"]]] = item["as_expected"]
     for kind in set(requested) - {d["kind"] for d in disrupted}:
@@ -538,6 +601,12 @@ def burst(args: argparse.Namespace) -> None:
     planned = plan(pods, args.seconds, args.seed)
     keys = [p.key for p in planned]
     path = RESULTS / f"loadtest-{now():%Y-%m-%d-%H%M}.json"
+    scaled = scaling()
+    if scaled and (running := worker_count(workers())) != scaled["fewest"]:
+        sys.exit(
+            f"KEDA has {running} worker(s) running, not {scaled['fewest']}: wait until it's back to the"
+            " fewest, so the scaling can be measured from the start."
+        )
     image = kubectl(
         "get", "deployment/sre-agent", "-n", "sre", "-o", "jsonpath={.spec.template.spec.containers[0].image}"
     )
@@ -554,6 +623,7 @@ def burst(args: argparse.Namespace) -> None:
             "fire_minutes": args.fire_minutes,
             "seed": args.seed,
             "sent_twice": True,
+            "scaling": scaled,
         },
     }
     with db.connect(settings) as connection:
@@ -579,7 +649,8 @@ def burst(args: argparse.Namespace) -> None:
         while True:
             rows = read(connection, after, keys)
             left = unfinished(rows, keys)
-            moment = {"seconds": seconds(now(), began), "workers": workers(), "unfinished": left}
+            at = now()
+            moment = {"seconds": seconds(at, began), "at": at, "workers": workers(), "unfinished": left}
             moment["queued"] = sum(r["status"] == "queued" for r in rows)
             moment["running"] = sum(r["status"] == "running" for r in rows)
             timeline.append(moment)
@@ -607,6 +678,8 @@ def burst(args: argparse.Namespace) -> None:
         end(settings, planned, sent)
         if sender.error:
             raise sender.error
+        if scaled and not unfinished(rows, keys):
+            follow_scale_down(timeline, began, scaled["fewest"], args.follow_scale_down_minutes)
         after_generations = copies.generations()
         changed = {
             name: [before.get(name), generation]
@@ -614,7 +687,15 @@ def burst(args: argparse.Namespace) -> None:
             if before.get(name) != generation
         }
         alerts, summary = summarize(
-            planned, sent, rows, changed, timeline, settings, disruptions, list(report["plan"]["disruptions"])
+            planned,
+            sent,
+            rows,
+            changed,
+            timeline,
+            settings,
+            disruptions,
+            list(report["plan"]["disruptions"]),
+            scaled_by_keda=scaled is not None,
         )
         later = notifications(settings)
         summary["webhook_notifications"] = (
@@ -677,6 +758,13 @@ def main() -> None:
     )
     sent.add_argument("--seed", type=int, default=4, help="for the order of the alerts")
     sent.add_argument("--note", default="", help="saved with the report, such as what was being tried")
+    sent.add_argument(
+        "--follow-scale-down-minutes",
+        type=float,
+        default=FOLLOW_SCALE_DOWN_MINUTES,
+        help="with KEDA: after the last answer, follow the workers this long at most, until they're back to"
+        " the fewest",
+    )
     sent.add_argument(
         "--crash-worker-at", type=float, metavar="SECONDS", help="kill a busy worker at once (kind only)"
     )

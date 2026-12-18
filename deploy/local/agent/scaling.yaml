@@ -1,0 +1,44 @@
+# How many workers run: KEDA sets it from the work ready for them (docs/scale.md, section 4 and step 5;
+# decision 36). The agent's pod publishes that number, `sre_work_ready`, worked out from Postgres: the
+# investigations waiting that the hourly cap lets start, plus those running, plus decisions waiting to be
+# carried on (sre_agent/metrics.py). Prometheus reads it every 10 seconds, and KEDA asks Prometheus.
+#
+# KEDA turns this into a HorizontalPodAutoscaler for sre-worker, `keda-hpa-sre-worker`, which Kubernetes
+# checks every 15 seconds. So a burst is seen within about 25 seconds.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: sre-worker
+  namespace: sre
+spec:
+  scaleTargetRef:
+    name: sre-worker
+  # One is always ready, so a single alert is as fast as with one worker.
+  minReplicaCount: 1
+  # Four stay about 20% under the model's 100 requests a minute: one worker sends about 20 (section 2).
+  maxReplicaCount: 4
+  # If the number can't be read more than 3 times in a row, keep the workers there are, and at least 2:
+  # a burst may be going on unseen. Prometheus down or the agent's pod down both count, since an empty
+  # answer is treated as a failure below. Work already queued still gets done.
+  fallback:
+    failureThreshold: 3
+    replicas: 2
+    behavior: currentReplicasIfHigher
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # Back down only after 5 minutes with less work, so the workers don't go and come back between
+        # waves of alerts. A worker told to stop finishes its investigation first (worker.yaml).
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+        # The largest, because each copy of the agent reports the same total (dashboard.yaml).
+        query: max(sre_work_ready{namespace="sre", job="sre-agent"})
+        # Two items of work for each worker: 8 ready means 4 workers.
+        threshold: "2"
+        # No answer at all means the number is missing, not that there's no work: count it as a failure,
+        # so the fallback above applies.
+        ignoreNullValues: "false"

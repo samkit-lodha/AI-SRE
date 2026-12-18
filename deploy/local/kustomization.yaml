@@ -1,8 +1,9 @@
 # The programs that run on both clusters: the sample app, its traffic and alerts, the agent, its workers
-# and the fixer with their identities, the objects through which people decide on fixes, and the agent's
-# own monitoring: its metrics, dashboard and alerts, and the stand-in inbox those alerts go to. Locally,
-# `make shop` and `make agent` apply these same files one by one, plus postgres.yaml. On AWS,
-# deploy/aws/kubernetes builds on this list and changes only what differs.
+# and the fixer with their identities, the rule by which KEDA sets how many workers run, the objects
+# through which people decide on fixes, and the agent's own monitoring: its metrics, dashboard and
+# alerts, and the stand-in inbox those alerts go to. Locally, `make shop` and `make agent` apply these
+# same files one by one, plus postgres.yaml. On AWS, deploy/aws/kubernetes builds on this list and
+# changes only what differs.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -14,6 +15,7 @@ resources:
   - agent/approvals.yaml
   - agent/agent.yaml
   - agent/worker.yaml
+  - agent/scaling.yaml
   - agent/fixer.yaml
   - agent/monitor.yaml
   - agent/agent-alerts.yaml

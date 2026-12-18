@@ -2,6 +2,41 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-17: Phase 4, step 5: KEDA on the Mac
+
+KEDA now sets how many workers run, from the work the agent publishes: one while it's quiet, up to four while work waits.
+
+**What changed**
+
+- **`make keda`** installs KEDA 2.21.2 with Helm, at a version fixed in the `Makefile`, with smaller memory limits for the Mac (`deploy/local/keda-values.yaml`). `make up` runs it before the agent, and `make agent` stops if it's missing.
+- **The scaling rule** (`deploy/local/agent/scaling.yaml`): 1 to 4 workers, 2 items of work ready for each, read from Prometheus as `max(sre_work_ready)`. Down only after 5 minutes. A missing number counts as a failed read, and after more than 3 in a row KEDA keeps the workers there are, and at least 2 (decision 41).
+- **Not on EKS yet:** the EKS files take the rule out until step 11.
+- **The load test** checks that KEDA has the fewest workers running before it starts, times the second worker, and follows the workers back down after the burst. With KEDA it checks two more targets: a second worker within 60 s, and back to one within 10 minutes.
+- **Docs:** `docs/scale.md` (section 19), decision 41, decision 36's status, notes in the guide, the local setup and `docs/aws.md`.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 459 pass, 8 new: the rule is the plan's, it reads the agent's own Prometheus, a missing number falls back and never scales down, nothing else sets the worker count, KEDA is installed at a fixed version before the agent, the rule runs on the Mac and not yet on EKS, and the scaling times in the load test |
+| `ruff check`, `ruff format --check` | Clean |
+| The EKS files | `kubectl kustomize` renders one `ScaledObject` for the Mac, none for EKS |
+| `make keda`, `make agent` | KEDA's three pods running. The rule ready, and the HPA it made reading "0/2 (avg)", 1 to 4 |
+| Burst of 40 (`loadtest-2026-12-17-1959`) | From one worker to four 34 s after the first alert. 40 of 40 within 84 s, none lost or twice. Back to one 305 s after the last answer. All 10 targets met. 4.6 cents |
+| The same burst, a worker crashed at 43 s and one stopped at 55 s (`loadtest-2026-12-17-2035`) | 40 of 40 within 95 s, none lost or twice. The crashed worker's investigation was taken back by the agent's housekeeping 49 s after the crash and answered by its retry. The stopped worker finished its investigation 6 s after the signal. All 12 targets met. 5.3 cents |
+| The agent's pod stopped, to hide the number | KEDA's first failed read 21 s later, its fallback 51 s later: 2 workers. `AgentNotReporting` reached the inbox. Back to normal once the pod returned, and to one worker 5 minutes after |
+
+**Failures and surprises**
+
+- **The HPA decides every 15 seconds, not KEDA's 10.** KEDA's own interval only decides between no workers and one. Kubernetes' timer can't be changed on EKS, so it stays at 15 on both.
+- **KEDA's default reads a missing number as 0,** which would mean no work. Changed, so a missing number counts as a failure and the fallback applies.
+- **KEDA 2.21 is tested with Kubernetes 1.34 to 1.36, and both clusters run 1.37.** It worked in every test here. Step 11 checks again.
+- **New workers take work before Kubernetes counts them ready,** up to 5 s earlier. The target counts ready workers, so it's the stricter measure.
+- **The hourly cap held the second burst back by half an hour.** 77 investigations had started in the hour, 13 of them tries turned away by Bedrock in step 4's drill, which cost nothing. Raised as a choice.
+- **The crash cost the burst its last 12 seconds or so.** The crashed work waits for the agent's once-a-minute housekeeping (step 3): 49 s here, and its retry was the last answer.
+- **The operator restarted once just after installing,** by design, after making its certificates.
+- **A watch script for the fallback test broke on an f-string quote.** The cluster's events and KEDA's log had the times anyway.
+
 ## 2026-12-17: Phase 4, step 4: watching the agent itself
 
 The agent now publishes its numbers, Grafana has a dashboard for alert bursts, and six alerts about the agent go to people, never to the agent.

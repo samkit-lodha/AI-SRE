@@ -695,7 +695,9 @@ The code is in `sre_agent/outbox.py`, the Terraform in `deploy/aws/platform/queu
 
 ### Why a queue, and why not only a queue
 
-Until now the worker asked the database for queued work every 2 seconds (decision 12). That works for one worker on one laptop. With several workers, every one of them would ask every 2 seconds, and nothing outside the database could tell how much work is waiting. SQS fixes both: workers wait on the queue and wake as soon as there is work, and in Phase 4 KEDA will add workers when the queue grows.
+Until now the worker asked the database for queued work every 2 seconds (decision 12). That works for one worker on one laptop. With several workers, every one of them would ask every 2 seconds, and nothing outside the database could tell how much work is waiting. SQS fixes both: workers wait on the queue and wake as soon as there is work, and in Phase 4 KEDA adds workers while work waits.
+
+> **Changed in Phase 4.** KEDA doesn't watch the queue's length after all: a worker deletes its message as soon as it takes the work, so the queue can't show work that is running. KEDA counts the work in the database instead, through Prometheus, the same way on the Mac and on EKS (decision 36). It runs on the Mac since step 5, and comes to EKS at step 11 ([Handling alert storms](scale.md), section 19).
 
 But SQS can't be the only record. When an alert comes in, the incident and its investigation are saved in one database transaction, so neither can exist without the other. Sending a message to SQS can't join that transaction. If the agent saved the incident and then crashed before sending, the work would be lost; if it sent first and then failed to save, the message would point at nothing.
 
@@ -729,7 +731,7 @@ A few things to notice:
 
 - **The message is a doorbell, not the work.** It names an investigation, but the worker takes the most urgent one that is waiting, critical alerts first, as it always has. SQS doesn't keep messages in order, so taking "the one the message names" would let a minor alert go ahead of a critical one.
 - **The message is deleted as soon as the work is taken,** not when the investigation ends. From that moment the database records the work as running. An investigation takes minutes, far longer than the 30 seconds SQS hides a received message for.
-- **The relay runs on its own,** so new work reaches the queue while the worker is busy. In Phase 4 that is what lets KEDA see the queue grow and add workers.
+- **The relay runs on its own,** so new work reaches the queue while the worker is busy, and a free worker is woken at once.
 - **The relay marks the work as sent before it sends, not after.** SQS can hand a message to a waiting worker before the call that sent it has even returned. The first version kept the investigation locked until it had sent and marked it, and a worker passes over locked work, so that two workers never take the same one. Step 6's run on EKS caught this: the worker found nothing, deleted the message, and the investigation waited 61 seconds for the worker's own check. Marking first, in a statement of its own, unlocks the work before its message exists (decision 31).
 
 ### What can go wrong, and why it's harmless

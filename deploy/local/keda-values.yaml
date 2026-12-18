@@ -1,0 +1,30 @@
+# KEDA, which sets how many workers run (docs/scale.md, step 5). `make keda` installs it with Helm, at the
+# version fixed in the Makefile. Everything not set here is the chart's default.
+#
+# KEDA 2.21 is tested with Kubernetes 1.34 to 1.36. Both clusters run 1.37, one minor version newer: KEDA
+# tests each release against recent versions only, and a newer one isn't known to break it. The tests of
+# step 5 show it working here; the EKS session (step 11) checks again.
+resources:
+  # The chart's requests, which fit on the Mac's one node. Its memory limit of 1000Mi each is lowered:
+  # the node is already near its limits, and each part needs well under 100Mi.
+  operator:
+    requests:
+      cpu: 100m
+      memory: 100Mi
+    limits:
+      cpu: 1
+      memory: 512Mi
+  metricServer:
+    requests:
+      cpu: 100m
+      memory: 100Mi
+    limits:
+      cpu: 1
+      memory: 512Mi
+  webhooks:
+    requests:
+      cpu: 100m
+      memory: 100Mi
+    limits:
+      cpu: 1
+      memory: 512Mi

@@ -7,7 +7,16 @@ from pathlib import Path
 import yaml
 
 from loadtest import copies
-from loadtest.run import KINDS, busy_worker, critical_left_waiting, percentile, plan, summarize, unfinished
+from loadtest.run import (
+    KINDS,
+    busy_worker,
+    critical_left_waiting,
+    percentile,
+    plan,
+    scaling_times,
+    summarize,
+    unfinished,
+)
 from sre_agent.alerts import parse
 from sre_agent.settings import Settings
 
@@ -198,3 +207,39 @@ def test_a_disruption_picks_the_worker_whose_investigation_started_last():
     ]
     assert busy_worker(rows)["worker"] == "agent-b"
     assert busy_worker(rows[2:]) is None
+
+
+def moment(seconds: float, count: int) -> dict:
+    """What the burst notes every few seconds: here, only how many workers are ready."""
+    return {"seconds": seconds, "at": T0 + timedelta(seconds=seconds), "workers": {"sre-worker": count}}
+
+
+def test_the_scaling_is_timed_from_the_first_alert_and_from_the_work_running_out():
+    timeline = [moment(0, 1), moment(20, 1), moment(41, 2), moment(55, 4), moment(90, 4), moment(400, 3)]
+    timeline += [moment(420, 1), moment(430, 1)]
+    last_done = T0 + timedelta(seconds=95)
+    found = scaling_times(timeline, T0, last_done)
+    assert found == {"seconds_to_second_worker": 41, "seconds_work_done_to_fewest_workers": 325}
+    # Never scaled up, and never seen back to one: neither time is known.
+    assert scaling_times(timeline[:2], T0, last_done)["seconds_to_second_worker"] is None
+    assert scaling_times(timeline[:6], T0, last_done)["seconds_work_done_to_fewest_workers"] is None
+
+
+def test_with_keda_the_report_checks_the_scaling_targets():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    rows = [row(p.key, n, n, "inconclusive", finished=30) for n, p in enumerate(burst, 1)]
+    sent = {p.key: T0 for p in burst}
+    on_time = [moment(0, 1), moment(50, 2), moment(60, 4), moment(500, 1)]
+    _, summary = summarize(burst, sent, rows, {}, on_time, Settings(), scaled_by_keda=True)
+    assert summary["seconds_to_second_worker"] == 50 and summary["most_workers"] == 4
+    assert summary["targets"]["a second worker within 60 s of the first alert"]
+    assert summary["targets"]["back to one worker within 10 minutes of the queue emptying"]
+
+    late = [moment(0, 1), moment(75, 2), moment(700, 2), moment(800, 1)]
+    _, summary = summarize(burst, sent, rows, {}, late, Settings(), scaled_by_keda=True)
+    assert not summary["targets"]["a second worker within 60 s of the first alert"]
+    assert not summary["targets"]["back to one worker within 10 minutes of the queue emptying"]
+
+    # Without KEDA, as at steps 1 to 4, there are no scaling targets.
+    _, summary = summarize(burst, sent, rows, {}, late, Settings())
+    assert "a second worker within 60 s of the first alert" not in summary["targets"]

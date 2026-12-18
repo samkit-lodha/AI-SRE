@@ -7,6 +7,9 @@
 #   (Pod Identity). The workers call Bedrock with the key in the `bedrock` Secret, as on the Mac, while
 #   Bedrock is blocked in this account (decision 33).
 #
+# - No scaling rule yet: KEDA is installed on EKS at step 11 of Phase 4 (docs/scale.md), and until then
+#   EKS runs one worker, as Kubernetes starts it.
+#
 # deploy/aws/deploy.sh makes the `aws-platform` and `rds-ca` ConfigMaps these refer to, from Terraform's
 # outputs, and adds the registry's address to the images: it contains the account ID, so it isn't kept
 # in the repository.
@@ -15,6 +18,15 @@ kind: Kustomization
 resources:
   - ../../local
 patches:
+  - target:
+      kind: ScaledObject
+      name: sre-worker
+    patch: |-
+      $patch: delete
+      apiVersion: keda.sh/v1alpha1
+      kind: ScaledObject
+      metadata:
+        name: sre-worker
   - target:
       kind: Deployment
       name: sre-agent

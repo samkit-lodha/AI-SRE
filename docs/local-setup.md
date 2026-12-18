@@ -58,7 +58,7 @@ If it says `NOT_AUTHORIZED`, AWS hasn't enabled Bedrock for the account yet. Ope
 make up
 ```
 
-This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, installs monitoring, and deploys the sample app and the agent. The first run downloads several images and can take 10 minutes or more, or much longer on a slow connection. It is safe to run again if a download fails.
+This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, installs monitoring and KEDA, and deploys the sample app and the agent. The first run downloads several images and can take 10 minutes or more, or much longer on a slow connection. It is safe to run again if a download fails.
 
 `make help` lists the other commands.
 
@@ -69,7 +69,8 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
 | `monitoring` | Prometheus, Alertmanager and Grafana, and a stand-in inbox for alerts about the agent itself |
-| `sre` | The agent, the fixer and their database |
+| `sre` | The agent, its workers, the fixer and their database |
+| `keda` | KEDA, which sets how many workers run: one while it's quiet, up to four while alerts wait |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
 
@@ -80,6 +81,16 @@ kubectl --context kind-ai-sre -n monitoring logs deploy/alert-inbox
 ```
 
 To set off each of those alerts on purpose, one at a time, with `make connect` running: `uv run loadtest drill fixer-stopped`, `agent-stopped`, `work-stopped` or `bedrock-throttled`. Each puts everything back when it's done, and none calls the real Bedrock ([Handling alert storms](scale.md), section 18).
+
+To see how many workers KEDA wants, and the work it sees for each:
+
+```bash
+kubectl --context kind-ai-sre -n sre get scaledobject,hpa
+```
+
+With `make connect` running, `uv run loadtest burst` sends the burst of 40 alerts from [Handling alert storms](scale.md) and checks every target, including how soon a second worker starts and how soon they go back to one (section 19). It costs about 5 cents in model calls, and the hourly cap of 100 investigations allows about two bursts an hour.
+
+**After updating from before Phase 4, step 5,** run `make keda` once, then `make agent`. `make agent` stops with a message if KEDA isn't installed.
 
 Alertmanager sends alerts to the agent with a secret token, so nothing else in the cluster can open incidents. `make up` creates it once and keeps it only in the cluster; there is nothing to set on your machine.
 

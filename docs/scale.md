@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -38,6 +38,7 @@ This page explains the problem with a worked example, what stands in the way in 
 16. [Step 2: safe with many workers](#16-step-2-safe-with-many-workers)
 17. [Step 3: the worker split out](#17-step-3-the-worker-split-out)
 18. [Step 4: watching the agent itself](#18-step-4-watching-the-agent-itself)
+19. [Step 5: KEDA on the Mac](#19-step-5-keda-on-the-mac)
 
 ## 1. The problem in one example
 
@@ -187,7 +188,7 @@ The agent pod's `/metrics` page reports one number for KEDA: **the work that is 
 | Fewest workers | 1 | One is always ready, so a single alert is as fast as today. An idle worker costs nothing extra on nodes that exist anyway |
 | Most workers | 4 (3 until step 1 measured the model requests) | The model's 100 requests a minute (section 2). One worker sends about 20 a minute, so 4 stay about 20% under it |
 | Work per worker | 2 | 8 items ready means 4 workers |
-| How often KEDA looks | Every 10 s (its default is 30) | Prometheus scrapes every 10 s, so a burst is seen within about 20 s |
+| How often KEDA looks | Every 10 s (its default is 30). **Built: every 15 s**, Kubernetes' own interval, which decides once a worker is running (section 19) | Prometheus scrapes every 10 s, so a burst is seen within about 20 s. **Measured: 27 s** after the first alert was sent |
 | Scaling down | After 5 minutes with less work | Kubernetes' default wait. It stops the fleet shrinking and growing again between waves of alerts |
 
 **7. Each program's AWS rights, narrowed further.** Today one AWS role serves the whole agent pod. After the split:
@@ -338,7 +339,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 2 | **Safe with many workers.** Advisory-lock claims, clean-up that leaves live work alone, decisions claimed once, a locked cap check, throttling that loses nothing, finishing work on stop | Database tests with racing workers pass. On the Mac, the burst runs on 3 fixed workers with one killed halfway: 0 lost, 0 doubled | **Done 17 Dec** (section 16): 40 of 40 answered within 86 s by 3 workers, with one killed and one stopped mid-burst; 0 lost, 0 doubled |
 | 3 | **Split the worker out.** The `sre-worker` deployment. Housekeeping and `/metrics` in `sre-agent`. The Bedrock key only for workers | On the Mac, one fault runs from alert to verified fix with the split programs | **Done 17 Dec** (section 17): the bad release found, fixed and verified, each part in its own pod; a crashed worker's work taken back by the agent's pod. `/metrics` moved to step 4 |
 | 4 | **Metrics, dashboard and alerts about the agent.** `/metrics`, a ServiceMonitor, the Grafana dashboard. Alert rules on the agent's own metrics, sent to people and never to the agent (section 15, A4) | The dashboard shows a burst live on the Mac. Each alert about the agent fires in its drill, and none becomes an incident | **Done 17 Dec** (section 18): 6 alerts, one more than planned, each set off in a drill and at people within 30 s to 2.5 min of its condition; none became an incident. A burst of 12 showed on every panel |
-| 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | |
+| 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | **Done 17 Dec** (section 19): from one worker to four 34 s after the first alert, 40 of 40 answered within 84 s, back to one 5 min after; all 10 targets met; with a worker crashed and one stopped, all 12 met |
 | 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | |
 | 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | |
 | 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | |
@@ -1239,3 +1240,191 @@ The dashboard's times are estimates from the buckets the times fall into (30 to 
 8. **With the agent down, only `AgentNotReporting` fires.** Its other numbers vanish with it. That's why the sixth rule was added.
 
 **Costs:** nothing for the drills. 3.0 cents for the two bursts, billed to the old account. Nothing ran on AWS. Phase 4 so far: about 25 cents.
+
+## 19. Step 5: KEDA on the Mac
+
+Until step 5, someone had to choose how many workers ran, with `kubectl scale`. Step 5 hands that job to KEDA, a program for Kubernetes that sets how many copies of something run from a number it reads. Here the number is the work ready for a worker, which the agent has published since step 4. One worker runs while things are quiet. During a burst there are up to four, and the extra ones go again once the work is done.
+
+**In short: KEDA started from one worker, and the burst of 40 false alarms met all 10 targets of section 6 that apply.** A second worker was running 34 seconds after the first alert, against a target of 60. Four were running from then on. All 40 alerts were answered within 84 seconds, as fast as three workers set by hand at step 2. Five minutes after the last answer, KEDA was back to one worker, against a target of 10. Run again with one worker crashed and another stopped mid-burst, it met all 12 targets that then apply: nothing lost or answered twice, all 40 answered within 95 seconds. When KEDA couldn't read its number, because the agent's pod was stopped, it kept the worker that was running and added a second, rather than guessing there was no work. The two bursts cost 9.9 cents.
+
+### What was built
+
+```mermaid
+flowchart LR
+    pg[("Postgres<br/>the record of all work")]
+    metrics["sre-agent: /metrics<br/>sre_work_ready"]
+    prom["Prometheus<br/>reads it every 10 s"]
+    subgraph keda["KEDA, in the keda namespace"]
+        op["operator<br/>makes the HPA,<br/>counts failed reads"]
+        ms["metrics server<br/>asks Prometheus"]
+    end
+    hpa["HorizontalPodAutoscaler<br/>keda-hpa-sre-worker<br/>decides every 15 s"]
+    workers["sre-worker<br/>1 to 4 pods"]
+
+    pg --> metrics -->|"every 10 s"| prom
+    ms -->|"max(sre_work_ready)"| prom
+    hpa -->|"how much work is ready?"| ms
+    hpa -->|"sets how many"| workers
+    op -.->|"creates and keeps"| hpa
+```
+
+| Part | File | What it does |
+| --- | --- | --- |
+| KEDA | `make keda`, with `deploy/local/keda-values.yaml` | Installs KEDA 2.21.2 with Helm, at a version fixed in the `Makefile`: an operator, a metrics server and a webhook that checks KEDA's own files, one pod each |
+| The scaling rule | `deploy/local/agent/scaling.yaml` | A `ScaledObject`: which deployment to scale, between what numbers, on which query, and what to do when the query fails |
+| The load test | `loadtest/run.py` | With KEDA in charge, it checks that one worker is running before it starts, times the second worker, and after the burst follows the workers back down |
+| The order | `Makefile` | `make up` installs KEDA before the agent. `make agent` stops with a message if KEDA isn't installed, since the rule can't be applied without it |
+| EKS | `deploy/aws/kubernetes/kustomization.yaml` | The rule is taken out of the EKS files for now. KEDA comes to EKS at step 11, with the rest of Phase 4 |
+
+#### How KEDA decides
+
+KEDA doesn't start or stop pods itself, as long as at least one runs. It creates a **HorizontalPodAutoscaler** (HPA), the scaler built into Kubernetes, and answers its questions. Every 15 seconds the HPA asks KEDA how much work is ready. KEDA asks Prometheus, and the HPA works out the number of workers:
+
+```
+workers wanted = work ready ÷ 2, rounded up, kept between 1 and 4
+
+  work ready      workers
+  0, 1 or 2       1
+  3 or 4          2
+  5 or 6          3
+  7 or more       4
+```
+
+"Work ready" is `sre_work_ready` from step 4: investigations waiting that the hourly cap lets start, plus those running, plus people's decisions waiting to be carried on. Running work counts, so KEDA never takes away a worker because the queue looks empty while the workers are busy.
+
+- **Up: at once.** Kubernetes' standard rule lets the HPA go from 1 worker to 4 in one step.
+- **Down: after 5 minutes.** The HPA remembers what it wanted over the last 5 minutes and takes the largest. So the workers stay through a short lull between waves of alerts. A worker told to stop finishes its investigation first (step 2).
+
+`kubectl get scaledobject,hpa -n sre` shows the rule and the HPA it made, here with one worker and no work:
+
+```
+NAME                              SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   TRIGGERS
+scaledobject.keda.sh/sre-worker   sre-worker        1     4     True    False    False      prometheus
+
+NAME                                                      REFERENCE               TARGETS     MINPODS   MAXPODS   REPLICAS
+horizontalpodautoscaler.autoscaling/keda-hpa-sre-worker   Deployment/sre-worker   0/2 (avg)   1         4         1
+```
+
+#### The rule, as built
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Fewest workers | 1 | A single alert is as fast as before |
+| Most workers | 4 | The model's limit of 100 requests a minute (section 4) |
+| Work per worker | 2 | 8 items ready means 4 workers |
+| The number read | `max(sre_work_ready)` | The largest copy's figure, as on the dashboard, since every copy of the agent reports the same total |
+| How often it's checked | **Every 15 s, not 10** | See below |
+| Scaling down | After 5 minutes with less work | Kubernetes' standard wait, written into the rule so it can't change underneath |
+| If the number can't be read | **After more than 3 failed reads in a row, keep the workers there are, and at least 2** | See "When KEDA can't read the number" below |
+
+**Why 15 seconds, not 10.** The plan had KEDA asking every 10 seconds, its `pollingInterval`. But KEDA's own interval only decides between no workers and one. Above one, the HPA decides, on Kubernetes' own timer: every 15 seconds, set for the whole cluster. kind could be set differently, but EKS can't, so the rule keeps Kubernetes' 15 seconds on both. A burst is seen within about 25 seconds: up to 10 for Prometheus to read the agent, and up to 15 for the HPA's next check. The 60-second target for a second worker leaves room for that and for the pod to start.
+
+**KEDA's version.** KEDA 2.21 is tested by its makers with Kubernetes 1.34 to 1.36. Both clusters run 1.37, one version newer. KEDA tests each release against recent versions only, and nothing in 1.37 is known to break it. Everything in this section ran on 1.37. The EKS session at step 11 checks again with whatever KEDA version is newest then.
+
+**Room on the Mac.** KEDA's three pods ask for 0.3 CPU and 300 MiB between them. The chart lets each use up to 1000 MiB; that is lowered to 512 MiB, since each needs well under 100. With KEDA and four workers, the pods ask for about 86% of the node's CPU and 68% of its memory. Their memory limits add up to 143% of the node's. Kubernetes allows that, because a limit is only a ceiling for each pod, and they don't all reach it at once. Nothing ran short in any of the tests.
+
+### The burst, step by step
+
+The same burst as steps 1 and 2: 40 false alarms within a minute on 10 copies of the app, each sent twice. Nothing else was changed by hand.
+
+```
+uv run loadtest burst
+```
+
+| Time (UTC) | Seconds | What happened |
+| --- | --- | --- |
+| 19:59:31.5 | 0 | The load test began sending the 40 alerts to Alertmanager, over 60 seconds. One worker running |
+| 19:59:43 | 12 | The first alerts reached the agent, after Alertmanager's 10-second wait. The worker took the first, critical first |
+| 19:59:58 | 27 | The HPA's check: at least 7 items ready. **New size: 4** |
+| 20:00:02 | 31 | 4 investigations running. The new workers took work as soon as they started, before Kubernetes counted them ready |
+| 20:00:05 | **34** | **4 workers ready.** Target: a second worker within 60 s |
+| 20:00:57 | 86 | **The last of the 40 answered**, 84 s after the first alert was sent |
+| 20:05:29 | 358 | **New size: 2.** For 5 minutes the HPA hadn't wanted more than 2 |
+| 20:05:59 | 388 | **New size: 1**, **305 s after the last answer.** Target: within 10 minutes |
+
+Why two steps down: the HPA keeps the largest number it wanted in the last 5 minutes. So, counting back 5 minutes from each step, it last wanted 4 at about 20:00:29 and last wanted 2 at about 20:00:59, as the last alerts were answered.
+
+### The results
+
+| | Step 1: one worker (`loadtest-2026-12-17-1438`) | Step 2: three workers set by hand (`loadtest-2026-12-17-1627`) | **Step 5: KEDA, 1 to 4** (`loadtest-2026-12-17-1959`) | **Step 5: KEDA, a worker crashed and one stopped** (`loadtest-2026-12-17-2035`) |
+| --- | --- | --- | --- | --- |
+| Workers | 1 | 3. One killed at 27 s, one stopped at 46 s | **1, then 4 from 34 s, then 1** | **1, then 4 from 40 s, then 1.** One crashed at 43 s, one stopped at 55 s |
+| Lost, investigated twice | 0, 0 | 0, 0 | **0, 0** | **0, 0** |
+| First alert until the last answer | 3.4 min | 86 s | **84 s** | **95 s** |
+| Alert to answer: median, 95th percentile | 86 s, 157 s | 25 s, 49 s | **24 s, 38 s** | **25 s, 46 s** |
+| Time waiting in the queue, median | 59 s | 7.7 s | **6.6 s** | **7.8 s** |
+| One investigation, median | 4.5 s | 4.7 s | **4.5 s** | **4.7 s** |
+| Model requests in the busiest minute, estimated | 17 | 47 | **49** | **56** |
+| Refused by Bedrock as over the limit | 0 | 0 | **0** | **0** |
+| A second worker, after the first alert | | | **34 s** | **40 s** |
+| Back to one worker, after the last answer | | | **305 s** | **285 s** |
+| Cost | 4.3 cents | 4.8 cents | **4.6 cents**, 0.12 cents an alert | **5.3 cents**, 0.13 cents an alert |
+| Targets in section 6 that apply | met, as first set | all 10 met | **all 10 met** | **all 12 met** |
+
+KEDA, starting from one worker, did as well as three workers set by hand from the start. It lost only the 27 seconds it took to see the burst, and won them back with a fourth worker.
+
+### A worker crashed and another stopped, mid-burst
+
+Section 6 asks that a worker killed in the middle of a burst loses nothing. With KEDA, workers come and go by themselves, so the same burst was run again, with two of the workers KEDA had just added interrupted:
+
+```
+uv run loadtest burst --crash-worker-at 40 --stop-worker-at 55
+```
+
+- **The crash:** at 40 seconds, the load test kills the program of the worker that took work last, at once, as a crash would. It gets no warning and cleans nothing up. Kubernetes starts it again in the same pod.
+- **The stop:** at 55 seconds, it deletes another busy worker's pod, as Kubernetes does when it scales down or moves a pod. The worker takes no more work and finishes the investigation it has (step 2). The deployment starts a new pod in its place, so there are still four.
+
+The load test acts at its next look after those times, every 3 seconds, so at 43 s and 55 s.
+
+| Time (UTC) | Seconds | What happened |
+| --- | --- | --- |
+| 20:35:13.1 | 0 | The burst began. One worker running |
+| 20:35:46 | 33 | The HPA's check. **New size: 4** |
+| 20:35:53 | 40 | 4 workers ready |
+| 20:35:55.5 | 42 | A new worker, `sre-worker-…-mtx45`, took investigation 396, for a `HighErrorRate` alert on `shop-03` |
+| 20:35:56.1 | 43 | **The crash.** That worker's program was killed. Kubernetes started it again in the same pod, ready at 52 s |
+| 20:36:08.2 | 55 | Another new worker, `sre-worker-…-zzm78`, took investigation 408, for a `ContainerOOMKilled` alert on `shop-09` |
+| 20:36:08.5 | 55 | **The stop.** That worker's pod was deleted, and it took no more work |
+| 20:36:14.5 | 61 | **The stopped worker finished 408**, 6 s after it was told to stop, and left. The pod started in its place was ready too: 4 workers again |
+| 20:36:44.9 | 92 | **The agent's once-a-minute housekeeping found 396 abandoned:** the crashed program's database lock had ended with its connection. It marked 396 failed, "The worker stopped before finishing", and queued it again as 423 |
+| 20:36:45.5 | 92 | The restarted worker took 423 |
+| 20:36:47.7 | 95 | **423 answered: the last of the 40.** None lost, none answered twice |
+| 20:41:17 | 364 | **New size: 3** |
+| 20:41:32 | 379 | **New size: 1**, 285 s after the last answer |
+
+All 12 targets that apply were met: the 10 of the first burst, plus "a crashed worker's investigation is failed and tried again" and "a stopped worker finishes its investigation first". The crash cost the burst its last 12 seconds or so. The other 39 alerts were answered within 83 s, and the crashed work waited for the housekeeping's next round, which comes once a minute (step 3).
+
+KEDA had nothing to do with either. The number of workers it asked for stayed at 4, and Kubernetes kept 4 running, restarting the crashed program and replacing the deleted pod.
+
+### When KEDA can't read the number
+
+The number KEDA scales on comes from the agent's pod, through Prometheus. If either stops, the number is missing. Kubernetes' own HPA, given no number, changes nothing. But KEDA's Prometheus scaler, by default, reads an empty answer as 0, which would mean "no work": during a burst it could bring the workers down to one while the queue grew unseen.
+
+So the rule counts an empty answer as a failed read (`ignoreNullValues: "false"`). After more than 3 failed reads in a row, KEDA's fallback applies: keep the workers there are, and at least 2 (`currentReplicasIfHigher`). It never brings the workers down while it can't see. Work already queued still gets done, since the workers take it from Postgres.
+
+**Tested by stopping the agent's pod** (`kubectl scale deployment/sre-agent --replicas=0`), with one worker and no work:
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 20:09:23 | The agent's pod stopped. One worker running |
+| 20:09:44 | KEDA's first failed read: "target may be lost, the result is empty" |
+| 20:10:14 | KEDA had now failed to read it more than 3 times in a row, and fell back. **New size: 2** |
+| 20:10:23 | 2 workers ready, 60 s after the pod stopped |
+| 20:11:58 | `AgentNotReporting` reached the people's inbox (step 4) |
+| 20:13:43 | The agent's pod started again, ready 6 s later. KEDA read the number again: 0. Fallback off |
+| 20:13:58 | `AgentNotReporting` cleared |
+| 20:18:45 | **New size: 1**, after the HPA's 5 minutes |
+
+So when the agent's pod stops, people are told within 2.5 minutes, and the workers don't shrink meanwhile.
+
+### What step 5 found
+
+1. **New workers start work before Kubernetes counts them ready.** At 31 seconds, four investigations were running, while Kubernetes counted one worker ready. A worker takes work as soon as its program starts, and is counted ready at its first health check, up to 5 s later. The 60-second target is measured on ready workers, so it's the stricter of the two.
+2. **The HPA decides every 15 seconds, not 10.** Above one worker, KEDA's own interval doesn't apply (above). The burst was still seen 27 s after the first alert was sent, about 15 s after the first alerts reached the agent.
+3. **Scaling down goes in steps, each 5 minutes after the HPA last wanted more:** 4 to 2 to 1, 30 s apart, in the first burst, and 4 to 3 to 1, 15 s apart, in the second. The 5 minutes count from the last time it wanted more workers, not from the last answer. So when the last answer is a lone retry, as in the second burst, one worker can be back in under 5 minutes: 285 s.
+4. **The hourly cap limits how often the burst can be run.** By 20:06, 77 investigations had started in the hour: this burst, the two bursts of 12 at step 4, and the 13 tries of the throttling drill. A second burst of 40 had to wait until 20:35, when enough of them were more than an hour old. In normal use that's the cap working. But step 4's finding 7 is now seen in practice: **tries turned away by Bedrock use places under the cap** although nothing was billed. Left as it is for now. It's raised in the step's report as a choice.
+5. **KEDA's default would read a missing number as no work.** Changed, and tested above.
+6. **A crash still costs the crashed work up to a minute.** Only the agent's housekeeping, once a minute, takes back a crashed worker's investigation (step 3). Here it took 49 s, and that retry was the burst's last answer. The other 39 were answered within 83 s. A stopped worker costs nothing: it finishes first.
+7. **KEDA 2.21.2 ran on Kubernetes 1.37 without a problem** in all of this, though it's outside the versions KEDA tests. Its operator restarted once after installing, which it does by design the first time it makes its certificates.
+
+**Costs:** 9.9 cents for the two bursts of 40 (4.6 and 5.3), billed to the old account. The fallback test cost nothing. Nothing ran on AWS. Phase 4 so far: about 35 cents.

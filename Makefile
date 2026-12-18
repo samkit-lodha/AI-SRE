@@ -3,15 +3,16 @@ CLUSTER       := ai-sre
 CONTEXT       := kind-$(CLUSTER)
 KUBECTL       := kubectl --context $(CONTEXT)
 CHART_VERSION := 96.2.1
+KEDA_VERSION  := 2.21.2
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
+.PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
 	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-connect aws-down
 
 help: ## Show the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-up: runtime cluster images monitoring shop agent ## Create the whole local environment
+up: runtime cluster images monitoring keda shop agent ## Create the whole local environment
 
 runtime: ## Start the Colima container runtime if Docker isn't running
 	@docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 6 --disk 40
@@ -30,6 +31,12 @@ monitoring: webhook-token ## Install Prometheus, Alertmanager and Grafana
 		--kube-context $(CONTEXT) --namespace monitoring --create-namespace \
 		--values deploy/local/monitoring-values.yaml --wait --timeout 20m
 
+keda: ## Install KEDA, which sets how many workers run
+	helm upgrade --install keda keda \
+		--repo https://kedacore.github.io/charts --version $(KEDA_VERSION) \
+		--kube-context $(CONTEXT) --namespace keda --create-namespace \
+		--values deploy/local/keda-values.yaml --wait --timeout 10m
+
 shop: ## Deploy the sample app, its traffic and its alerts
 	$(KUBECTL) apply -f deploy/local/shop/shop.yaml
 	$(KUBECTL) apply -f deploy/local/shop/monitor.yaml -f deploy/local/alerts.yaml -f deploy/local/shop/loadgen.yaml
@@ -43,6 +50,8 @@ agent: agent-image webhook-token ## Deploy the agent, its workers, the fixer, th
 	@$(MAKE) --no-print-directory agent-key
 	$(KUBECTL) apply -f deploy/local/agent/agent.yaml -f deploy/local/agent/worker.yaml \
 		-f deploy/local/agent/fixer.yaml
+	@$(KUBECTL) get crd scaledobjects.keda.sh >/dev/null 2>&1 || { echo "KEDA isn't installed. Run make keda first."; exit 1; }
+	$(KUBECTL) apply -f deploy/local/agent/scaling.yaml
 	$(KUBECTL) apply -f deploy/local/agent/monitor.yaml -f deploy/local/agent/agent-alerts.yaml \
 		-f deploy/local/agent/dashboard.yaml -f deploy/local/inbox.yaml
 	$(KUBECTL) rollout restart deployment/sre-agent deployment/sre-worker deployment/sre-fixer -n sre

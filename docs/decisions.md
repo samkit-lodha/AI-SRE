@@ -39,11 +39,12 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 33 | A Bedrock key from the old account, for the agent on EKS and on the Mac, while Bedrock is blocked in the new one | Accepted; superseded in part by 39 (the key goes to the workers alone) |
 | 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
 | 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
-| 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, to be built in Phase 4, step 5 |
+| 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 | 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
 | 38 | Many workers made safe with Postgres locks that end with the worker's connection | Accepted, built in Phase 4, step 2 |
 | 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS, to be applied at step 11 |
 | 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
+| 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -690,6 +691,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - **KEDA's PostgreSQL scaler.** It signs in with a password or a connection string, not an AWS IAM token, and decision 30 gives programs no database passwords.
 - **Why:** Prometheus already runs in both clusters, so scaling works and can be tested the same way on the Mac and on EKS. KEDA needs no new credentials, and the number counts running work too.
 - **Cost:** one more step between the work and the scaling. Prometheus reads the page every 10 seconds and KEDA asks Prometheus every 10 seconds, so a burst is seen within about 20 seconds, not at once. If KEDA can't read the number, it keeps the workers as they are; step 5 sets how many it falls back to.
+- **Status, 2026-12-17:** built on the Mac at step 5 (decision 41; `docs/scale.md`, section 19). Kubernetes, not KEDA, sets how often the number is checked once a worker runs: every 15 seconds. A burst of 40 was seen 27 seconds after its first alert was sent. If KEDA can't read the number, it keeps the workers there are, and at least 2.
 
 ## 37. Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost
 
@@ -788,3 +790,24 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - The dashboard's times are estimates from buckets, a little high; the load test's reports have the exact ones.
   - While the agent's pod is down, its numbers are gone. Only `AgentNotReporting` fires, and KEDA (step 5) sees nothing to scale on. Step 8 gives the agent's pod a second copy.
   - Each new agent pod is a new series to Prometheus, so rates can read low for up to 2 minutes after a restart.
+
+## 41. KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work
+
+- **Date:** 2026-12-17
+- **Chosen** (built in Phase 4, step 5, on the Mac; `docs/scale.md`, section 19):
+  - **KEDA 2.21.2, installed with Helm at a version fixed in the `Makefile`** (`make keda`, part of `make up`), before the agent. `make agent` stops if it's missing. Its pods' memory limits are lowered from 1000 MiB to 512 MiB to fit the Mac's one node.
+  - **One rule, `deploy/local/agent/scaling.yaml`:** 1 to 4 workers, 2 items of work ready for each (decision 36), read as `max(sre_work_ready)`, since every copy of the agent reports the same total.
+  - **Kubernetes' own timing.** Once a worker runs, the HorizontalPodAutoscaler that KEDA creates decides every 15 seconds, on a timer set for the whole cluster. Up at once; down only after 5 minutes with less work, written into the rule.
+  - **A missing number is a failure, not "no work"** (`ignoreNullValues: "false"`). After more than 3 failed reads in a row, KEDA falls back: it keeps the workers there are, and at least 2 (`currentReplicasIfHigher`).
+  - **Not on EKS yet.** The EKS files leave the rule out until step 11, when KEDA is added to `make aws-up`.
+- **Rejected:**
+  - **Asking every 10 seconds, as planned.** KEDA's `pollingInterval` only decides between no workers and one. The 15 seconds could be changed on kind, but not on EKS, and the clusters should behave alike.
+  - **KEDA's default for an empty answer,** which reads it as 0. With the agent's pod or Prometheus down during a burst, the workers would shrink to one while the queue grew unseen.
+  - **A fallback to a fixed number of workers.** A fixed 2 would take workers away mid-burst if 4 were running when the number went missing.
+  - **Waiting for a KEDA release tested with Kubernetes 1.37.** Both clusters run 1.37; KEDA 2.21 is tested with 1.34 to 1.36. KEDA tests each release against recent versions only, and nothing in 1.37 is known to break it.
+- **Why:** the workers follow the work within about 25 seconds on both clusters alike, and while KEDA can't see the work it only ever adds workers, never removes them. A fixed version means a cluster made next month runs what was tested.
+- **Measured, step 5:** the burst of 40 met all 10 targets that apply: a second worker 34 s after the first alert, all 40 answered within 84 s, back to one worker 305 s after the last answer (`loadtest-2026-12-17-1959`). Run again with a worker crashed and another stopped mid-burst: nothing lost or answered twice, all 40 within 95 s, all 12 targets met (`loadtest-2026-12-17-2035`). With the agent's pod stopped, KEDA fell back to 2 workers 51 s later, and went back to one 5 minutes after the pod returned.
+- **Cost:**
+  - Three more pods on each cluster, asking for 0.3 CPU and 300 MiB between them.
+  - KEDA runs on Kubernetes 1.37 untested by its makers. Step 11 checks again.
+  - A burst is seen about 5 seconds later than planned.
