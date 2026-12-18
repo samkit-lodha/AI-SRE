@@ -15,7 +15,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 9 | A small set of fixed, read-only tools | Accepted |
 | 10 | Postgres in the cluster from Phase 1 | Accepted |
 | 11 | Evidence checked in code | Accepted |
-| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35; its one worker superseded by 38 |
+| 12 | Postgres as the queue until Phase 3 | Accepted; on AWS, superseded by 29; its hourly limit superseded by 35; its one worker superseded by 38; its one copy of the agent by 43 |
 | 13 | gpt-oss-120b as the first model | Accepted |
 | 14 | One incident per problem, with Alertmanager deciding what still fires | Accepted; one incident per alert name superseded by 42, one per service |
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
@@ -46,6 +46,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
 | 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 | 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
+| 43 | Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part | Accepted, built in Phase 4, step 8 (on the Mac); on AWS, at step 11 |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -845,3 +846,35 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - One investigation reads more: a longer first message, and a few more first checks.
   - Alerts that join late aren't read by the investigation, only checked by the verifier. If the first answer is wrong and the new alert shows it, the next investigation waits until the work is over and 10 minutes have passed.
   - Ten services broken by one cause still give ten investigations.
+
+## 43. Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part
+
+- **Date:** 2026-12-18
+- **Supersedes in part:** decision 12's cost that only one copy of the agent could run (already eased for the workers by decision 38).
+- **Chosen** (built in Phase 4, step 8; `docs/scale.md`, section 22):
+  - **The agent's pod runs as two copies.** The webhook works in both: each alert is saved in one transaction, matched to any copy already saved, under the incident's row lock (decision 42). The relay on AWS works in both too, as it claims work in one statement (decision 31).
+  - **The decisions loop, the verifier and the housekeeping each work in one copy at a time.** Each takes a Postgres advisory lock of its own on a connection of its own, and does all its work on that connection. The other copy's same part tries for the lock every 2 seconds. The three are separate, so they may be active in different copies.
+  - **The lock and the work share a connection,** so a copy that has lost its lock has lost the connection it works on too. Two copies can't both act.
+  - **Keepalives on every connection, from both ends:** a silent connection is checked after 10 seconds and dropped after 3 unanswered checks 5 seconds apart. A copy cut off with its node gives up its locks within about 25 seconds, not the system's two hours.
+  - **Every connection is named** by its pod and part, so `pg_stat_activity` shows which copy is active for what.
+  - **Kubernetes:** 2 copies; upgrades start a new copy before stopping an old one; copies spread across nodes where there are several; a disruption budget of at least 1. Migrations stay usable by the release before.
+  - **The fixer stays one copy.** Approved fixes wait safely in the database while it restarts.
+  - **On the Mac, the database stops fast:** a pre-stop command asks Postgres for its fast shutdown, which ends the sessions at once, instead of the default, which waits for clients that never leave.
+- **Rejected:**
+  - **Kubernetes leader election, with a Lease object.** A lease is renewed on a timer, so a copy that stalls, then wakes, can act for a moment after the other has taken over, unless every write checks the lease. The Postgres lock ends with the connection the work is done on, so there's no such moment, and the agent already depends on Postgres.
+  - **One lock for all three parts.** Simpler, but one part stuck, such as the verifier waiting on Prometheus, would hold the others with it. Separate locks let each move on its own.
+  - **Making each part safe in both copies at once,** by claiming its rows one by one, as the workers do. The decisions loop answers Kubernetes objects and the housekeeping asks Alertmanager: neither is a row to claim. One active copy is simpler to reason about.
+  - **More than two copies.** Two keep the webhook up through the loss of one; a third adds nothing on one node, and costs memory.
+  - **Deleting the database's pod in the drill,** as the plan said. Kubernetes starts the replacement while the old server is still stopping, and on the Mac both would use the same data folder. The drill scales the deployment to none and back instead.
+- **Why:** losing the agent's pod, for an upgrade, a crash or a node, stopped decisions being recorded and fixes being checked until it came back. Now the other copy carries on within seconds, and nothing done in the meantime is lost or done twice.
+- **Measured, step 8, on the Mac** (`docs/scale.md`, section 22):
+  - The active copy, stopped in a burst of 40 alerts, was taken over within 1.6 s. All 12 targets met, nothing lost or answered twice (`loadtest-2026-12-18-1111`).
+  - The active copy, stopped as a proposal waited, with the tester approving at that moment: the other copy took over within 1.6 s and recorded the approval 2.3 s after it was made, and the fix went in 4.6 s after it was made. All 10 targets met (`faults-2026-12-18-1258`).
+  - The database, stopped for a minute in the burst: work resumed 1.3 s after it was back, and the 3 investigations it cut off were tried again. Nothing lost or answered twice (`loadtest-2026-12-18-1117`, `loadtest-2026-12-18-1126`).
+  - Seven more stops while the agent was idle were taken over within 0.3 to 1.3 s. Once, in the first deploy, a copy deleted 2 seconds after it started held its locks for 30 s, until Kubernetes killed it. It didn't happen again.
+- **Cost:**
+  - A second copy of the agent's pod, which asks Kubernetes for 0.05 CPU and 192 MiB.
+  - Up to 2 seconds before a standby notices the active copy has gone.
+  - The standby copy keeps a database connection open for each part it waits for: three more connections in all.
+  - A copy cut off with its node holds its parts for up to about 25 seconds. A copy that doesn't stop when asked holds them until Kubernetes kills it, 30 seconds by default.
+  - Migrations must stay usable by the release before, as both run during an upgrade.

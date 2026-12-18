@@ -24,7 +24,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from sre_agent import db, memory
+from sre_agent import active, db, memory
 from sre_agent.alerts import service_from
 from sre_agent.settings import Settings
 from sre_agent.tools import Sources, ToolError, open_sources
@@ -239,12 +239,15 @@ def verify_once(connection: Connection, sources: Sources) -> bool:
 
 
 def watch(settings: Settings, stopping: threading.Event) -> None:
-    """Keep verifying until told to stop, reconnecting if the database goes away."""
+    """Once this copy is the active one for the verifier, keep verifying until told to stop, reconnecting
+    if the database goes away."""
     sources = open_sources(settings)
     while not stopping.is_set():
         try:
-            with db.connect(settings) as connection:
+            with db.connect(settings, "verifier") as connection:
                 connection.autocommit = True
+                if not active.take_turn(connection, "verifier", stopping):
+                    break
                 while not stopping.is_set():
                     if not verify_once(connection, sources):
                         stopping.wait(POLL_SECONDS)

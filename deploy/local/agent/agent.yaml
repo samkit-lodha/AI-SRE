@@ -5,11 +5,18 @@ metadata:
   namespace: sre
 spec:
   # The always-on service: the webhook, the relay, decisions, the verifier and the housekeeping
-  # (sre_agent/server.py). Investigations run in the workers (worker.yaml). One copy, until step 8 of
-  # Phase 4 makes two safe (docs/scale.md).
-  replicas: 1
+  # (sre_agent/server.py). Investigations run in the workers (worker.yaml). Two copies, so that losing
+  # one stops nothing (docs/scale.md, step 8). Both take alerts; the decisions, the verifier and the
+  # housekeeping each run in one copy at a time, and stand by in the other (sre_agent/active.py).
+  replicas: 2
+  # A new release replaces one copy at a time, starting the new one first, so one always runs. For a
+  # moment the old release and the new one run side by side, so a release's migrations must leave the
+  # database usable by the release before it, as the workers already need (step 3).
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: sre-agent
@@ -19,6 +26,15 @@ spec:
         app: sre-agent
     spec:
       serviceAccountName: investigator
+      # On different nodes where there are several (EKS), so losing a node leaves a copy running. The
+      # cluster on the Mac has one node, where both copies share it.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: sre-agent
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -70,6 +86,19 @@ spec:
               memory: 192Mi
             limits:
               memory: 512Mi
+---
+# Emptying nodes for an upgrade may take one copy of the agent away at a time, and the next only once a
+# replacement is running, so at least one copy always runs.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sre-agent
+  namespace: sre
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: sre-agent
 ---
 apiVersion: v1
 kind: Service

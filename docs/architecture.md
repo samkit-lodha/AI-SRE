@@ -56,6 +56,13 @@ After Phase 3, every box in the target exists except KEDA, which comes with Phas
 
 The same programs run in two places: on **EKS in AWS**, created for a working session and deleted after it, and in a **local kind cluster** on the Mac. The "action runner" of the target is the **fixer**, a separate program with its own identity. There is one worker.
 
+> **Changing in Phase 4.** This section shows the end of Phase 3, and is redrawn at the end of Phase 4. Since then, on the `phase-4` branch:
+> - the worker runs in pods of its own (`sre-worker`), as many as KEDA decides (steps 3 and 5);
+> - an incident is one service (step 7);
+> - the agent's pod runs as two copies (step 8). The webhook works in both. The decisions thread, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes (decision 43).
+>
+> See [Handling alert storms](scale.md), sections 16 to 22.
+
 ### On AWS
 
 ```mermaid

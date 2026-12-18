@@ -69,7 +69,7 @@ This starts the container runtime, creates a Kubernetes cluster named `ai-sre`, 
 | `shop` | The sample app: two replicas of a pricing service |
 | `traffic` | A load generator sending 20 requests per second |
 | `monitoring` | Prometheus, Alertmanager and Grafana, and a stand-in inbox for alerts about the agent itself |
-| `sre` | The agent, its workers, the fixer and their database |
+| `sre` | The agent, as two copies, its workers, the fixer and their database |
 | `keda` | KEDA, which sets how many workers run: one while it's quiet, up to four while alerts wait |
 
 Use `make grafana`, `make prometheus` or `make alertmanager` to open each one in a browser.
@@ -100,6 +100,22 @@ kubectl --context kind-ai-sre -n sre set env deployment/sre-agent SRE_GROUP_BY_S
 `make agent` sets it back on, as `deploy/local/agent/agent.yaml` has it.
 
 `uv run loadtest faults` breaks three copies for real, at once: a bad release, too little memory and a bad setting. It follows each through the agent's proposal, an approval made as a careful person would make it, the fixer and the verifier. Then it puts the copies back and checks every change Kubernetes recorded ([Handling alert storms](scale.md), section 20). It takes about 15 minutes and a cent or so. Each run must wait until the three copies have had no change for 35 minutes, so `--first-copy 4` or `--first-copy 8` uses three others. To break them during a burst, as section 20's run 2 did, start `uv run loadtest faults --first-copy 8`, and 20 seconds later, in another terminal, `uv run loadtest burst --copies 7`. Together they cost about 2 cents. `--decide-after 90` makes the tester wait 90 seconds before deciding, as a person would, so that a fault's later alerts arrive while its proposal waits (section 21).
+
+**Two copies of the agent** run since step 8. Both take alerts. The decisions, the checks on applied fixes and the once-a-minute housekeeping each run in one copy at a time, and the other copy takes over within seconds if that one goes. To see which copy is active for each, look for these lines in the agent's logs:
+
+```bash
+kubectl --context kind-ai-sre -n sre logs -l app=sre-agent --prefix --tail=-1 | grep -E "active one|standing by"
+```
+
+The load tests can stop the active copy, or the database, in the middle of the work, and check that nothing is lost ([Handling alert storms](scale.md), section 22). Each costs about as much as the run it's added to:
+
+```bash
+uv run loadtest burst --stop-agent-at 20                                  # the active copy, 20 s into a burst
+uv run loadtest burst --stop-database-at 25 --database-down-seconds 60    # the database, for a minute
+uv run loadtest faults --first-copy 7 --stop-agent                        # the active copy, as a proposal waits
+```
+
+The database drill stops the database by scaling it to none and starts it again, even if the burst is stopped with Ctrl+C. Take a copy first if its contents matter: `kubectl --context kind-ai-sre -n sre exec deploy/postgres -- pg_dump -U sre -d sre > backup.sql`.
 
 **After updating from before Phase 4, step 5,** run `make keda` once, then `make agent`. `make agent` stops with a message if KEDA isn't installed.
 
@@ -134,6 +150,8 @@ Keep this running in one terminal. It connects your machine to the database, Pro
 ```sh
 make connect
 ```
+
+If the database or Prometheus is restarted, its connection drops, and `make connect` makes it again a second later. "lost connection to pod" in its output is that happening.
 
 In another terminal:
 

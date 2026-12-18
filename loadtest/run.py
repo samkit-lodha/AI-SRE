@@ -39,11 +39,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import psycopg
 from psycopg.rows import dict_row
 
 from faults.cli import CONTEXT, kubectl
 from loadtest import copies
-from sre_agent import db
+from sre_agent import active, db
 from sre_agent.alerts import service_from
 from sre_agent.settings import Settings
 
@@ -321,7 +322,101 @@ DISRUPTIONS = {"crash": crash, "stop": stop}
 EXPECTED = {
     "crash": "a crashed worker's investigation is failed and tried again",
     "stop": "a stopped worker finishes its investigation first",
+    "agent": "the other copy of the agent takes over within 30 s",
+    "database": "work resumes within 3 minutes of the database's return, and interrupted work is tried again",
 }
+# Step 8's targets (docs/scale.md, section 6).
+TAKE_OVER_WITHIN = 30
+RESUME_WITHIN = 180
+
+
+def stop_active_copy(connection, part: str | None = None) -> dict | None:
+    """Delete the pod of the agent that is active for `part`, or else the one active for the most parts,
+    as Kubernetes deletes a pod it replaces. Every part that pod held moves to the other copy. None if no
+    copy is active."""
+    holding = {p: holder.split("/")[0] for p, holder in active.holders(connection).items()}
+    if part is not None:
+        pod = holding.get(part)
+    else:
+        pods = list(holding.values())
+        pod = max(sorted(set(pods)), key=pods.count, default=None)
+    if pod is None:
+        return None
+    kubectl("delete", "pod", pod, "-n", "sre", "--wait=false")
+    return {
+        "kind": "agent",
+        "at": now(),
+        "pod": pod,
+        "parts": sorted(p for p, by in holding.items() if by == pod),
+    }
+
+
+class Takeover(threading.Thread):
+    """Watches, on a connection of its own, until every part the stopped copy held is held by another pod.
+    `at` is when that was first seen, None if not within `seconds`."""
+
+    def __init__(self, settings: Settings, stopped: dict, seconds: float = 120):
+        super().__init__(daemon=True)
+        self.settings, self.stopped, self.seconds = settings, stopped, seconds
+        self.at: datetime | None = None
+        self.by: list[str] = []
+
+    def run(self) -> None:
+        deadline = time.monotonic() + self.seconds
+        pod, parts = self.stopped["pod"], self.stopped["parts"]
+        while time.monotonic() < deadline:
+            try:
+                with db.connect(self.settings) as connection:
+                    connection.autocommit = True
+                    while time.monotonic() < deadline:
+                        holding = active.holders(connection)
+                        if all(p in holding and holding[p].split("/")[0] != pod for p in parts):
+                            self.at, self.by = now(), sorted({holding[p].split("/")[0] for p in parts})
+                            return
+                        time.sleep(0.25)
+            except psycopg.OperationalError:
+                time.sleep(1)
+
+    def outcome(self) -> dict:
+        return {"taken_over_by": self.by, "seconds_to_take_over": seconds(self.at, self.stopped["at"])}
+
+
+def postgres_pods() -> list[str]:
+    return kubectl("get", "pods", "-n", "sre", "-l", "app=postgres", "-o", "name").split()
+
+
+def restart_database(record: dict, down_seconds: float) -> None:
+    """Stop the database, keep it down `down_seconds`, then start it again, noting the times in `record`.
+    Its deployment is scaled to none and back, rather than its pod deleted: Kubernetes would start the
+    replacement while the old server still stopped, and two servers must never share the data."""
+    try:
+        kubectl("scale", "deployment/postgres", "-n", "sre", "--replicas=0")
+        while postgres_pods():
+            time.sleep(0.5)
+        record["gone_at"] = now()
+        time.sleep(down_seconds)
+        record["starting_at"] = now()
+        kubectl("scale", "deployment/postgres", "-n", "sre", "--replicas=1")
+        kubectl("rollout", "status", "deployment/postgres", "-n", "sre", "--timeout=300s")
+        record["ready_at"] = now()
+    except SystemExit as error:  # kubectl failed: reported, and the run fails its target
+        record["error"] = str(error)
+
+
+def stop_database(rows: list[dict], down_seconds: float) -> tuple[dict, threading.Thread]:
+    """Stop the database in the background, and start it again. Returns the record of it, with the work
+    under way at the stop, and the thread doing it, which the program waits for even if stopped early:
+    the database is never left stopped."""
+    record = {
+        "kind": "database",
+        "at": now(),
+        "down_seconds": down_seconds,
+        "running": [r["investigation"] for r in rows if r["status"] == "running"],
+        "queued": sum(r["status"] == "queued" for r in rows),
+    }
+    restart = threading.Thread(target=restart_database, args=(record, down_seconds))
+    restart.start()
+    return record, restart
 
 
 def disrupt(kind: str, rows: list[dict], at: float) -> dict | None:
@@ -338,12 +433,68 @@ def disrupt(kind: str, rows: list[dict], at: float) -> dict | None:
     }
 
 
+def tried_again(rows: list[dict], investigation: int) -> tuple[dict, list[int]]:
+    """An investigation's row, and the later tries of the same incident."""
+    row = next((r for r in rows if r["investigation"] == investigation), {})
+    later = [
+        r["investigation"]
+        for r in rows
+        if r["incident"] == row.get("incident") and r["investigation"] > investigation
+    ]
+    return row, later
+
+
+# How the housekeeping fails an investigation whose worker stopped (store.recover).
+STOPPED_BEFORE_FINISHING = "The worker stopped before finishing"
+
+
+def database_outcome(disruption: dict, rows: list[dict]) -> dict:
+    """After the database came back: when the first investigation started, and whether each one the stop
+    interrupted was failed and tried again. Interrupted are those that started before it came back and
+    were failed as having lost their worker; one running when the stop was asked for may have finished
+    before the database went."""
+    back = disruption.get("back_at")
+    started = [r["started_at"] for r in rows if r["started_at"] and back and r["started_at"] > back]
+    resumed = min(started, default=None)
+    cut = [
+        r["investigation"]
+        for r in rows
+        if r["status"] == "failed"
+        and STOPPED_BEFORE_FINISHING in (r["error"] or "")
+        and back
+        and r["started_at"]
+        and r["started_at"] < back
+    ]
+    retried = {investigation: tried_again(rows, investigation)[1] for investigation in cut}
+    work_left = bool(disruption["running"] or disruption["queued"])
+    resumed_in = seconds(resumed, back)
+    return disruption | {
+        "seconds_down": seconds(back, disruption.get("gone_at")),
+        "resumed_at": resumed,
+        "seconds_back_to_work_resumed": resumed_in,
+        "interrupted": retried,
+        "as_expected": back is not None
+        and "error" not in disruption
+        and all(retried.values())
+        and (not work_left or (resumed_in is not None and resumed_in <= RESUME_WITHIN)),
+    }
+
+
 def interrupted(disruptions: list[dict], rows: list[dict]) -> list[dict]:
-    """What became of each interrupted investigation. A crashed worker's investigation should be failed
-    and tried again; a stopped worker's should be finished by that worker before it goes."""
+    """What became of each disruption. A crashed worker's investigation should be failed and tried
+    again; a stopped worker's should be finished by that worker before it goes. A stopped copy of the
+    agent should be taken over within TAKE_OVER_WITHIN; after the database, work should resume within
+    RESUME_WITHIN."""
     by_id = {r["investigation"]: r for r in rows if r["investigation"] is not None}
     found = []
     for disruption in disruptions:
+        if disruption["kind"] == "agent":
+            taken = disruption.get("seconds_to_take_over")
+            found.append(disruption | {"as_expected": taken is not None and taken <= TAKE_OVER_WITHIN})
+            continue
+        if disruption["kind"] == "database":
+            found.append(database_outcome(disruption, rows))
+            continue
         row = by_id.get(disruption["investigation"], {})
         retried = [
             r for r in rows if r["key"] == row.get("key") and r["investigation"] > disruption["investigation"]
@@ -635,6 +786,15 @@ def summarize(
         "model cost per alert under 1 cent": summary["cost_per_alert"] is not None
         and summary["cost_per_alert"] < 0.01,
     }
+    if "database" in requested:
+        # The database was stopped on purpose for a minute or more: the step's target is that work resumes
+        # within 3 minutes of it coming back, not these.
+        for target in (
+            "every alert answered within 2.5 minutes of the first",
+            "median alert to outcome under 1 minute",
+        ):
+            del summary["targets"][target]
+        summary["time_targets_left_out"] = "the database was stopped on purpose during the burst"
     if grouped:
         summary["targets"][f"one incident per service, answered once ({copies_alerted} services)"] = len(
             burst_incidents
@@ -692,6 +852,68 @@ def check_ready(connection, keys: list[str], count: int, settings: Settings) -> 
         )
 
 
+def check_copies(connection) -> None:
+    """Before stopping a copy of the agent: two copies ready, and one of them active for every part."""
+    ready = kubectl("get", "deployment/sre-agent", "-n", "sre", "-o", "jsonpath={.status.readyReplicas}")
+    if int(ready or 0) < 2:
+        sys.exit(f"The agent has {ready or 0} copy(ies) ready, not 2: wait until both are ready.")
+    if missing := sorted(set(active.PARTS) - set(active.holders(connection))):
+        sys.exit(f"No copy of the agent is active for: {', '.join(missing)}. Wait a few seconds.")
+
+
+def reconnect(settings: Settings, connection):
+    """A connection that works, made again if the last one was lost. None while the database is away."""
+    if connection is not None and not connection.closed:
+        return connection
+    try:
+        connection = db.connect(settings)
+    except psycopg.OperationalError:
+        return None
+    connection.autocommit = True
+    return connection
+
+
+def database_back(connection, stopped: dict) -> None:
+    """Note when the database started again after it was stopped: the time its server started, once that
+    is later than the stop."""
+    if "back_at" in stopped:
+        return
+    started = connection.execute("SELECT pg_postmaster_start_time()").fetchone()[0]
+    if started > stopped["at"]:
+        stopped["back_at"] = started
+
+
+def disrupt_now(
+    kind: str, connection, rows: list[dict], at: float, args: argparse.Namespace, restarts: list
+) -> dict | None:
+    """Start the disruption of this kind, if it can start now. A worker or the database is disrupted only
+    while an investigation runs, so that there is work to interrupt."""
+    if kind == "agent":
+        done = stop_active_copy(connection)
+    elif kind == "database":
+        running = any(r["status"] == "running" for r in rows)
+        done = stop_database(rows, args.database_down_seconds) if running else None
+    else:
+        done = disrupt(kind, rows, at)
+    if isinstance(done, tuple):
+        done, restart = done
+        restarts.append(restart)
+    if done:
+        done["seconds"] = at
+    return done
+
+
+def described(done: dict) -> str:
+    if done["kind"] == "agent":
+        return f"stopped {done['pod']}, the active copy of the agent for: {', '.join(done['parts'])}"
+    if done["kind"] == "database":
+        return (
+            f"stopping the database for {done['down_seconds']:.0f} s, with {len(done['running'])}"
+            f" investigation(s) running and {done['queued']} queued"
+        )
+    return f"{done['kind']}: {done['worker']}, busy with investigation {done['investigation']}"
+
+
 def burst(args: argparse.Namespace) -> None:
     settings = Settings()
     fire = timedelta(minutes=args.fire_minutes)
@@ -732,9 +954,12 @@ def burst(args: argparse.Namespace) -> None:
             "scaling": scaled,
         },
     }
-    with db.connect(settings) as connection:
+    connection = db.connect(settings)
+    try:
         connection.autocommit = True
         check_ready(connection, incident_keys, args.copies, settings)
+        if args.stop_agent_at is not None:
+            check_copies(connection)
         after = connection.execute("SELECT coalesce(max(id), 0) FROM incidents").fetchone()[0]
         before = copies.generations()
         notified = notifications(settings)
@@ -748,14 +973,51 @@ def burst(args: argparse.Namespace) -> None:
         sender.start()
         timeline, shown = [], 0.0
         due = {
-            kind: at for kind, at in (("crash", args.crash_worker_at), ("stop", args.stop_worker_at)) if at
+            kind: at
+            for kind, at in (
+                ("crash", args.crash_worker_at),
+                ("stop", args.stop_worker_at),
+                ("agent", args.stop_agent_at),
+                ("database", args.stop_database_at),
+            )
+            if at is not None
         }
         report["plan"]["disruptions"] = dict(due)
-        disruptions = []
+        if "database" in due:
+            report["plan"]["database_down_seconds"] = args.database_down_seconds
+        disruptions, watchers, restarts, rows, arrived, away = [], [], [], [], [], None
         deadline = time.monotonic() + args.timeout_minutes * 60
         while True:
-            rows = read(connection, after, incident_keys)
-            arrived = read_arrived(connection, after, incident_keys)
+            # The database may be stopped on purpose: the burst waits for it, and reads again once it's back.
+            connection = reconnect(settings, connection)
+            try:
+                if connection is None:
+                    raise psycopg.OperationalError("the database is away")
+                for stopped in (d for d in disruptions if d["kind"] == "database"):
+                    database_back(connection, stopped)
+                rows = read(connection, after, incident_keys)
+                arrived = read_arrived(connection, after, incident_keys)
+            except psycopg.OperationalError:
+                if connection is not None:
+                    connection.close()
+                    connection = None
+                if away is None:
+                    away = now()
+                    print(
+                        f"  {seconds(away, began):>6.0f} s  the database is away; waiting for it", flush=True
+                    )
+                # The workers are still counted, so the scaling is timed through the gap too.
+                at = now()
+                timeline.append(
+                    {"seconds": seconds(at, began), "at": at, "workers": workers(), "database": "away"}
+                )
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(POLL_SECONDS)
+                continue
+            if away is not None:
+                print(f"  {seconds(now(), began):>6.0f} s  the database is back", flush=True)
+                away = None
             left = unfinished(rows, keys, arrived)
             at = now()
             moment = {"seconds": seconds(at, began), "at": at, "workers": workers(), "unfinished": left}
@@ -763,14 +1025,15 @@ def burst(args: argparse.Namespace) -> None:
             moment["running"] = sum(r["status"] == "running" for r in rows)
             timeline.append(moment)
             for kind, at in list(due.items()):
-                if moment["seconds"] >= at and (done := disrupt(kind, rows, moment["seconds"])):
+                if moment["seconds"] >= at and (
+                    done := disrupt_now(kind, connection, rows, moment["seconds"], args, restarts)
+                ):
                     disruptions.append(done)
                     del due[kind]
-                    print(
-                        f"  {moment['seconds']:>6.0f} s  {kind}: {done['worker']}, busy with"
-                        f" investigation {done['investigation']}",
-                        flush=True,
-                    )
+                    if kind == "agent":
+                        watchers.append((done, Takeover(settings, done)))
+                        watchers[-1][1].start()
+                    print(f"  {moment['seconds']:>6.0f} s  {described(done)}", flush=True)
             if time.monotonic() - shown >= 15 or not left:
                 shown = time.monotonic()
                 print(
@@ -781,6 +1044,12 @@ def burst(args: argparse.Namespace) -> None:
             if sender.error or (not left and not sender.is_alive()) or time.monotonic() > deadline:
                 break
             time.sleep(POLL_SECONDS)
+        for restart in restarts:
+            restart.join()
+        for stopped, watcher in watchers:
+            watcher.join()
+            stopped |= watcher.outcome()
+            print(f"  taken over by {', '.join(watcher.by) or 'no other copy'}", flush=True)
         sender.join()
         sent = sender.sent
         end(settings, planned, sent)
@@ -807,6 +1076,9 @@ def burst(args: argparse.Namespace) -> None:
             later - notified if later is not None and notified is not None else None
         )
         report |= {"finished": now(), "summary": summary, "alerts": alerts, "timeline": timeline}
+    finally:
+        if connection is not None:
+            connection.close()
     path.write_text(json.dumps(report, indent=2, default=str) + "\n")
     print(f"\nSaved to {path.name}")
     print(json.dumps({k: v for k, v in summary.items() if k != "targets"}, indent=1, default=str))
@@ -878,6 +1150,24 @@ def main() -> None:
         type=float,
         metavar="SECONDS",
         help="ask a busy worker to stop, as Kubernetes does",
+    )
+    sent.add_argument(
+        "--stop-agent-at",
+        type=float,
+        metavar="SECONDS",
+        help="stop the active copy of the agent, and time the other copy taking over (step 8)",
+    )
+    sent.add_argument(
+        "--stop-database-at",
+        type=float,
+        metavar="SECONDS",
+        help="stop the database once an investigation runs, and start it again (step 8)",
+    )
+    sent.add_argument(
+        "--database-down-seconds",
+        type=float,
+        default=60,
+        help="with --stop-database-at: how long the database stays stopped",
     )
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")

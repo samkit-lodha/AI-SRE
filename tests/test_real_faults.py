@@ -1,6 +1,7 @@
 """Three real faults at once (loadtest/real_faults.py): the parts that need no cluster."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ import yaml
 from evals.cases import CASES
 from faults.catalog import ANY_SERVICE
 from loadtest import copies, real_faults
-from loadtest.real_faults import PLAN, firing_about, knock_ons, open_about, own, summarize
+from loadtest.real_faults import PLAN, AgentStop, firing_about, knock_ons, open_about, own, summarize
 
 
 def test_one_of_each_fault_the_fixer_can_mend_each_on_its_own_copy():
@@ -224,3 +225,101 @@ def test_an_open_incident_about_a_copy_holds_the_test_back():
     keys = ["shop/shop-01", "HighErrorRate/shop/shop-02", "shop/shop-04", "shop/shop", "other/shop-03"]
     connection = SimpleNamespace(execute=lambda sql: [(k,) for k in keys])
     assert open_about(connection, PLAN) == ["HighErrorRate/shop/shop-02", "shop/shop-01"]
+
+
+TOOK_OVER = "the other copy of the agent took over within 30 s"
+CARRIED_OUT = "a decision made meanwhile was carried out within 60 s"
+
+
+@pytest.mark.parametrize(
+    ("taken", "carried", "met"),
+    [
+        (2.5, 6.0, (True, True)),
+        (31, 6.0, (False, True)),
+        (2.5, 61, (True, False)),
+        (None, None, (False, False)),
+    ],
+)
+def test_with_the_agent_stopped_mid_approval_the_takeover_and_the_decision_are_timed(taken, carried, met):
+    stopped = {
+        "pod": "sre-agent-a",
+        "seconds_to_take_over": taken,
+        "seconds_decision_to_fix_applied": carried,
+    }
+    found = summarize([result(c) for c in PLAN], [], FIXED, FIXES, TOKENS, SETTINGS, 90, False, stopped, True)
+    assert (found["targets"][TOOK_OVER], found["targets"][CARRIED_OUT]) == met
+    assert found["agent_stopped"] == stopped
+    # Asked for, but no proposal came to be decided on: both fail. Not asked for: neither is checked.
+    asked = summarize([result(c) for c in PLAN], [], FIXED, FIXES, TOKENS, SETTINGS, 90, False, None, True)
+    assert not asked["targets"][TOOK_OVER] and not asked["targets"][CARRIED_OUT]
+    assert TOOK_OVER not in targets()
+
+
+class Answers:
+    """Stands in for the test's connection: each query answers the next of `answers`."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def execute(self, *args):
+        answer = self.answers.pop(0)
+        return SimpleNamespace(fetchone=lambda: answer)
+
+
+def test_only_the_first_proposal_has_the_agent_stopped_under_it(monkeypatch):
+    stops = []
+
+    def stop_active_copy(connection, part):
+        stops.append(part)
+        return {"kind": "agent", "at": datetime.now(UTC), "pod": "sre-agent-a", "parts": ["decisions"]}
+
+    class Takeover:
+        def __init__(self, settings, stopped):
+            self.stopped = stopped
+
+        def start(self):
+            pass
+
+        def join(self):
+            pass
+
+        def outcome(self):
+            return {"taken_over_by": ["sre-agent-b"], "seconds_to_take_over": 2.1}
+
+    monkeypatch.setattr(real_faults, "stop_active_copy", stop_active_copy)
+    monkeypatch.setattr(real_faults, "Takeover", Takeover)
+    stop = AgentStop(SETTINGS)
+    assert stop.outcome(None) is None  # nothing decided on, nothing stopped
+    stop.before_deciding(None, "shop-07", 41)
+    stop.before_deciding(None, "shop-08", 42)
+    assert stops == ["decisions"]
+    made = datetime(2026, 12, 18, 12, tzinfo=UTC)
+    found = stop.outcome(
+        Answers((made, made + timedelta(seconds=3)), ("applied", made + timedelta(seconds=4.5)))
+    )
+    assert found["investigation"] == 41 and found["seconds_to_take_over"] == 2.1
+    assert (found["seconds_decision_to_recorded"], found["seconds_decision_to_fix_applied"]) == (3, 4.5)
+    # A fix that failed was not carried out.
+    found = stop.outcome(Answers((made, made), ("failed", made)))
+    assert found["seconds_decision_to_fix_applied"] is None
+
+
+def test_a_stop_that_fails_is_noted_and_the_test_goes_on(monkeypatch):
+    def fails(connection, part):
+        raise SystemExit('kubectl failed: pods "copy-a" not found')
+
+    monkeypatch.setattr(real_faults, "stop_active_copy", fails)
+    stop = AgentStop(SETTINGS)
+    stop.before_deciding(None, "shop-07", 41)  # doesn't raise
+    assert stop.stopped == {
+        "kind": "agent",
+        "error": 'kubectl failed: pods "copy-a" not found',
+        "investigation": 41,
+    }
+    made = datetime(2026, 12, 18, 12, tzinfo=UTC)
+    found = stop.outcome(Answers((made, made), ("applied", made)))
+    assert "seconds_to_take_over" not in found  # nothing was stopped, so nothing was timed
+    targets = summarize(
+        [result(c) for c in PLAN], [], FIXED, FIXES, TOKENS, SETTINGS, 90, False, found, True
+    )["targets"]
+    assert not targets[TOOK_OVER]

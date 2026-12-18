@@ -45,6 +45,14 @@ spec:
             exec:
               command: [pg_isready, -h, 127.0.0.1, -U, sre]
             periodSeconds: 5
+          # Stopping, Kubernetes sends SIGTERM, which Postgres takes as "stop once every client has left".
+          # The agent's connections never leave, so it would be killed after 30 s. SIGINT to the server
+          # first is its fast shutdown instead: it ends every session, saves its work and stops within
+          # seconds (docs/scale.md, step 8).
+          lifecycle:
+            preStop:
+              exec:
+                command: [sh, -c, "kill -INT 1"]
           resources:
             requests:
               cpu: 50m

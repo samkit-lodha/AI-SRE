@@ -4,16 +4,25 @@ No cluster, database or model is needed."""
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import psycopg
+import pytest
 import yaml
 
-from loadtest import copies
+from loadtest import copies, run
 from loadtest.run import (
     KINDS,
+    STOPPED_BEFORE_FINISHING,
+    Takeover,
     busy_worker,
     critical_left_waiting,
+    database_back,
+    disrupt_now,
     percentile,
     plan,
+    reconnect,
+    restart_database,
     scaling_times,
+    stop_active_copy,
     summarize,
     unfinished,
 )
@@ -325,3 +334,201 @@ def test_a_grouped_alert_is_unfinished_until_it_arrives_and_its_incident_has_an_
     assert unfinished(rows, keys, arrived) == 1 + 4
     rows[1] |= {"status": "diagnosed", "finished_at": T0 + timedelta(seconds=9)}
     assert unfinished(rows, keys, arrived + [arrival(ones[3], 1, 30)]) == 0
+
+
+PARTS = ["decisions", "housekeeping", "verifier"]
+
+
+def stopped_copy(taken: float | None) -> dict:
+    return {
+        "kind": "agent",
+        "seconds": 20,
+        "at": T0 + timedelta(seconds=20),
+        "pod": "sre-agent-a",
+        "parts": PARTS,
+        "taken_over_by": ["sre-agent-b"] if taken is not None else [],
+        "seconds_to_take_over": taken,
+    }
+
+
+@pytest.mark.parametrize(("taken", "met"), [(3.2, True), (30, True), (31, False), (None, False)])
+def test_a_stopped_copy_of_the_agent_must_be_taken_over_within_30_seconds(taken, met):
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    rows = [row(p.key, n, n, "inconclusive") for n, p in enumerate(burst, 1)]
+    sent = {p.key: T0 for p in burst}
+    _, summary = summarize(burst, sent, rows, {}, [], Settings(), [stopped_copy(taken)], ["agent"])
+    assert summary["targets"]["the other copy of the agent takes over within 30 s"] is met
+    # A copy that was never stopped fails the target too.
+    _, summary = summarize(burst, sent, rows, {}, [], Settings(), [], ["agent"])
+    assert not summary["targets"]["the other copy of the agent takes over within 30 s"]
+
+
+def stopped_database(**more) -> dict:
+    return {
+        "kind": "database",
+        "seconds": 10,
+        "at": T0 + timedelta(seconds=10),
+        "down_seconds": 60,
+        "running": [1, 2],
+        "queued": 1,
+        "gone_at": T0 + timedelta(seconds=15),
+        "back_at": T0 + timedelta(seconds=80),
+    } | more
+
+
+def test_after_the_database_comes_back_interrupted_work_is_tried_again_and_work_resumes():
+    burst = plan({"shop-01": PODS["shop-01"]}, 4, seed=1)
+    keys = [p.key for p in burst]
+    rows = [
+        # Running as the database went: failed by the housekeeping once it was back, then tried again.
+        row(keys[0], 1, 1, "failed", started=5, finished=95, error=STOPPED_BEFORE_FINISHING),
+        row(keys[0], 1, 5, "inconclusive", queued=95, started=101, finished=120),
+        # Running when the stop was asked for, but finished before the database went.
+        row(keys[1], 2, 2, "inconclusive", started=6, finished=12),
+        row(keys[2], 3, 3, "inconclusive", queued=9, started=103, finished=125),
+        row(keys[3], 4, 4, "inconclusive", queued=11, started=104, finished=130),
+    ]
+    sent = {key: T0 for key in keys}
+    _, summary = summarize(burst, sent, rows, {}, [], Settings(), [stopped_database()], ["database"])
+    outcome = summary["interrupted"][0]
+    assert outcome["interrupted"] == {1: [5]} and outcome["as_expected"]
+    assert (outcome["seconds_down"], outcome["seconds_back_to_work_resumed"]) == (65, 21)
+    targets = summary["targets"]
+    assert targets[
+        "work resumes within 3 minutes of the database's return, and interrupted work is tried again"
+    ]
+    assert not summary["lost"] and not summary["investigated_twice"]
+    # A stop of a minute or more can't meet the burst's time targets, so they are left out.
+    assert "every alert answered within 2.5 minutes of the first" not in targets
+    assert "median alert to outcome under 1 minute" not in targets
+    assert summary["time_targets_left_out"]
+
+    def met(rows, **more) -> bool:
+        _, summary = summarize(
+            burst, sent, rows, {}, [], Settings(), [stopped_database(**more)], ["database"]
+        )
+        return summary["interrupted"][0]["as_expected"]
+
+    assert not met([r for r in rows if r["investigation"] != 5])  # never tried again
+    back = T0 + timedelta(seconds=80)
+    late = [
+        r | {"started_at": r["started_at"] + timedelta(seconds=200)} if r["started_at"] > back else r
+        for r in rows
+    ]
+    assert not met(late)  # work resumed over 3 minutes after the database came back
+    assert not met(rows, back_at=None)  # never came back
+    assert not met(rows, error="kubectl failed")
+
+
+def test_the_active_copy_stopped_is_the_one_holding_the_part(monkeypatch):
+    holding = {
+        "housekeeping": "sre-agent-a/housekeeping",
+        "decisions": "sre-agent-a/decisions",
+        "verifier": "sre-agent-b/verifier",
+    }
+    monkeypatch.setattr(run.active, "holders", lambda connection: holding)
+    deleted = []
+    monkeypatch.setattr(run, "kubectl", lambda *args: deleted.append(args) or "")
+    stopped = stop_active_copy(None)
+    assert (stopped["pod"], stopped["parts"]) == ("sre-agent-a", ["decisions", "housekeeping"])
+    assert deleted == [("delete", "pod", "sre-agent-a", "-n", "sre", "--wait=false")]
+    assert stop_active_copy(None, "verifier")["parts"] == ["verifier"]
+    assert stop_active_copy(None, "decisions")["pod"] == "sre-agent-a"
+    monkeypatch.setattr(run.active, "holders", lambda connection: {})
+    assert stop_active_copy(None) is None
+
+
+class Connection:
+    """Stands in for a connection to the database: each query answers the next of `answers`."""
+
+    def __init__(self, *answers):
+        self.answers, self.closed, self.autocommit = list(answers), False, False
+
+    def execute(self, *args):
+        answer = self.answers.pop(0)
+        return type("Cursor", (), {"fetchone": lambda cursor: answer})()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.closed = True
+
+
+def test_the_takeover_is_timed_once_another_pod_holds_every_part(monkeypatch):
+    seen = iter(
+        [
+            {p: f"sre-agent-a/{p}" for p in PARTS},
+            {"housekeeping": "sre-agent-b/housekeeping"},  # one part taken over, two not yet
+            {p: f"sre-agent-b/{p}" for p in PARTS},
+        ]
+    )
+    monkeypatch.setattr(run.db, "connect", lambda settings: Connection())
+    monkeypatch.setattr(run.active, "holders", lambda connection: next(seen))
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    watcher = Takeover(Settings(), stopped_copy(None) | {"at": run.now()}, seconds=5)
+    watcher.run()
+    assert watcher.by == ["sre-agent-b"] and 0 <= watcher.outcome()["seconds_to_take_over"] < 5
+
+
+def test_the_database_counts_as_back_once_it_started_after_the_stop():
+    stopped = {"at": T0}
+    database_back(Connection((T0 - timedelta(days=1),)), stopped)  # not stopped yet
+    assert "back_at" not in stopped
+    database_back(Connection((T0 + timedelta(seconds=70),)), stopped)
+    assert stopped["back_at"] == T0 + timedelta(seconds=70)
+    database_back(Connection(), stopped)  # known already: not asked again
+    assert stopped["back_at"] == T0 + timedelta(seconds=70)
+
+
+def test_the_burst_waits_out_the_database_and_connects_again(monkeypatch):
+    working = Connection()
+    assert reconnect(Settings(), working) is working
+
+    def away(settings):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(run.db, "connect", away)
+    working.closed = True
+    assert reconnect(Settings(), working) is None
+    monkeypatch.setattr(run.db, "connect", lambda settings: Connection())
+    fresh = reconnect(Settings(), None)
+    assert not fresh.closed and fresh.autocommit
+
+
+def test_the_database_is_stopped_then_started_again(monkeypatch):
+    calls, pods = [], [["pod/postgres-1"], []]
+    monkeypatch.setattr(run, "kubectl", lambda *args: calls.append(args[:2]) or "")
+    monkeypatch.setattr(run, "postgres_pods", lambda: pods.pop(0))
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    record = {}
+    restart_database(record, 0)
+    # Scaled to none, and started again only once its pod is gone: two servers never share the data.
+    assert calls == [
+        ("scale", "deployment/postgres"),
+        ("scale", "deployment/postgres"),
+        ("rollout", "status"),
+    ]
+    assert record["gone_at"] <= record["starting_at"] <= record["ready_at"]
+
+    def fails(*args):
+        raise SystemExit("kubectl failed")
+
+    monkeypatch.setattr(run, "kubectl", fails)
+    record = {}
+    restart_database(record, 0)
+    assert record == {"error": "kubectl failed"}
+
+
+def test_the_database_is_stopped_only_while_an_investigation_runs(monkeypatch):
+    started = []
+    monkeypatch.setattr(run, "restart_database", lambda record, seconds: started.append(seconds))
+    args = type("Args", (), {"database_down_seconds": 60})()
+    restarts = []
+    assert disrupt_now("database", None, [row("A", 1, 1, "queued")], 5, args, restarts) is None
+    done = disrupt_now(
+        "database", None, [row("A", 1, 1, "running"), row("B", 2, 2, "queued")], 9, args, restarts
+    )
+    for restart in restarts:
+        restart.join()
+    assert (done["seconds"], done["running"], done["queued"], started) == (9, [1], 1, [60])

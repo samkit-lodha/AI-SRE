@@ -27,7 +27,7 @@ import psycopg
 from kubernetes.client import ApiException, CustomObjectsApi
 from psycopg import Connection
 
-from sre_agent import db, memory, store
+from sre_agent import active, db, memory, store
 from sre_agent.kube import Kube, connect
 from sre_agent.settings import Settings
 
@@ -262,15 +262,18 @@ def tidy(custom: CustomObjectsApi, now: datetime | None = None) -> int:
 
 
 def watch(settings: Settings, stopping: threading.Event, kube: Kube | None = None) -> None:
-    """Keep recording decisions and posting proposals until told to stop. Errors are logged once each,
-    then tried again, so a missing resource type or a database restart can't stop the thread."""
+    """Once this copy is the active one for the decisions, keep recording them and posting proposals until
+    told to stop. Errors are logged once each, then tried again, so a missing resource type or a database
+    restart can't stop the thread."""
     custom = (kube or connect(settings)).custom
     last_error = None
     tidied = 0.0
     while not stopping.is_set():
         try:
-            with db.connect(settings) as connection:
+            with db.connect(settings, "decisions") as connection:
                 connection.autocommit = True
+                if not active.take_turn(connection, "decisions", stopping):
+                    break
                 while not stopping.is_set():
                     handled = handle_decisions(connection, custom)
                     post_proposals(connection, custom)

@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts. **Step 8 is done** (section 22). The agent runs as two copies, and the decisions, the checks on fixes and the housekeeping each work in one copy at a time. Stopped in the middle of a burst, and again as a person approved a fix, the active copy was taken over within 1.6 seconds, and the approval was carried out 4.6 seconds after it was made. Stopped for a minute in a burst, the database came back with work resuming 1.3 seconds later. Nothing was lost or done twice.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -41,6 +41,7 @@ This page explains the problem with a worked example, what stands in the way in 
 19. [Step 5: KEDA on the Mac](#19-step-5-keda-on-the-mac)
 20. [Step 6: real faults at once](#20-step-6-real-faults-at-once)
 21. [Step 7: one investigation per broken service](#21-step-7-one-investigation-per-broken-service)
+22. [Step 8: two copies of the agent, and a database restart](#22-step-8-two-copies-of-the-agent-and-a-database-restart)
 
 ## 1. The problem in one example
 
@@ -344,7 +345,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 5 | **KEDA on the Mac.** Installed with Helm at a fixed version, with the scaling rule from section 4 | The burst meets every target in section 6 on the Mac | **Done 17 Dec** (section 19): from one worker to four 34 s after the first alert, 40 of 40 answered within 84 s, back to one 5 min after; all 10 targets met; with a worker crashed and one stopped, all 12 met |
 | 6 | **Real faults under load, on the Mac.** 3 faults at once, approved, fixed and verified, with all changes audited | 3 of 3 right, verified and accounted for | **Done 18 Dec** (section 20): 3 of 3 right, verified and accounted for, twice: on their own, and during a burst of 28 false alarms that KEDA met with 4 workers. Every proposal within 40 s of its alert |
 | 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | **Done 18 Dec on the Mac** (section 21): 40 alerts on 10 copies gave 10 investigations, all 11 targets met. A memory fault's two alerts gave one proposal; the bad release sets off only one alert here. EKS at step 11 |
-| 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | |
+| 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | **Done 18 Dec on the Mac** (section 22): the active copy taken over within 1.6 s, mid-burst and mid-approval, the approval carried out 4.6 s after it was made; the database stopped for a minute mid-burst, work resumed 1.3 s after it was back. 0 lost, 0 doubled. EKS at step 11 |
 | 9 | **A second, smaller model:** measure, then decide (section 15, A5) | The 17-case result with gpt-oss-20b is recorded. It takes overflow only if it matches gpt-oss-120b | |
 | 10 | **Two clusters on the Mac** (section 15, B1 to B6). A second kind cluster with its own fixer | Every target for part 3 in section 6 met | |
 | 11 | **On EKS, one cluster.** KEDA, the split AWS roles and the two copies added to `make aws-up` and `make aws-deploy`. Every scenario for one cluster runs, including grouping, a node emptied and the database restarted. Then everything is deleted and scanned for leftovers | Every target for EKS met. Nothing left behind | |
@@ -674,11 +675,13 @@ sequenceDiagram
 - **Spread out:** PodDisruptionBudgets, and copies on different nodes, keep one copy running while a node is upgraded.
 - **The fixer stays one copy.** If it stops, approved fixes wait safely. Kubernetes starts it again within seconds, or within a few minutes if its node is lost. That is usually well inside the 30 minutes an approval lasts.
 - **Tested:** the active copy is stopped in the middle of a burst, and again in the middle of an approval. The cluster on the Mac has one node, so there its pod is deleted. On EKS, with two nodes, its node is emptied.
+- **Done at step 8 on the Mac** (section 22). Each of the three parts has a lock of its own, so they may be active in different copies. The active copy was taken over within 1.6 s in both drills. A node emptied comes at step 11.
 
 **A3. Surviving a database restart.** Step 8, and again on EKS at step 11.
 - **What:** in the middle of a burst, the database stops. On the Mac its pod is deleted; its data is kept on its own volume. On EKS the RDS database is restarted. Every connection drops and every lock goes with it. Once the database is back, step 2's clean-up has to retry exactly the interrupted work.
 - **Tested:** nothing lost or doubled, and work resumes within 3 minutes of the database coming back.
 - A live service would also keep a standby copy in a second zone (section 14, row 6). Phase 4 doesn't pay for one (above).
+- **Done at step 8 on the Mac** (section 22), with one change to the plan: the drill scales the database's deployment to none and back instead of deleting its pod, so that two database servers never share its data folder. Work resumed 1.3 s after it was back, and the interrupted work was tried again.
 
 **A4. Alerts about the agent itself.** Step 4.
 - **What:** rules on the agent's own metrics:
@@ -1775,7 +1778,7 @@ flowchart TD
 | What a worker is given | `store.take_job`, `sre_agent/worker.py` | Every alert of the incident firing now, up to 10, oldest first. The investigation records their ids in `alerts_read` (migration `013_one_incident_per_service.sql`) |
 | Reading several alerts | `sre_agent/agent.py` | The note and the alerts in the first message, and each kind's first checks once. One alert reads exactly as before |
 | Checking every alert | `sre_agent/verify.py` | Each check looks at the condition of every kind of alert in the incident, and says which still hold |
-| The setting | `sre_agent/settings.py`, `deploy/local/agent/agent.yaml` | `SRE_GROUP_BY_SERVICE`, on by default and set on the agent's pod explicitly. The EKS files reuse it |
+| The setting | `sre_agent/settings.py`, `deploy/local/agent/agent.yaml` | `SRE_GROUP_BY_SERVICE`, on by default and set on the agent's pod explicitly. The EKS files set the agent's settings in a list of their own, which missed it until step 8 added it (section 22); it was on there anyway, by default |
 | The command line | `sre_agent/cli.py` | `sre investigate` gives the agent every alert firing about the service, and `sre show` lists an incident's alerts |
 | The load tests | `loadtest/run.py`, `loadtest/real_faults.py`, `evals/run.py` | They read the setting from the cluster. A burst matches each alert to the incident it joined, and counts cost and model requests once per investigation. With grouping on, the burst has an 11th target, one incident per service answered once, and the faults test an 8th, one investigation per broken copy. The test suite and the faults test find a case's investigation by the alerts in its incident, not by the alert that opened it. The faults test also waits for any open incident about its copies to close, since a fault's alert would join it, and `--decide-after` makes the tester wait before deciding, as a person would |
 
@@ -1935,3 +1938,275 @@ All 8 targets were met again. 6 changes, all matched to the test or an approved 
 8. **One investigation takes a little longer, and costs the same.** In the burst, the median was 7.0 s, against 4.5 s at step 5. Each still made 1 or 2 model requests, with about 5,200 input tokens, against about 5,400 in the bursts of 17 December. The answers still came sooner overall, as there was less waiting.
 
 **Costs:** 2.2 cents of model calls, billed to the old account: 1.3 cents for the burst, 0.45 for run 2 and 0.47 for run 3. Nothing ran on AWS. Phase 4 so far: about 42 cents.
+
+## 22. Step 8: two copies of the agent, and a database restart
+
+Until step 8, the agent's pod ran as one copy. It holds the webhook that Alertmanager calls, and three loops: the **decisions** loop, which records people's decisions and posts proposals, the **verifier**, which checks applied fixes, and the **housekeeping**, which every minute takes back abandoned work and starts follow-up investigations. While that one pod was being replaced, for an upgrade or after a crash, none of them ran:
+- Alertmanager's calls failed, and it sent them again later;
+- a person's approval waited, unrecorded, and so did its fix;
+- an applied fix went unchecked.
+
+Step 8 runs the agent as two copies, and shows what happens when the active copy is stopped, and when the database itself stops, in the middle of the work.
+
+**In short: a copy of the agent, or the database for a minute, can now stop in the middle of the work, and nothing is lost or done twice.**
+- **The active copy stopped in a burst of 40 alerts:** the other copy took over its parts 1.6 seconds later. All 12 targets met.
+- **The database stopped in the same burst for a minute:** work resumed 1.3 seconds after it was back, and the 3 investigations it cut off were tried again. All 10 targets that apply met.
+- **The active copy stopped as a proposal waited, and the tester approved at that moment:** the other copy recorded the approval 2.3 seconds after it was made, and the fix went in 4.6 seconds after it was made. All 10 targets met.
+
+The step cost 6.3 cents.
+
+### What runs where
+
+| Part | Copies at work | Why that's safe |
+| --- | --- | --- |
+| The webhook | **Both** | Each alert is saved in one transaction. An alert sent twice, or to both copies at once, is matched to the one already saved, and the incident's row lock keeps two alerts from starting two investigations (step 7) |
+| The relay (on AWS) | **Both** | It claims queued work in one statement, so each piece is sent once (decision 31) |
+| The decisions loop, the verifier, the housekeeping | **One at a time**, each in whichever copy holds its lock | They read their work without claiming it row by row. Two copies would record a decision twice, post a proposal twice, or check a fix twice |
+| The workers | As many as KEDA runs (step 5) | Each investigation is claimed and locked by its worker (step 2) |
+| The fixer | One | If it stops, approved fixes wait in the database. Kubernetes starts it again within seconds, well inside the 30 minutes an approval lasts (section 15, A2) |
+
+### How a part takes its turn
+
+Each of the three parts takes a Postgres advisory lock of its own when it starts, on a connection of its own, and does all its work on that connection. The other copy's same part asks for the lock every 2 seconds, and stands by while it's refused.
+
+```mermaid
+sequenceDiagram
+    participant A as Copy A, active
+    participant D as Postgres
+    participant B as Copy B, standing by
+    A->>D: lock "decisions"? granted
+    B->>D: lock "decisions"? refused
+    Note over B: asks again every 2 s
+    A->>D: record decisions, post proposals,<br/>on the same connection
+    Note over A: Kubernetes deletes the pod
+    A--xD: the connection ends,<br/>and the lock goes with it
+    B->>D: lock "decisions"? granted
+    B->>D: record decisions, post proposals
+    Note over A,B: Kubernetes starts a new copy,<br/>which stands by
+```
+
+**Why the lock and the work share a connection.** Postgres keeps a lock for as long as the connection that took it. So a copy that has lost its lock has lost the connection it works on too, and can't go on working beside the copy that took over. There is no moment when both believe they're active.
+
+**The three parts are separate.** Each has its own lock, so they needn't be in the same copy. When the two copies start together, one may hold the decisions and the verifier and the other the housekeeping.
+
+**How a copy goes, and when its locks go:**
+
+| How the copy stops | What Postgres sees | When the other copy takes over |
+| --- | --- | --- |
+| Deleted, as in an upgrade or a node being emptied | The program stops its loops and closes its connections | Within about 2 s: its next try |
+| Crashed | The operating system closes the dead program's connections | Within about 2 s |
+| Cut off, as when its node is lost | Nothing at all: the connection just goes quiet | Within about 25 s (below) |
+
+**Keepalives, for a copy that's cut off.** Without them, Postgres would keep a silent connection, and its locks, for up to two hours, the system default. Now every connection asks for checks from both ends. Postgres checks a connection that has been quiet for 10 seconds, and drops it after 3 checks 5 seconds apart go unanswered. The program checks the database the same way, so it notices too.
+- **Tested:** the settings are checked by the unit tests, and live: on a connection made inside an agent's pod, Postgres reads the three settings as 10, 5 and 3. The handover when Postgres drops a copy's connection is tested at the unit level.
+- **Not tested:** a copy really cut off. On the Mac's one-node cluster, a copy can be deleted or crashed but not cut off. Emptying a node on EKS at step 11 stops the copy gracefully, so a node lost outright isn't tested in Phase 4.
+
+**Which copy is active, at a glance.** Each connection now gives Postgres its pod and its part as its name, such as `sre-agent-5b5984f558-nc6jl/housekeeping`. `loadtest` reads the holders this way, and anyone can, from `pg_locks` and `pg_stat_activity` (`sre_agent/active.py`: `holders`).
+
+### The Kubernetes side
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Copies | 2 | One to work, one to take over |
+| Upgrades | One new copy first, then one old copy stopped, never fewer than 2 running | An upgrade never leaves the webhook without a copy |
+| Spread | Copies on different nodes where there are several | Losing a node loses one copy. On the Mac's one node, both share it |
+| Disruption budget | At least 1 copy | Emptying nodes for an upgrade takes one copy at a time, and the next only once its replacement runs |
+| Migrations | Usable by the release before | During an upgrade, both releases run against one database, as the workers already needed (step 3) |
+
+### The database restart
+
+When the database stops, every connection drops, and every lock with it. Each program reconnects every 2 seconds until it's back:
+
+| Program | While the database is away | Once it's back |
+| --- | --- | --- |
+| Webhook | Answers Alertmanager with an error | Alertmanager sends every alert still firing again, at its group's next send (every 30 s), so none is lost |
+| Worker | Its investigation can't record anything, and stops | The housekeeping finds the investigation marked running with no worker's lock, fails it, and queues it again (step 2) |
+| The three loops | Wait | Each takes its lock again; one copy or the other may win it |
+| Fixer | Waits | Carries on with approved fixes |
+
+**Stopped by scaling to none, not by deleting its pod.** The plan said to delete the database's pod. But Kubernetes starts a replacement as soon as a pod is asked to go, while the old one is still stopping. On the Mac both would use the same data folder, and two Postgres servers on one folder can corrupt it. So the drill scales the database's deployment to none, waits until its pod has gone, keeps it down for 60 seconds, then scales it back to one. Its data stays on its own volume throughout. On EKS, at step 11, RDS restarts it.
+
+**A fast stop.** Asked to stop, Postgres waits for every client to leave first. The agent's connections never leave, so it would be killed after 30 seconds, without saving its work cleanly. A pre-stop command now tells it to stop at once instead: it ends every session, saves its work and stops within seconds.
+
+**`make connect` keeps up.** A forward to a pod ends when that pod goes. Each of the three forwards now starts again, a second later, so the Mac reaches the new database pod without being restarted.
+
+### What was built
+
+| Part | File | What it does |
+| --- | --- | --- |
+| Taking a turn | `sre_agent/active.py` (new) | `take_turn`: wait until this connection holds the part's lock, trying every 2 s. `holders`: which pod holds each part now |
+| The three loops | `sre_agent/server.py` (housekeeping), `sre_agent/decisions.py`, `sre_agent/verify.py` | Each connects under its part's name, takes its turn, then works on that connection until told to stop. If the database goes, each reconnects and takes its turn again |
+| Named connections, keepalives | `sre_agent/db.py` | Every connection gives its pod and part as its name, waits at most 5 s to connect, and asks for keepalive checks from both ends |
+| Two copies | `deploy/local/agent/agent.yaml` | 2 copies, upgraded one new copy first, spread across nodes, and a disruption budget of at least 1 |
+| A fast database stop | `deploy/local/agent/postgres.yaml` | The pre-stop command that tells Postgres to stop at once |
+| EKS | `deploy/aws/kubernetes/kustomization.yaml` | The agent's settings there replace the whole list, so step 7's `SRE_GROUP_BY_SERVICE` was missing. Added; the rest of step 8 reaches EKS through the shared files at step 11 |
+| Forwards that come back | `Makefile`: `make connect` | Each forward starts again a second after it ends |
+| The drills | `loadtest/run.py`, `loadtest/real_faults.py` | `burst --stop-agent-at S` deletes the pod active for the most parts, S seconds in, and times the other copy taking every part over. `burst --stop-database-at S` stops the database once an investigation runs, keeps it down `--database-down-seconds` (60), starts it again, and keeps reading through the gap. `faults --stop-agent` deletes the copy active for the decisions as the first proposal waits, then decides at once, and times the decision to the fix |
+
+The unit tests went from 523 to 550:
+- `tests/test_active.py`: one copy at a time, each part separate, a copy cut off by Postgres handing over, and a lock in another database on the same server not counted;
+- `tests/test_db.py`: connections named and kept alive;
+- `tests/test_loadtest.py` and `tests/test_real_faults.py`: the drills' timings and targets.
+
+Before the drills, the active copy was stopped seven times while the agent was idle: in two rolling restarts, by deleting its pod, and four times within 3 seconds of its starting. Each time, the parts were held again within 0.3 to 1.3 seconds. The first deploy, though, held its parts for 30 seconds (finding 4).
+
+### Run 1: the active copy stopped mid-burst
+
+```
+uv run loadtest burst --stop-agent-at 20
+```
+
+(`loadtest-2026-12-18-1111`)
+
+The same burst of 40 false alarms on 10 copies as at step 7. At the start, one copy, `brn5w`, was active for the decisions and the verifier, and the other, `nc6jl`, for the housekeeping. 21.4 seconds in, while the workers were busy, the drill deleted `brn5w`.
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 11:11:24.0 | The first alert was sent |
+| 11:11:45.5 | **`brn5w` was deleted.** Kubernetes started a replacement, `ggl4z`, at once |
+| 11:11:46.9 | **`ggl4z` took the decisions and the verifier, 1.6 s later.** `nc6jl` kept the housekeeping throughout |
+| 11:12:37.0 | The last alert was answered |
+
+| | Step 7 (`loadtest-2026-12-18-1002`) | **Step 8, run 1** (`loadtest-2026-12-18-1111`) |
+| --- | --- | --- |
+| Lost, investigated twice | 0, 0 | **0, 0** |
+| Incidents, investigations | 10, 10 | **10, 10** |
+| First alert until the last answer | 73 s | **73 s** |
+| Alert to answer: median, 95th percentile | 17.5 s, 33 s | **17.9 s, 32 s** |
+| Workers | 3 from 34 s | **3 from 40 s** |
+| Alertmanager's calls to the agent that failed | 0 | **0** |
+| Cost | 1.3 cents | **1.6 cents** |
+| Targets | all 11 met | **all 12 met**, with the new one: the other copy took over within 30 s |
+
+The webhook ran in both copies throughout, so Kubernetes simply sent Alertmanager's calls to the copy still running. None of them failed.
+
+### Run 2: the database stopped mid-burst
+
+```
+uv run loadtest burst --stop-database-at 25 --database-down-seconds 60
+```
+
+(`loadtest-2026-12-18-1126`; the first try, `loadtest-2026-12-18-1117`, is below)
+
+The same burst. 27.5 seconds in, with three investigations running and one queued, the drill stopped the database for a minute. The burst kept polling, and read again once it was back.
+
+```mermaid
+gantt
+    title The database stopped mid-burst, 18 December (UTC)
+    dateFormat HH:mm:ss.SSS
+    axisFormat %H:%M:%S
+    section The database
+    running                              :11:26:22.509, 11:26:50.665
+    stopped                              :crit, 11:26:50.665, 11:27:51.574
+    running again                        :11:27:51.574, 11:28:14.000
+    section Investigations 501 to 503
+    running                              :11:26:45.088, 11:26:50.665
+    cut off                              :crit, 11:26:50.665, 11:27:53.529
+    tried again as 509 to 511            :11:28:01.923, 11:28:13.905
+```
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 11:26:22.5 | The first alert was sent |
+| 11:26:50.0 | KEDA had 3 workers running |
+| 11:26:50.1 | **The drill stopped the database**, with investigations 501, 502 and 503 running |
+| 11:26:50.7 | Its pod was gone, after its fast stop. Every program lost its connection, and every lock went with it |
+| | For the next minute: Alertmanager's calls to the agent failed 4 times. It kept the alerts and sent them again, as it does at each 30-second send. The workers, the agent's loops and the fixer tried to reconnect every 2 seconds |
+| 11:27:51.6 | **The database was back**, with its data |
+| 11:27:52.8 | **Work resumed**: the queued investigation started, 1.3 s after |
+| 11:27:53.5 | The housekeeping, which had taken its lock again in the first second, found 501 to 503 marked running with no worker holding them. It failed them, "The worker stopped before finishing", and queued each again |
+| 11:28:13.9 | The last of them, tried again as 509 to 511, ended "inconclusive", like the other 37 |
+
+| | Run 1, no stop | **Run 2, the database stopped for 61 s** |
+| --- | --- | --- |
+| Lost, investigated twice | 0, 0 | **0, 0** |
+| Investigations | 10 | **13: the 10, and the 3 cut off, tried again** |
+| First alert until the last answer | 73 s | **111 s** |
+| Alert reaching the agent: median, latest | 10 s, 30 s | **43 s, 77 s**: 28 of the 40 waited in Alertmanager |
+| Alert to answer: median, 95th percentile | 17.9 s, 32 s | **66 s, 104 s** |
+| Database back to work resuming | | **1.3 s** |
+| Workers | 3 from 40 s | **3 from 28 s, then 4** |
+| Cost | 1.6 cents | **2.1 cents** |
+| Targets | all 12 met | **all 10 that apply met** |
+
+**Two time targets were left out.** With the database stopped for a minute on purpose, "every alert answered within 2.5 minutes of the first" and "median under 1 minute" measure the stop, not the agent. Step 8's own target replaces them: work resumes within 3 minutes of the database coming back, and the interrupted work is tried again. Both the burst's report and its printout say so.
+
+**The first try** (`loadtest-2026-12-18-1117`) went the same way: 0 lost, 0 investigated twice, the three cut-off investigations tried again, and work resumed 1.3 seconds after the database was back. But its report failed "a second worker within 60 s". The burst counted the workers only when it could read the database, so it saw none during the gap, and its first count after was at 91 s. Prometheus's record shows 3 workers ready by 11:18:15, 41 s after the first alert. The burst now counts the workers every 3 seconds through a gap, and the second try met the target, at 28 s. The first try also had a false alarm answered with a proposal (finding 5).
+
+### Run 3: the active copy stopped as a proposal waits
+
+```
+uv run loadtest faults --first-copy 4 --stop-agent
+```
+
+(`faults-2026-12-18-1258`)
+
+The three real faults of section 20, on `shop-04`, `shop-05` and `shop-06`. With `--stop-agent`, the first proposal to arrive has the copy active for the decisions deleted under it, and the tester approves at that same moment. So the approval is made while no copy is recording decisions. At the start, one copy, `hrth9`, was active for all three parts.
+
+```mermaid
+sequenceDiagram
+    participant T as Tester
+    participant K as Kubernetes
+    participant A as Copy hrth9
+    participant N as New copy 5w7qb
+    participant D as Postgres
+    participant F as Fixer
+    Note over A: active for the decisions,<br/>housekeeping and verifier
+    Note over D: 12:59:21 investigation 514's<br/>proposal for shop-06 waits
+    T->>K: 12:59:21.9 delete hrth9
+    T->>K: 12:59:21.9 approve, as a Decision
+    A--xD: its connections end, its locks go
+    N->>D: 12:59:23.265 three locks? granted
+    N->>K: reads the Decision
+    N->>D: 12:59:23.282 records the approval
+    N->>K: answers in the Decision's status
+    F->>D: 12:59:25.6 rolls shop-06 back
+```
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 12:58:11 | **`shop-04`, `shop-05` and `shop-06` were broken at once** |
+| 12:59:21 | `shop-06`'s bad setting: investigation 514 proposed rolling back to the earlier setting, 27.6 s after its alert |
+| 12:59:21.9 | **The drill deleted `hrth9`, and the tester approved 514 at once.** Kubernetes accepted the approval at 12:59:21 |
+| 12:59:23.3 | **`5w7qb`, which Kubernetes had just started in `hrth9`'s place, took all three parts**, 1.4 s after the stop. It tried as it started; the other copy, `9ck45`, was between its 2-second tries |
+| 12:59:23.3 | `5w7qb` recorded the approval 17 ms later: **2.3 s after it was made** |
+| 12:59:25.6 | The fixer rolled `shop-06` back: **4.6 s after the approval was made** |
+| 13:01:35 | `shop-06`'s alert condition cleared. The verifier, now in `5w7qb`, confirmed it a minute later |
+| 13:00:01, 13:04:02 | The tester approved the other two proposals, and `5w7qb` recorded each within 2.6 s |
+
+| | `shop-04`: a bad release | `shop-05`: too little memory | `shop-06`: a bad setting |
+| --- | --- | --- | --- |
+| Cause and fix, graded | **right**, **right** | **right**, **right** | **right**, **right** |
+| Alert to proposal | 24.9 s | 25.6 s | 27.6 s |
+| Alert to verified | 146 s | 112 s | 226 s |
+| Cost | 0.15 cents | 0.16 cents | 0.16 cents |
+
+All 10 targets were met, with the two new ones: the other copy took over within 30 s, and a decision made meanwhile was carried out within 60 s. 6 changes, all matched to the test or an approved fix. One worker throughout, and 0.47 cents.
+
+**A first try, on `shop-07` to `shop-09`, was abandoned** (finding 6). The copies were put back, and their proposals were cancelled when their alerts cleared. Nothing was approved or applied.
+
+### What step 8 found
+
+1. **The other copy takes over in under 2 seconds, however the copy stops.** It took 1.4 to 1.6 s in the three drills, and 0.3 to 1.3 s in seven stops while the agent was idle, against a target of 30 s. Whichever copy asks first wins. A standby asks every 2 seconds, and a new pod asks as it starts, so in runs 1 and 3 Kubernetes' replacement for the deleted copy won.
+2. **A decision made during a takeover isn't lost.** It stays in Kubernetes until a copy records it. In run 3 that took 2.3 s, and its fix went in 4.6 s after the approval, against a target of 60 s. The tester saw nothing unusual: the answer in the decision's status came from the new copy.
+3. **A minute without the database cost about that minute, and nothing else.** In both runs, work resumed 1.3 s after the database was back. Each time, the housekeeping failed the three cut-off investigations within 2 s of taking its lock again, and they were tried again, none lost or answered twice. Alertmanager kept the alerts it couldn't deliver and sent them again at its next send, so 28 of 40 alerts reached the agent 30 to 77 s after they were sent.
+4. **The first deploy held the parts for 30 seconds.** `make agent`'s first run went from one copy to two, then restarted both. A pod deleted about 2 seconds after it started had become active, and its locks went only when Kubernetes killed it, 30 s later.
+   - **Not repeated:** it didn't happen in seven tries meant to repeat it, including four stops of a copy that had become active as it started. Its logs were gone.
+   - **What it means:** 30 s is Kubernetes' grace period for a pod to stop, so in the worst case seen, a takeover is at the edge of its 30 s target.
+   - **Next:** step 11 watches for it on EKS. If it comes back, a grace period of 10 s for the agent would bound it: the agent needs only a second to stop.
+5. **A false alarm got a wrong proposal, from the model, not from step 8.** In the first database run, investigation 497 answered a false alarm about `shop-05` by citing the memory fault injected there an hour earlier. That limit, 96 MiB, had been raised to 256 MiB by step 7's approved fix, and the pod had run with it since.
+   - **Caught twice:** the code refused the first proposal ("The memory limit can only be raised. It is 256Mi now"). The model then proposed 256 to 512 MiB, which is within the rules. Nobody approved it, and it was cancelled when the alerts cleared. Approval by a person is what stopped it, as designed.
+   - **Next:** a false alarm on a service that had a real, fixed fault within the hour is a case worth adding to the test suite, and to step 9's comparison of models.
+6. **The drills had two bugs of their own, both fixed with tests.**
+   - **Locks in other databases:** `holders` counted the locks of every database on the server. The test suite's stand-in copies, in its own database, use the same numbers. While the tests ran during the first try of run 3, they looked like the agent's copies, and the drill tried to delete a pod that didn't exist. Its decision threads stopped, so it was abandoned and run again on other copies. The same bug made the test suite hang once the real agent held the locks. `holders` now counts only its own database, and a failed stop is recorded, not fatal.
+   - **No worker counts while the database was away:** the burst counted workers only when it could read the database. That failed "a second worker within 60 s" in the first database run, though Prometheus shows 3 ready at 41 s. The burst now counts them through the gap.
+7. **Noisy logs while the database is away.** Each loop logs "database connection lost", with the full error, at every 2-second try: 83 times in the minute, from the two copies. Step 8 doesn't change it. Logging the first loss, then a count once the database is back, would be enough.
+8. **On the Mac, both copies share one node.** Spreading them across nodes, and the disruption budget, are only really tested on EKS, at step 11, where a node is emptied.
+
+**Costs:** 6.3 cents of model calls, billed to the old account:
+- run 1: 1.6 cents;
+- the two database runs: 1.8 and 2.1 cents;
+- run 3: 0.5 cents;
+- run 3's abandoned first try: 0.3 cents.
+
+Nothing ran on AWS. Phase 4 so far: about 48 cents.

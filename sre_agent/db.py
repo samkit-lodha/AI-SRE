@@ -1,6 +1,7 @@
 """Database connections and schema migrations."""
 
 import os
+import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
@@ -15,6 +16,18 @@ from sre_agent.agent import SERIALIZER
 from sre_agent.settings import Settings
 
 _LOCK = "hashtext('sre_agent.migrate')"
+
+# A program's locks last as long as its connection. If its pod vanishes without closing the connection, as
+# when its node is lost, Postgres would keep the connection, and the locks, for up to two hours, the
+# system's default. With these, Postgres checks a connection that has been quiet for 10 s, and drops it
+# after 3 checks 5 s apart go unanswered: about 25 s. The program checks the database the same way.
+KEEPALIVES = {
+    "keepalives": 1,
+    "keepalives_idle": 10,
+    "keepalives_interval": 5,
+    "keepalives_count": 3,
+    "options": "-c tcp_keepalives_idle=10 -c tcp_keepalives_interval=5 -c tcp_keepalives_count=3",
+}
 
 
 @cache
@@ -49,8 +62,20 @@ def _sign_in(settings: Settings) -> dict:
     return {"password": token}
 
 
-def connect(settings: Settings) -> psycopg.Connection:
-    return psycopg.connect(settings.database_url, connect_timeout=5, **_sign_in(settings))
+def name(part: str | None = None) -> str:
+    """How a connection shows in Postgres (`pg_stat_activity.application_name`): the pod's name, which is
+    its host name in Kubernetes, and the part of the program it is for."""
+    return f"{socket.gethostname()}/{part}"[:63] if part else socket.gethostname()[:63]
+
+
+def connect(settings: Settings, part: str | None = None) -> psycopg.Connection:
+    return psycopg.connect(
+        settings.database_url,
+        connect_timeout=5,
+        application_name=name(part),
+        **KEEPALIVES,
+        **_sign_in(settings),
+    )
 
 
 @contextmanager
@@ -61,6 +86,8 @@ def checkpoints(settings: Settings) -> Iterator[PostgresSaver]:
         autocommit=True,
         prepare_threshold=0,
         connect_timeout=5,
+        application_name=name("checkpoints"),
+        **KEEPALIVES,
         **_sign_in(settings),
     ) as connection:
         yield PostgresSaver(connection, serde=SERIALIZER)

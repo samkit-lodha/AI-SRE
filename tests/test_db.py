@@ -47,8 +47,19 @@ def rds(monkeypatch):
 def test_locally_the_password_in_the_url_is_used(opened, rds):
     db.connect(Settings(database_url=LOCAL_URL))
 
-    assert opened == [(LOCAL_URL, {"connect_timeout": 5})]
+    [(url, given)] = opened
+    assert url == LOCAL_URL and "password" not in given
+    assert given["connect_timeout"] == 5 and given["application_name"] == db.name()
     assert rds.asked == []
+
+
+def test_every_connection_is_kept_alive_from_both_ends(opened, rds):
+    """So the locks of a pod that vanished go within about 25 s (docs/scale.md, step 8)."""
+    db.connect(Settings(database_url=LOCAL_URL), "decisions")
+    [(_, given)] = opened
+    assert given["application_name"] == db.name("decisions")
+    assert (given["keepalives"], given["keepalives_idle"], given["keepalives_count"]) == (1, 10, 3)
+    assert "-c tcp_keepalives_idle=10" in given["options"]
 
 
 def test_on_aws_every_connection_gets_a_fresh_token(opened, rds):

@@ -4,6 +4,8 @@ each in its own way, and each followed through the agent as the test suite follo
     uv run loadtest faults                  shop-01 gets a bad release, shop-02 too little memory,
                                             shop-03 a bad setting
     uv run loadtest faults --first-copy 8   the same on shop-08, shop-09 and shop-10
+    uv run loadtest faults --stop-agent     and stop the active copy of the agent as the first proposal
+                                            waits for its decision, then decide at once (step 8)
 
 For each copy: its alert fires, the agent investigates and proposes a fix, the tester decides on it as a
 careful person would (approving only a fix the test suite grades right), the fixer applies it, and the
@@ -45,7 +47,19 @@ from evals.run import (
 from faults.catalog import on
 from faults.cli import ALERTMANAGER, CONTEXT, inject, kubectl, wait_until
 from loadtest import copies
-from loadtest.run import RESULTS, grouped_by_service, now, scaling, seconds, worker_count, workers
+from loadtest.run import (
+    RESULTS,
+    TAKE_OVER_WITHIN,
+    Takeover,
+    check_copies,
+    grouped_by_service,
+    now,
+    scaling,
+    seconds,
+    stop_active_copy,
+    worker_count,
+    workers,
+)
 from sre_agent import db, store
 from sre_agent.settings import Settings
 
@@ -73,6 +87,8 @@ CLEAR_WITHIN = 10 * 60
 PLACES = 10
 # A try turned away by Bedrock is queued again as a new try, so it isn't an answer.
 NOT_YET = ("queued", "running", "throttled")
+# Step 8: a decision made while the other copy of the agent takes over is carried out within this.
+CARRIED_OUT_WITHIN = 60
 
 
 def say(copy: str, text: str) -> None:
@@ -155,6 +171,64 @@ def knock_ons(rows: list[dict], followed: list[dict]) -> list[dict]:
     return [r for r in rows if r["id"] > last_try.get(r["incident_id"], 0)]
 
 
+class AgentStop:
+    """Step 8: the active copy of the agent stopped as the first proposal waits for its decision, which is
+    then made at once, while the other copy takes over."""
+
+    def __init__(self, settings: Settings):
+        self.settings, self.lock = settings, threading.Lock()
+        self.stopped: dict | None = None
+        self.watcher: Takeover | None = None
+
+    def before_deciding(self, connection, copy: str, investigation: int) -> None:
+        """Stop the copy active for the decisions, the first time a proposal is about to be decided."""
+        with self.lock:
+            if self.stopped is not None:
+                return
+            try:
+                stopped = stop_active_copy(connection, "decisions")
+            except SystemExit as error:  # kubectl failed. Noted, so the test goes on and fails its target
+                stopped = {"kind": "agent", "error": str(error)}
+            self.stopped = stopped or {"kind": "agent", "error": "no copy is active for the decisions"}
+            self.stopped["investigation"] = investigation
+            if "error" in self.stopped:
+                say(copy, f"couldn't stop the active copy: {self.stopped['error']}")
+            if "pod" in self.stopped:
+                self.watcher = Takeover(self.settings, self.stopped)
+                self.watcher.start()
+                say(
+                    copy,
+                    f"stopped {self.stopped['pod']}, the active copy for: {', '.join(self.stopped['parts'])}",
+                )
+
+    def outcome(self, connection) -> dict | None:
+        """The takeover, and how long the decision made meanwhile took to be recorded and its fix applied.
+        None if no proposal came to be decided on."""
+        if self.stopped is None:
+            return None
+        found = dict(self.stopped)
+        if self.watcher is not None:
+            self.watcher.join()
+            found |= self.watcher.outcome()
+        decided = connection.execute(
+            "SELECT made_at, recorded_at FROM decisions WHERE investigation_id = %s ORDER BY made_at LIMIT 1",
+            (found["investigation"],),
+        ).fetchone()
+        fixed = connection.execute(
+            "SELECT status, finished_at FROM fixes WHERE investigation_id = %s", (found["investigation"],)
+        ).fetchone()
+        made, recorded = decided or (None, None)
+        status, finished = fixed or (None, None)
+        return found | {
+            "decision_made_at": made,
+            "decision_recorded_at": recorded,
+            "fix": status,
+            "fix_finished_at": finished,
+            "seconds_decision_to_recorded": seconds(recorded, made),
+            "seconds_decision_to_fix_applied": seconds(finished, made) if status == "applied" else None,
+        }
+
+
 def follow(
     copy: str,
     fault: str,
@@ -163,10 +237,12 @@ def follow(
     settings: Settings,
     changes: Changes,
     decide_after: float = 0,
+    stop: AgentStop | None = None,
 ) -> dict:
     """Follow one copy's fault: its alert's investigation, the decision, the fix and the check. With
     `decide_after`, the tester waits that many seconds before deciding, as a person would, so that other
-    alerts from the fault can arrive while the proposal waits."""
+    alerts from the fault can arrive while the proposal waits. With `stop`, the first proposal about to be
+    decided on has the active copy of the agent stopped under it."""
     case = CASES[fault]
     base = {"copy": copy, "case": fault, "fault": fault, "alert": case.alert}
     with db.connect(settings) as connection:
@@ -185,6 +261,8 @@ def follow(
             threading.Event().wait(decide_after)
             [found] = [r for r in investigations_since(connection, newest) if r["id"] == found["id"]]
             say(copy, f"its incident's alerts now: {', '.join(sorted(found['alert_names']))}")
+        if stop is not None and found["status"] == "awaiting_approval":
+            stop.before_deciding(connection, copy, found["id"])
         decided = carry_out(connection, case, found, changes)
         if decided["decision"]:
             why = decided["decision_reason"]
@@ -239,6 +317,8 @@ def summarize(
     settings: Settings,
     cleared: float | None,
     grouped: bool = False,
+    stopped: dict | None = None,
+    stop_requested: bool = False,
 ) -> dict:
     count = len(results)
     applied = [f for f in fixes if f["status"] == "applied"]
@@ -282,6 +362,16 @@ def summarize(
         # Since step 7, a second alert about a broken copy joins its incident instead of starting another
         # investigation.
         summary["targets"][f"one investigation for each of the {count} broken copies"] = not knock_on
+    if stop_requested:
+        stopped = stopped or {}
+        taken, carried = stopped.get("seconds_to_take_over"), stopped.get("seconds_decision_to_fix_applied")
+        summary["agent_stopped"] = stopped or None
+        summary["targets"] |= {
+            "the other copy of the agent took over within 30 s": taken is not None
+            and taken <= TAKE_OVER_WITHIN,
+            "a decision made meanwhile was carried out within 60 s": carried is not None
+            and carried <= CARRIED_OUT_WITHIN,
+        }
     return summary
 
 
@@ -299,6 +389,8 @@ def real_faults(args: argparse.Namespace) -> None:
     with db.connect(settings) as connection:
         connection.autocommit = True
         check_ready(connection, settings, plan)
+        if args.stop_agent:
+            check_copies(connection)
         if not changes.started.wait(30):
             sys.exit("Couldn't start watching the deployments in shop.")
         image = kubectl(
@@ -320,8 +412,10 @@ def real_faults(args: argparse.Namespace) -> None:
                 "scaling": scaling(),
                 "grouped_by_service": grouped,
                 "decide_after": args.decide_after,
+                "stop_agent": args.stop_agent,
             },
         }
+        stop = AgentStop(settings) if args.stop_agent else None
         newest = connection.execute("SELECT coalesce(max(id), 0) FROM investigations").fetchone()[0]
         report["started"] = began = now()
         watcher = Watcher(began)
@@ -338,7 +432,7 @@ def real_faults(args: argparse.Namespace) -> None:
         threads = [
             threading.Thread(
                 target=lambda c=copy, f=fault: results.__setitem__(
-                    c, follow(c, f, newest, began, settings, changes, args.decide_after)
+                    c, follow(c, f, newest, began, settings, changes, args.decide_after, stop)
                 ),
                 daemon=True,
             )
@@ -397,7 +491,10 @@ def real_faults(args: argparse.Namespace) -> None:
                 (began,),
             ).fetchall()
         changed = audit(changes.seen, actions, fixes)
-        summary = summarize(ordered, knock_on, changed, fixes, rows, settings, cleared, grouped)
+        stopped = stop.outcome(connection) if stop else None
+        summary = summarize(
+            ordered, knock_on, changed, fixes, rows, settings, cleared, grouped, stopped, args.stop_agent
+        )
         report |= {
             "finished": now(),
             "summary": summary,
@@ -437,6 +534,11 @@ def add_commands(commands) -> None:
         type=float,
         default=0,
         help="seconds the tester waits before deciding on each proposal, as a person would (default: none)",
+    )
+    broken.add_argument(
+        "--stop-agent",
+        action="store_true",
+        help="stop the active copy of the agent as the first proposal waits, then decide at once (step 8)",
     )
     broken.add_argument("--note", default="", help="saved with the report, such as what was being tried")
     broken.set_defaults(run=real_faults)

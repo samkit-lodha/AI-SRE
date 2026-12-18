@@ -86,12 +86,15 @@ webhook-token: ## Create the token Alertmanager sends to the agent, if it doesn'
 	done
 	@echo "The webhook token is in place in the sre and monitoring namespaces"
 
+# A forward goes to one pod, and stops when that pod goes, as the database's does in the step 8 drill
+# (docs/scale.md). Each forward is started again a second later, to whichever pod runs then.
 connect: ## Forward the database, Prometheus and Alertmanager to this machine, until Ctrl+C
 	@echo "Database on localhost:15432, Prometheus on 19090, Alertmanager on 19093. Press Ctrl+C to stop."
 	@trap 'kill 0' INT TERM EXIT; \
-	$(KUBECTL) port-forward -n sre svc/postgres 15432:5432 & \
-	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 19090:9090 & \
-	$(KUBECTL) port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 19093:9093 & \
+	forward() { while true; do $(KUBECTL) port-forward -n $$1 svc/$$2 $$3; sleep 1; done; }; \
+	forward sre postgres 15432:5432 & \
+	forward monitoring monitoring-kube-prometheus-prometheus 19090:9090 & \
+	forward monitoring monitoring-kube-prometheus-alertmanager 19093:9093 & \
 	wait
 
 test: ## Run the linter and tests (database tests need `make connect`, permission tests the cluster)

@@ -1,6 +1,10 @@
-"""The service that is always on, as one pod, `sre-agent`: it receives alerts and queues them, tells the
-workers through SQS on AWS, posts proposed fixes and records people's decisions on them, verifies applied
-fixes, and does the once-a-minute housekeeping.
+"""The service that is always on, `sre-agent`: it receives alerts and queues them, tells the workers
+through SQS on AWS, posts proposed fixes and records people's decisions on them, verifies applied fixes,
+and does the once-a-minute housekeeping.
+
+Two copies run, so that losing one, or the node it runs on, stops nothing (docs/scale.md, step 8). Both
+take alerts and, on AWS, relay new work. The housekeeping, the decisions loop and the verifier each run in
+one copy at a time, the one holding that part's lock, and stand by in the other (active.py).
 
 The investigations themselves run in the workers, a deployment of their own (worker.py, docs/scale.md,
 step 3). This pod never calls a model, so it holds no Bedrock key, and it can't be slowed down by a
@@ -20,7 +24,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from sre_agent import alerts, db, decisions, metrics, outbox, store, verify
+from sre_agent import active, alerts, db, decisions, metrics, outbox, store, verify
 from sre_agent.settings import Settings
 
 POLL_SECONDS = 2
@@ -63,13 +67,16 @@ def housekeeping(connection: psycopg.Connection, settings: Settings) -> None:
 
 
 def keep_house(settings: Settings, stopping: threading.Event) -> None:
-    """Do the housekeeping at once, then every minute until told to stop, reconnecting if the database
-    goes away. Its connection never runs an investigation, so it holds no investigation's lock, and
-    `store.recover` can tell every worker's live work from abandoned work."""
+    """Once this copy is the active one for the housekeeping, do it at once, then every minute until told
+    to stop, reconnecting if the database goes away. Its connection never runs an investigation, so it
+    holds no investigation's lock, and `store.recover` can tell every worker's live work from abandoned
+    work."""
     while not stopping.is_set():
         try:
-            with db.connect(settings) as connection:
+            with db.connect(settings, "housekeeping") as connection:
                 connection.autocommit = True
+                if not active.take_turn(connection, "housekeeping", stopping):
+                    break
                 while not stopping.is_set():
                     housekeeping(connection, settings)
                     stopping.wait(SYNC_SECONDS)

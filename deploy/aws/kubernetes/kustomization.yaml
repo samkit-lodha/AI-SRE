@@ -57,6 +57,9 @@ patches:
               secretKeyRef:
                 name: sre-webhook
                 key: token
+          # As on the Mac (agent.yaml): one incident per service (step 7).
+          - name: SRE_GROUP_BY_SERVICE
+            value: "true"
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts
         value:

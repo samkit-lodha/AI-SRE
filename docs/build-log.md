@@ -2,6 +2,45 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-18: Phase 4, step 8: two copies of the agent, and a database restart
+
+The agent's pod now runs as two copies. Both take alerts. The decisions loop, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes.
+
+**What changed**
+
+- **`sre_agent/active.py`** (new): `take_turn` waits until a connection holds its part's advisory lock, trying every 2 s; `holders` says which pod holds each part, in this database only.
+- **The three loops** (`server.keep_house`, `decisions.watch`, `verify.watch`) connect under their part's name, take their turn, then do all their work on that connection.
+- **Every connection** (`sre_agent/db.py`) is named by its pod and part, waits at most 5 s to connect, and has keepalives from both ends, so a copy cut off with its node gives up its locks within about 25 s.
+- **`agent.yaml`:** 2 copies, upgraded one new copy first, spread across nodes, and a disruption budget of at least 1.
+- **`postgres.yaml`:** a pre-stop command for Postgres's fast shutdown.
+- **EKS:** `SRE_GROUP_BY_SERVICE` added to the agent's settings there. That list replaces the shared one, so step 7 had missed it; it was on by default anyway.
+- **`make connect`:** each forward starts again a second after it drops.
+- **The drills:** `loadtest burst --stop-agent-at`, `--stop-database-at` with `--database-down-seconds`, and `loadtest faults --stop-agent`, with their targets.
+- **Docs:** `docs/scale.md` (section 22, and notes in sections 8, 15 and 21), decision 43 and a note on decision 12, the guide, the architecture's Phase 4 note, the local setup and the scope.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 550 pass, 27 new: one copy at a time and the takeover when it goes; each part separate; a copy cut off by Postgres; a stopping standby taking nothing; each loop working only while active; a lock in another database not counted; named connections with keepalives; each drill's timings and targets |
+| `ruff check`, `ruff format --check` | Clean |
+| Stops while idle | 7: two rolling restarts, one pod deleted, four stops of a copy active from its start. Parts held again within 0.3 to 1.3 s |
+| The active copy stopped mid-burst (`loadtest-2026-12-18-1111`) | Taken over in 1.6 s. 10 investigations, none lost or answered twice, no failed call from Alertmanager. All 12 targets met. 1.6 cents |
+| The database stopped mid-burst for 60 s (`loadtest-2026-12-18-1126`) | Work resumed 1.3 s after it was back. The 3 investigations it cut off were failed by the housekeeping and tried again. None lost or answered twice. All 10 targets that apply met. 2.1 cents |
+| The same, first try (`loadtest-2026-12-18-1117`) | The same outcome, but "a second worker within 60 s" failed: the burst didn't count workers while the database was away. Prometheus shows 3 ready at 41 s. 1.8 cents |
+| The active copy stopped mid-approval (`faults-2026-12-18-1258`) | Taken over in 1.6 s, the approval made at that moment recorded 2.3 s after it was made and applied 4.6 s after. 3 of 3 right, approved, applied and verified, 6 changes all matched. All 10 targets met. 0.47 cents |
+
+**Failures and surprises**
+
+- **The first deploy held the parts for 30 s.** A pod deleted about 2 s after it started had become active, and its locks went only when Kubernetes killed it. Seven tries didn't repeat it, and its logs were gone. Step 11 watches for it.
+- **`holders` counted every database's locks.** The tests' stand-in copies use the same lock numbers in their own database. So once the real agent held its locks, the test suite hung, and while the tests ran, the first try of the mid-approval drill took a test copy for the agent. It tried to delete a pod that didn't exist, and its decision threads stopped without a word. That try, on `shop-07` to `shop-09`, was abandoned and the copies put back; its proposals were cancelled when their alerts cleared. `holders` now filters by database, a failed stop is recorded instead of ending the thread, and the tests' standby threads are daemons so a failure can't hang the run.
+- **The burst counted workers only when it could read the database,** so the first database run failed its scaling target for want of samples. Fixed, and the second run met it at 28 s.
+- **A false alarm got a wrong proposal** in the first database run: investigation 497 took the memory fault injected on `shop-05` an hour earlier as current, though step 7's fix had raised the limit since. Code refused its first proposal, it then proposed 256 to 512 MiB, and nobody approved it; it was cancelled when the alerts cleared. Not caused by step 8.
+- **Noisy logs while the database is away:** each loop logs the lost connection with its full error at every 2-second try, 83 times in the minute. Left for later.
+- **Deleting the database's pod would have started a second server on the same data,** so the drill scales its deployment to none and back. And Postgres's default stop waits for clients that never leave, hence the pre-stop command.
+
+**Cost:** 6.3 cents of model calls in the old account. Nothing on AWS.
+
 ## 2026-12-18: Phase 4, step 7: one investigation per broken service
 
 An incident is now one service. Every alert about a service joins its open incident, and one investigation reads them all, so a broken service gets one proposal however many alerts it sets off.
