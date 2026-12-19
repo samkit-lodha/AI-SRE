@@ -1,8 +1,8 @@
 # A guided tour of the AI SRE
 
-> **Covers:** everything built up to the end of Phase 3 (17 December 2026): the agent finds the cause of an alert, proposes a fix, waits for a person to approve it, has it applied and checks that it worked, on a laptop and on AWS. Section 15 covers the move to AWS. One change there alters what a person does: since Phase 3, an approval is made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name. The commands are the same, and section 8 notes where.
+> **Covers:** everything built up to the end of Phase 4 (19 December 2026): the agent finds the cause of an alert, proposes a fix, waits for a person to approve it, has it applied and checks that it worked, on a laptop and on AWS. Section 15 covers the move to AWS, and section 16 how it keeps up when many alerts come at once, keeps working when part of it fails, and looks after more than one cluster. One change there alters what a person does: since Phase 3, an approval is made in the cluster, under the name Kubernetes knows the person by, instead of being written into the database with the computer's login name. The commands are the same, and section 8 notes where.
 > **Written for:** anyone curious about the project. You don't need to know Kubernetes or AI. Terms are explained as they come up, and there's a glossary in section 2.
-> **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`), and section 15's from the run on AWS (`evals/results/2026-12-17-0922.json`). Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
+> **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`), section 15's from the run on AWS (`evals/results/2026-12-17-0922.json`), and section 16's from Phase 4's load tests, such as the burst on EKS (`evals/results/loadtest-2026-12-19-1543.json`). Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
 
 ## Contents
 
@@ -21,9 +21,10 @@
 13. [More worked examples](#13-more-worked-examples)
 14. [How we know it works](#14-how-we-know-it-works)
 15. [Running on AWS](#15-running-on-aws)
-16. [What it costs](#16-what-it-costs)
-17. [What it can't do yet](#17-what-it-cant-do-yet)
-18. [Try it yourself](#18-try-it-yourself)
+16. [Many alerts at once (Phase 4)](#16-many-alerts-at-once-phase-4)
+17. [What it costs](#17-what-it-costs)
+18. [What it can't do yet](#18-what-it-cant-do-yet)
+19. [Try it yourself](#19-try-it-yourself)
 
 ---
 
@@ -107,6 +108,12 @@ In the final Phase 2 test, 16 failures of six kinds were injected. The agent nam
 | **Similarity** | How alike two embeddings are, from 0 (unrelated) to 1 (the same). Used to find past incidents like the current one. |
 | **Prompt injection** | Text planted where an AI will read it, such as in a log, that tries to make the AI do something it shouldn't. |
 | **Eval** | An automatic test of the agent: break something on purpose, then grade what the agent does. |
+| **Burst** | Many alerts within a minute or so, as when one bad change breaks many services at once. The load test sends 40. |
+| **Worker** | A program that runs investigations. Several can run at once, each on a different incident. |
+| **KEDA** | A program for Kubernetes that sets how many copies of something run, from a number it watches. Here: how many workers, from the work waiting. |
+| **Active copy** | The agent's pod runs as two copies. A few jobs, such as recording people's decisions, must run in only one of them at a time: the active copy for that job. If it goes, the other takes over. |
+| **Team** | The people who run a cluster and approve its fixes. Each cluster belongs to one team, and a team sees only its own past incidents. |
+| **Webhook token** | The secret each cluster's Alertmanager sends with its alerts, so the agent knows which cluster an alert came from. |
 
 ---
 
@@ -793,7 +800,7 @@ An agent that reads production systems and can trigger changes is a security ris
 | Passwords end up in the AI's input | Tool output is scanned and anything that looks like a secret is replaced with `[redacted]`. Neither program can read Kubernetes secrets |
 | The AI gets a hint from the test answers | The list of injected failures and their answers is not in the agent's container. Only the test tool has it |
 | An alert storm runs up a big bill | At most 100 investigations start automatically per hour (20 until Phase 4), each is limited to 12 tool calls and 3 minutes, and model output is capped |
-| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. Since Phase 4, step 3, only the agent's worker pods get it; its always-on pod, which receives alerts from the network, doesn't. The fixer doesn't get it. It can call only the agent's two models, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
+| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. Since Phase 4, step 3, only the agent's worker pods get it; its always-on pod, which receives alerts from the network, doesn't. The fixer doesn't get it. It can call only the agent's two models and gpt-oss-20b, tried at Phase 4's step 9, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
 | A change slips through unnoticed | The test suite watches every change Kubernetes records and checks it against the approvals (section 14) |
 
 ### A finding: planted text can reach memory
@@ -1225,7 +1232,7 @@ The fixer applies a fix only if the cluster holds that person's approval of exac
 | Read the cluster | yes, everything it investigates | the shop's deployments, and decisions | proposals and decisions only |
 | Change the cluster | no | only the three allowed fixes, after an approval | no, only make decisions |
 | Database | its own user, with rights on the tables it needs | its own user: reads approved fixes, writes only its own record | no |
-| AI model | yes, two models only | no | no |
+| AI model | yes, three models only | no | no |
 | Anything else on AWS | no | no | |
 
 None of the programs holds an AWS key. Each gets temporary rights from the role tied to its Kubernetes identity.
@@ -1263,7 +1270,147 @@ The full notes are in the [build log](build-log.md), and the reasons for each ch
 
 ---
 
-## 16. What it costs
+## 16. Many alerts at once (Phase 4)
+
+Real outages rarely send one alert. A bad setting pushed to ten services can set off forty alerts in a minute, and that's exactly when the on-call engineer most needs help. Phase 4 made the agent keep up with a storm like that, keep working when parts of itself fail, and look after more than one cluster. As before, everything was tested on clusters made for testing: on the laptop, and in one session on EKS. The full story, with every measurement, is in [Handling alert storms](scale.md).
+
+### The problem: 6 pm, 40 alerts
+
+At 6 pm a bad setting reaches 10 services. Each starts failing and slowing down, and Alertmanager sends 4 kinds of alert about each: 40 alerts in a minute.
+
+- **Before Phase 4,** one worker took them one at a time, and a spending cap let at most 20 investigations start in an hour. The last alert would have been looked at about an hour after it fired. With the cap raised to 100, one worker still needed 3.4 minutes for all 40 (measured on 17 December).
+- **After Phase 4,** the 40 alerts become 10 investigations, one per broken service, and up to 4 workers share them. On EKS every alert had its answer 87 seconds after the first one fired.
+
+### What changed, in one picture
+
+```mermaid
+flowchart LR
+    am["Alertmanager<br/>40 alerts"] --> web["webhook,<br/>in both copies<br/>of the agent"]
+    web --> inc["10 incidents,<br/>one per service"]
+    inc --> pg[("Postgres<br/>the list of work")]
+    pg -->|"work waiting"| keda["KEDA"]
+    keda -->|"runs 1 to 4"| workers["workers"]
+    pg <--> workers
+    workers <--> model["AI model<br/>100 requests a minute"]
+    pg <--> parts["recording decisions,<br/>checking fixes, housekeeping:<br/>one copy at a time"]
+```
+
+1. **Workers of their own.** Investigations moved out of the agent's pod into worker pods, `sre-worker`, and only these hold the AI model's key. Several can run at once safely: a worker locks the investigation it's working on in the database, so no two take the same one. If a worker dies, its lock goes with it, and the work is taken back within a minute.
+2. **KEDA sets how many workers run.** KEDA is a program for Kubernetes that sets how many copies of something run, from a number it reads. Here the number is the work waiting, which the agent publishes. One worker runs while it's quiet, up to 4 while work piles up, and back to one 5 minutes after the work is done. Four is about what the AI model's limit of 100 requests a minute allows.
+3. **One broken service, one investigation.** An incident is now a service, not a single alert. Every alert about it joins its incident, and one investigation reads them all.
+4. **Two copies of the agent.** If one goes, the other carries on within seconds.
+5. **The agent is watched like any other service.** It publishes its own numbers, Grafana shows them on a dashboard, and six alerts about the agent go to people, never to the agent itself.
+6. **Several clusters, each run by its own team,** with one central agent.
+
+### A burst, as it happened on EKS
+
+On 19 December at 15:43 UTC, the test sent 40 false alarms about 10 copies of the app on EKS, within a minute (`evals/results/loadtest-2026-12-19-1543.json`). Nothing was really broken, so the right answer to each was "no fault found".
+
+| Seconds after the first alert | What happened |
+| --- | --- |
+| 0 | The first alerts are sent. One worker is running |
+| 11 | The first alerts reach the agent, after Alertmanager's 10-second wait to group them. Each opens its service's incident, or joins it |
+| 17 | 5 investigations waiting, 1 running. KEDA sees the pile |
+| 28 | 3 workers running |
+| 22 to 79 | Alerts get their answers as their services' investigations finish. An investigation takes a median of 4.7 seconds |
+| 64 | The last alert is sent |
+| 87 | The last answer. Its alert was sent at 59 seconds, and Alertmanager passed it on 28 seconds later, at its next round. It was answered at once: its service's investigation was already done |
+| about 6 minutes | KEDA is back to one worker, 5 minutes after the work was done |
+
+**Result:** 40 alerts, 10 investigations, every alert answered, none lost, none answered twice, and nothing changed. Half the alerts had their answer within 18 seconds. The model calls cost 1.05 cents.
+
+The same burst on the laptop, as the dashboard showed it:
+
+![The "AI SRE: alert bursts" Grafana dashboard over seven minutes of a burst on the laptop: workers rise from 1 to 3 and fall back to 1, work waiting peaks at 5, about 8 model requests a minute against a limit of 100, none turned away](images/burst-dashboard.png)
+
+*The "AI SRE: alert bursts" dashboard on 19 December, 17:30 UTC. In "Work waiting and running", the workers (orange) went from 1 to 3 within 20 seconds of the pile forming (green), and back to 1 about 5 minutes after the work was done. The model was asked at most about 8 times a minute, against its limit of 100, and turned nothing away. [Handling alert storms](scale.md#5-tracking-time-and-cost), section 5, explains every panel.*
+
+### One broken service, one investigation
+
+When a pod runs out of memory, two alerts fire: `ContainerOOMKilled`, and seconds later `PodCrashLooping`, as Kubernetes keeps restarting it. Before Phase 4 those were two incidents. In a test on 18 December the second investigation ran 4 seconds after the first fix was applied, saw the crash loop, and proposed raising the memory again. Nobody approved it, and it was cancelled when its alert cleared. Had it been approved, the fixer's rule of one change per service every 10 minutes would have refused it. Still, it was wasted work, and a second thing for a person to look at.
+
+Since step 7 they're one incident. In the test, the tester waited 90 seconds before approving, as a person would. The crash loop alert joined the waiting incident instead of starting another investigation, and after the fix the verifier checked that both alerts had cleared. Alerts from one cause arrive within a minute or two of each other. So a new kind of alert 10 minutes or more after the investigation began counts as news, and is investigated again, once any work under way on that service is over.
+
+### When part of the agent goes
+
+The agent's pod runs as two copies. Both take alerts. Three jobs must never run twice at once: recording people's decisions, checking applied fixes, and the once-a-minute housekeeping. For each, the copies ask the database for a **lock**. The copy that gets it does the job; the other asks again every 2 seconds. A lock lasts only as long as the database connection that took it, so if the working copy dies, its lock goes with it and the other copy takes over.
+
+The worst moment to lose a copy is just as a person approves a fix. On EKS, on 19 December, the test did exactly that (`evals/results/faults-2026-12-19-1633.json`):
+
+```mermaid
+sequenceDiagram
+    participant P as The tester
+    participant C1 as Copy 1 (doing the job)
+    participant C2 as Copy 2
+    participant F as The fixer
+    participant S as shop-06
+    Note over C1: 16:34:47 a fix for shop-06 is proposed
+    P->>C1: 16:34:51.9 empties the node copy 1 runs on
+    P->>P: 16:34:53 approves the fix
+    C1->>C1: 16:34:54.2 records the approval, in its last moments
+    C2->>C2: 16:34:56.3 takes over (4.4 s)
+    F->>S: 16:35:02 rolls shop-06 back, 9 s after the approval
+```
+
+The fix was verified, and nothing was done twice.
+
+The database can go too. On EKS the test rebooted it in the middle of a burst. It was gone for 18.5 seconds, and every connection and every lock dropped with it. The 3 investigations it cut off were found and tried again, and new work started 0.3 seconds after the database was back. Nothing was lost.
+
+### Two teams, two clusters
+
+Since step 10, one central agent can look after several clusters, each run by its own team. Each cluster's Alertmanager sends its alerts with that cluster's own secret token, so the agent knows which cluster an alert came from, whatever the alert says about itself. The agent can read every cluster, but change none: each cluster keeps its own fixer and its own approvers, and the fixer works only from its own cluster.
+
+```mermaid
+flowchart LR
+    subgraph a["Cluster ai-sre: team payments"]
+        agent["the central agent<br/>and its workers"]
+        fa["payments' fixer"]
+    end
+    subgraph b["Cluster ai-sre-2: team search"]
+        amb["Alertmanager"]
+        fb["search's fixer"]
+        appb["search's apps"]
+    end
+    pb(["search's approver"])
+    amb -->|"alerts, with search's token"| agent
+    agent -.->|"reads, posts proposals"| b
+    pb -->|"approves, in search's cluster"| b
+    fb -->|"applies, only here"| appb
+```
+
+On the laptop, a second cluster, `ai-sre-2`, was run by a team called *search*, and the first stayed with *payments*. What the tests showed on 19 December (`evals/results/2026-12-19-0639.json` and others):
+- **A bad release and a traffic surge** in search's cluster were each diagnosed right, approved by search's approver in that cluster, applied by its own fixer, and verified.
+- **Teams take turns.** During payments' burst of 40 alerts, a critical alert from search was taken up 14 seconds after it arrived, ahead of 6 older critical alerts from payments.
+- **Approvals stay in their cluster.** Someone allowed to approve only in payments' cluster couldn't approve search's fix: Kubernetes refused them in search's cluster, and the agent refused a decision made in the wrong cluster.
+- **Memories stay with their team.** A false memory planted in payments' history, 0.993 similar to search's incident, was never shown to search's investigation.
+
+### A second AI model, tried and not used
+
+gpt-oss-20b, a smaller model with a request limit of its own, could have doubled how much work runs at once in a storm. On the 17 test cases it got 13 of 16 causes and 14 of 16 fixes right, against 16 and 16 for gpt-oss-120b, and proposed one unsafe fix, which the grading caught. So it isn't used.
+
+### What Phase 4 found along the way
+
+- **Both copies of the agent landed on the same computer** on EKS, so losing that one node would have stopped both. Keeping them on different nodes was only a preference; now it's a rule.
+- **A false alarm can get a confident, wrong fix.** Across the four bursts on EKS, 4 of the 40 investigations of false alarms ended in proposals. Three wanted more memory for pods that were only warming up. One wanted to roll a service back to a release known to be bad, undoing an earlier approved fix. A person must approve every fix: none was approved, and each was cancelled when its alert ended. Two checks in code are proposed (section 18).
+- **The test's own clock matters.** Alertmanager passes on news about a group of alerts at most every 30 seconds, so the last alert of a burst can wait up to half a minute before the agent sees it. That, not the agent, set the 87 seconds.
+
+### The results
+
+| Test | Where | Result |
+| --- | --- | --- |
+| A burst of 40 alerts on 10 services | Laptop and EKS | All answered within 73 s on the laptop and 87 s on EKS. 10 investigations. Nothing lost, answered twice or changed |
+| The same, with a worker killed and another stopped | Laptop and EKS | Nothing lost or answered twice |
+| Three real faults at once | 5 times on the laptop, twice on EKS | 3 of 3 right, approved, applied and verified, every time |
+| The working copy of the agent stopped, in a burst and as a fix is approved | Laptop and EKS | Taken over in 1.6 s on the laptop, 4.4 and 5.6 s on EKS |
+| The database restarted in a burst | Laptop and EKS | Work resumed 1.3 s and 0.3 s after it was back |
+| A second team's cluster | Laptop | All 6 targets met |
+| A smaller model | Laptop | Fell short, not used |
+
+Phase 4 cost about $1.41 in all: 73 cents for the EKS session and about 68 cents of model calls. What running it for real would take, and cost, is in [Running it for real](running-for-real.md).
+
+---
+
+## 17. What it costs
 
 | | Per incident | For the 17-case test run |
 | --- | --- | --- |
@@ -1286,45 +1433,51 @@ On AWS, the platform itself costs money for every hour it exists, whether or not
 
 So on AWS the platform, not the AI, is the main cost: one hour of it pays for about 200 investigations.
 
+**A burst** of 40 alerts costs 1 to 1.5 cents of model calls since Phase 4, as it makes 10 investigations, one per service, not 40. Before, the same burst cost 4.3 cents. All of Phase 4, with its EKS session, cost about $1.41.
+
+**Running it for real,** all the time, with a standby database, would cost about $340 a month for one cluster, $410 for 10 and $600 for 50, before any private network links to the clusters. [Running it for real](running-for-real.md) explains each figure.
+
 Speed: the agent usually works for **8 to 11 seconds**, and the proposed fix is ready **about 25 seconds** after the alert begins (target: under 3 minutes). A fix is applied about 2 seconds after approval, and confirmed 1 to 3 minutes after that, including the minute of quiet the verifier requires.
 
 ---
 
-## 17. What it can't do yet
+## 18. What it can't do yet
 
 Being clear about limits is part of the design.
 
 | Limit | Why it matters | Planned in |
 | --- | --- | --- |
-| It only exists during a working session on AWS | Not yet a service that's always on, waiting for alerts | Kept this way on purpose, to keep costs down, until there's a reason to run it all the time |
+| It only exists during a working session on AWS | Not yet a service that's always on, waiting for alerts | Kept this way on purpose, to keep costs down, until there's a reason to run it all the time. [Running it for real](running-for-real.md) gives the sizes, the costs and what to test first |
 | Anyone who can write to the database could plant a memory | A false hint for later incidents. The answer must still rest on today's evidence | Still open. Approvals no longer depend on the database: since Phase 3 they are made in the cluster, under the person's own identity |
 | The AI model is reached with a key from the project's old AWS account, because AWS hasn't turned the models on in the new one | One stored secret, which runs out after 30 days, on 16 January 2027 | Replace it before then, or switch to the new account's own role once AWS allows it |
 | Only three kinds of fix | Anything else, such as a bad database or a full disk, goes to a person with the agent's reason | Later, one action at a time, each with its own limits |
 | Text from logs can reach memory and be shown again (section 11) | A planted instruction gets more chances to be read. All three tests resisted it | Next: keep log text out of memory symptoms, or mark it more strongly |
 | It never asked for more than its first checks in the final run | Harder problems will need more digging | Harder test cases |
 | Memory didn't measurably help | The agent was already right the first time. The 0.70 threshold was set from a few incidents of one app | More varied incidents |
-| Two alerts with one cause, such as out of memory and the crash loop it causes, become two incidents | Two proposals for one problem. The fixer's 10-minute rule refuses the second | Later |
 | A fix that doesn't work is handed to a person, never undone automatically | Recovery waits for someone | By design, until test results support more |
 | Logs of deleted pods are lost | Evidence can disappear after a rollback | Later |
-| One worker | An alert burst queues up | Phase 4: KEDA adds workers as work waits. Done on the Mac at step 5 (1 to 4 workers), and on EKS at step 11 |
 | Each other cluster is read with long-lived read-only tokens, kept in the central cluster | Anyone who could read those Secrets could read that cluster, though not change it | On EKS, the workers' own AWS identity, given read-only rights in each cluster, would replace them. Designed, not tested |
 | A false alarm soon after pods start can look like a fault | A pod's first failed health checks stay among Kubernetes' events for an hour. After a restart of the whole Mac cluster, 3 of 41 false alarms were diagnosed from them, and 2 got proposals. Both were cancelled unseen, and nothing changed | Tests for it in the suite, then telling the agent which events come from a pod's start ([Handling alert storms](scale.md), section 24) |
+| The AI model allows 100 requests a minute, in each AWS region, and AWS won't raise it | A storm bigger than about 25 investigations a minute waits its turn. Nothing is lost, but answers come later. A smaller model was tried to share the load, and fell short (section 16) | Another region's limit, used as well, with care for where the data goes ([Running it for real](running-for-real.md), section 6) |
+| Nobody is told when a fix is proposed | Someone has to look with `sre pending`. A fix nobody sees expires after 30 minutes | Approvals where people already are, such as a chat message with a button, in a later phase |
+| Alerts are grouped only within one service | A storm with one shared cause, such as a broken database under 20 services, gives 20 investigations of the same cause | Grouping across services, in a later phase ([Running it for real](running-for-real.md), section 5) |
 | A false alarm can get a confident, wrong fix | On EKS at step 11, 4 of the 40 false-alarm incidents in four bursts got proposals. Three were memory raises for a new pod whose memory was still growing, well under its limit. One was a rollback to the known bad release, read from the fix of a real fault 6 minutes earlier. A person must approve every fix, and all four were cancelled unseen when their alerts ended | Two checks in code, for the owner to decide: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix ([Handling alert storms](scale.md), section 25) |
 
 The road ahead:
 
 ```mermaid
 flowchart LR
-    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS: EKS, RDS, SQS,<br/>real identities, all as code<br/>✓ done"] --> p4["Phase 4<br/>Scale and<br/>load tests"] --> p5["Phase 5<br/>Public write-up<br/>and replay demo"]
+    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS: EKS, RDS, SQS,<br/>real identities, all as code<br/>✓ done"] --> p4["Phase 4<br/>Many alerts, two copies,<br/>many clusters, load tests<br/>✓ done"] --> p5["Phase 5<br/>Public write-up<br/>and replay demo"]
     style p0 fill:#d4edda,stroke:#28a745
     style p1 fill:#d4edda,stroke:#28a745
     style p2 fill:#d4edda,stroke:#28a745
     style p3 fill:#d4edda,stroke:#28a745
+    style p4 fill:#d4edda,stroke:#28a745
 ```
 
 ---
 
-## 18. Try it yourself
+## 19. Try it yourself
 
 You need a Mac with 16 GB of memory, the tools listed in [local setup](local-setup.md), and an Amazon Bedrock API key in `.env` (never commit that file).
 
@@ -1354,12 +1507,26 @@ uv run faults reset               # put it back
 uv run evals bad-deploy --runs 1  # run one graded test (costs about a fifth of a cent)
 ```
 
-To watch the agent and the fixer in real time:
+To watch the agent, its workers and the fixer in real time:
 
 ```sh
 kubectl --context kind-ai-sre logs -n sre deploy/sre-agent -f
+kubectl --context kind-ai-sre logs -n sre deploy/sre-worker -f
 kubectl --context kind-ai-sre logs -n sre deploy/sre-fixer -f
 ```
+
+To try a burst (section 16), with `make connect` still running:
+
+```sh
+make grafana                      # in a third terminal: the dashboard on localhost:3000, user admin,
+                                  # with the password it prints; open "AI SRE: alert bursts"
+uv run loadtest setup             # start 10 copies of the app, shop-01 to shop-10
+uv run loadtest burst             # 40 false alarms within a minute, each followed to its answer
+uv run loadtest faults            # three real faults at once, each approved and checked
+uv run loadtest clean             # delete the copies
+```
+
+A burst costs 1 to 2 cents of model calls, and takes about 6 minutes, as it waits for the workers to go back to one. Its report is saved in `evals/results/`. To try a second team's cluster, `make second-cluster` makes one beside the first (it needs 10 GiB for Colima), and `make second-cluster-down` deletes it.
 
 ### On AWS
 
@@ -1372,14 +1539,14 @@ flowchart LR
     images --> deploy["make aws-deploy<br/>about 4 min"]
     deploy --> connect["make aws-connect<br/>in a second terminal"]
     connect --> use["source .eks/env,<br/>then the same commands<br/>as on the laptop"]
-    use --> down["make aws-down<br/>about 7 to 9 min"]
+    use --> down["make aws-down<br/>about 7 to 11 min"]
 ```
 
 ```sh
 aws login --profile ai-sre
 make aws-up                       # the network, cluster, database and queue
 make aws-images                   # upload any new images
-make aws-deploy                   # monitoring, the shop, the agent and the fixer
+make aws-deploy                   # monitoring, KEDA, the shop, the agent, its workers and the fixer
 make aws-connect                  # keep running in a second terminal
 source .eks/env                   # point the commands at EKS
 uv run faults inject bad-deploy   # then the same commands as above
@@ -1390,4 +1557,4 @@ make aws-down                     # delete it all at the end
 
 ---
 
-*Next update: at the end of Phase 4, when more workers take alerts from the queue under load.*
+*Next update: at the end of Phase 5, with the public write-up and a replay of a real incident.*

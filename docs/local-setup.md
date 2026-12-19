@@ -30,7 +30,7 @@ Investigations send the sample app's logs, metrics and deployment details to Bed
 **Making the key** (about 5 minutes, signed in to the old account):
 
 1. In the AWS console, in Sydney, open **Amazon Bedrock → API keys → Long-term API keys → Generate long-term API keys**. Choose **30 days**, generate it, and copy it into `.env` after `AWS_BEARER_TOKEN_BEDROCK=`. AWS shows it only once.
-2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's two models, in Sydney:
+2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's models, in Sydney: gpt-oss-120b and Titan Text Embeddings V2, and gpt-oss-20b, kept since the trial at Phase 4's step 9 (decision 44). Remove that line from the policy file first if you don't want it:
 
    ```sh
    user=MantleApiKey-xxxxxxxx   # the key's IAM user: the newest in `aws iam list-users --profile ai-sre-old`

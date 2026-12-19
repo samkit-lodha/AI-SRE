@@ -40,9 +40,9 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 34 | Testing on EKS from the Mac: one cluster setting, a tunnel to the database, and test images of uncommitted code | Accepted |
 | 35 | A spending cap of 100 investigations an hour, up from 20 | Accepted |
 | 36 | KEDA scales the workers on numbers from Postgres, read through Prometheus, not on the SQS queue's length | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
-| 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, to be built in Phase 4, steps 4 and 7 to 12 |
+| 37 | Phase 4 extended toward real systems, including more than one cluster, tested only on test clusters at the same cost | Accepted, built in Phase 4, steps 4 and 7 to 12; done 19 Dec |
 | 38 | Many workers made safe with Postgres locks that end with the worker's connection | Accepted, built in Phase 4, step 2 |
-| 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS, to be applied at step 11 |
+| 39 | The worker in a deployment of its own, with its own identity, and the only one holding the model key | Accepted, built in Phase 4, step 3; on AWS at step 11 |
 | 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
 | 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 | 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
@@ -733,6 +733,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - Phase 4 roughly doubles in length, and Phase 5 moves later.
   - Two things only AWS would show stay untested: the workers signing in to a second EKS cluster with their AWS role, and RDS switching to a standby. The close-out guide lists them as things to test before running for real.
+- **Outcome, 19 December 2026:** all 12 steps done at about $1.41, under the $3 to $5 approved. Every line of the extended "done when" was met (`docs/scale.md`, section 26). [Running it for real](running-for-real.md), section 8, lists what only AWS would show, with how to test each and what it would cost.
   - More records follow as each part is built: grouping by service, which changes the incident of decision 14; one active copy chosen by a Postgres lock; each cluster's fixer working from its own cluster.
 
 ## 38. Many workers made safe with Postgres locks that end with the worker's connection

@@ -1,0 +1,128 @@
+"""The docs must match what was built: every link and anchor they use resolves, every `make` target they
+name exists, every file of the repository they name is there, and every results file they cite was saved.
+Phase 4, step 12 of docs/scale.md."""
+
+import re
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCS = sorted([ROOT / "README.md", *(ROOT / "docs").glob("*.md")])
+# The build log records what existed on each day, so files it names may have been renamed since.
+CURRENT = [d for d in DOCS if d.name != "build-log.md"]
+LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
+FENCE = re.compile(r"^```.*?^```", re.S | re.M)
+CODE = re.compile(r"`([^`\n]+)`")
+TOP = ("deploy/", "sre_agent/", "evals/", "loadtest/", "tests/", "docs/", "faults/")
+RESULTS = re.compile(r"\b((?:loadtest|faults|approvals|drill-[a-z-]+)-20\d\d-\d\d-\d\d-\d{4})\b")
+
+
+def name(doc: Path) -> str:
+    return str(doc.relative_to(ROOT))
+
+
+def without_code_blocks(text: str) -> str:
+    return FENCE.sub("", text)
+
+
+def slug(heading: str) -> str:
+    """GitHub's anchor for a heading: lower case, punctuation dropped, spaces as hyphens."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading.strip().lower())
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+@cache
+def anchors(doc: Path) -> frozenset[str]:
+    found, seen = set(), {}
+    for line in without_code_blocks(doc.read_text()).splitlines():
+        if match := re.match(r"#{1,6} (.+)", line):
+            base = slug(match.group(1))
+            n = seen.get(base, 0)
+            seen[base] = n + 1
+            found.add(base if n == 0 else f"{base}-{n}")
+    return frozenset(found)
+
+
+def links(doc: Path) -> list[str]:
+    return [t for t in LINK.findall(without_code_blocks(doc.read_text())) if not re.match(r"[a-z]+:", t)]
+
+
+@pytest.mark.parametrize("doc", DOCS, ids=name)
+def test_every_link_and_anchor_resolves(doc):
+    broken = []
+    for target in links(doc):
+        path, _, anchor = target.partition("#")
+        file = (doc.parent / path).resolve() if path else doc
+        if not file.exists():
+            broken.append(f"{target}: no such file")
+        elif anchor and file.suffix == ".md" and anchor not in anchors(file):
+            broken.append(f"{target}: no such heading in {file.name}")
+    assert not broken, "\n".join(broken)
+
+
+@cache
+def make_targets() -> frozenset[str]:
+    return frozenset(re.findall(r"^([a-z][\w-]*):", (ROOT / "Makefile").read_text(), re.M))
+
+
+def code(doc: Path) -> list[str]:
+    """Inline code, and each line of the code blocks other than diagrams."""
+    text = doc.read_text()
+    blocks = [
+        line
+        for block in FENCE.findall(text)
+        if not block.startswith("```mermaid")
+        for line in block.splitlines()[1:-1]
+    ]
+    return CODE.findall(without_code_blocks(text)) + blocks
+
+
+@pytest.mark.parametrize("doc", DOCS, ids=name)
+def test_every_make_target_named_exists(doc):
+    named = {t for snippet in code(doc) for t in re.findall(r"(?:^|[\s;&|(])make ([a-z][\w-]*)", snippet)}
+    assert named <= make_targets(), sorted(named - make_targets())
+
+
+def looks_like_a_file(token: str) -> bool:
+    """`deploy/aws/connect.sh` or `evals/results/` is a file or folder; `deploy/sre-agent` is a Kubernetes
+    object, as kubectl names it."""
+    return token.endswith("/") or token.count("/") >= 2 or "." in token.rsplit("/", 1)[-1]
+
+
+def paths(doc: Path) -> set[str]:
+    found = set()
+    for snippet in code(doc):
+        for token in re.split(r"[\s,;()='\"]+", snippet):
+            token = token.rstrip(".:")
+            if token.startswith(TOP) and looks_like_a_file(token) and not re.search(r"[<>*{}$…]", token):
+                found.add(token.split("#")[0].split(":")[0])
+    return found
+
+
+@pytest.mark.parametrize("doc", CURRENT, ids=name)
+def test_every_file_of_the_repository_named_exists(doc):
+    missing = sorted(p for p in paths(doc) if not (ROOT / p).exists())
+    assert not missing, missing
+
+
+@pytest.mark.parametrize("doc", DOCS, ids=name)
+def test_every_results_file_cited_was_saved(doc):
+    cited = set(RESULTS.findall(doc.read_text()))
+    missing = sorted(c for c in cited if not (ROOT / "evals" / "results" / f"{c}.json").exists())
+    assert not missing, missing
+
+
+def test_files_are_told_apart_from_kubernetes_objects():
+    assert looks_like_a_file("deploy/aws/connect.sh")
+    assert looks_like_a_file("evals/results/")
+    assert looks_like_a_file("sre_agent/memory.py")
+    assert not looks_like_a_file("deploy/sre-agent")
+
+
+def test_the_anchors_follow_githubs_rules():
+    assert slug("8. The steps") == "8-the-steps"
+    assert slug("### The tool: `uv run loadtest`".lstrip("# ")) == "the-tool-uv-run-loadtest"
+    assert slug("16. Many alerts at once (Phase 4)") == "16-many-alerts-at-once-phase-4"
+    assert slug("What it can't do yet") == "what-it-cant-do-yet"

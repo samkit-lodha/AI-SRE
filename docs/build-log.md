@@ -2,6 +2,95 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-19: Phase 4 done
+
+**What Phase 4 built**
+
+| Step | What | Decision |
+| --- | --- | --- |
+| 1 | The burst measured with today's agent: one worker, cap raised to 100 an hour. The time targets made harder, and the worker limit raised to 4 | 35 |
+| 2 | Many workers made safe: Postgres locks that end with the worker's connection, decisions and the cap claimed under locks, a worker that finishes its investigation before it stops, throttling that loses nothing | 38 |
+| 3 | The worker in pods of its own, the only ones with the model key | 39 |
+| 4 | The agent watched: `/metrics`, a Grafana dashboard, six alerts about the agent that go to people | 40 |
+| 5 | KEDA runs 1 to 4 workers, from the work waiting, read through Prometheus | 36, 41 |
+| 6 | Three real faults at once, alone and during a burst | |
+| 7 | One incident per service, and a new investigation only for news | 42 |
+| 8 | Two copies of the agent, each part that mustn't run twice active in one copy at a time; a database restart survived | 43 |
+| 9 | gpt-oss-20b measured on the 17 cases, and not used | 44 |
+| 10 | Two clusters on the Mac: one central agent, a fixer per cluster with no database, approvals and memory per team | 45 |
+| 11 | All of it on EKS, one cluster; the copies spread across nodes by a rule | 46 |
+| 12 | Close-out: the docs brought up to what was built, a dashboard picture of a real burst, a check that the docs name only links, files and `make` targets that exist, and [Running it for real](running-for-real.md) | |
+
+Phase 4's "done when" is met, with the extension's two lines (`docs/scale.md`, section 26):
+- **A burst is processed without losing incidents, with numbers recorded.** 21 load-test runs, of 12 to 40 alerts each, on the Mac and on EKS, lost nothing and answered nothing twice, with workers killed, copies of the agent stopped and the database restarted. Each saved its numbers in `evals/results/`.
+- **One broken service gives one investigation, and losing one copy of a central part, or the database for a minute, loses nothing.** 40 alerts on 10 services give 10 investigations. Taken over in 1.6 s on the Mac and 4.4 to 5.6 s on EKS; work resumed 1.3 s and 0.3 s after the database was back.
+- **Alerts from two clusters are investigated centrally and fixed by each cluster's own fixer.** Step 10: all six targets met, and nothing central can change either cluster.
+
+**The same burst, start and end**
+
+| | Step 1 (`loadtest-2026-12-17-1438`) | End, the Mac (`loadtest-2026-12-19-1730`) | End, EKS (`loadtest-2026-12-19-1543`) |
+| --- | --- | --- | --- |
+| Investigations | 40 | 10 | 10 |
+| Every alert answered | 3.4 min | 73 s | 86.8 s |
+| Median alert to answer | 86 s | 17.8 s | 18.1 s |
+| Model cost | 4.3 cents | 1.5 cents | 1.05 cents |
+
+**What Phase 4 cost:** about $1.41, against the $3 to $5 approved: 73 cents for the EKS session and about 68 cents of model calls, billed to the old account.
+
+**Left for later**
+
+- Approvals where people already are, with a notice when a fix is proposed.
+- Two checks on proposals, from step 11's false alarms: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix.
+- The models from the platform's own account, before the key expires on 16 January 2027. The key's policy allows gpt-oss-20b too since step 9; narrowing it back is the owner's decision.
+- The faults test writes the AWS account number into its EKS results, masked by hand so far; `make aws-down` could delete the agent's disruption budget first.
+- Grouping across services, for storms with one shared cause.
+- Everything in [Running it for real](running-for-real.md), section 8, before any real use.
+- From before: a memory can be planted by anyone who can write to the database, and log text can reach memory.
+
+Tests: 657 pass, against 365 at the end of Phase 3. Lint clean.
+
+## 2026-12-19: Phase 4, step 12: the close-out
+
+The docs brought up to what Phase 4 built, a last burst on the Mac for the dashboard picture, and the measurements [Running it for real](running-for-real.md) needed (`docs/scale.md`, section 26).
+
+**What changed**
+
+- **New: [Running it for real](running-for-real.md).** Sizes and monthly costs for 1, 10 and 50 clusters ($340, $410 and $600, before private links at about $19 a cluster), a storm across 20 clusters worked through, the size at which each part left out is needed, the settings that change with size, what only AWS would show, and a checklist.
+- **The guide:** a new section 16, "Many alerts at once", with the EKS burst second by second, the dashboard picture, a copy lost as a fix is approved, and two teams. New glossary words, costs, limits, the road ahead and how to try a burst. Sections 16 to 18 became 17 to 19.
+- **`docs/scale.md`:** the measured results beside every target in section 6, the screenshot in section 5 with how to read each panel, notes on what was built in sections 1 and 4, how the risks turned out, and section 26.
+- **The architecture, v4:** the workers, KEDA, the two copies, the fixer with no AWS role or database, the Mac's two clusters, a table of every process and its copies, and one fix as a sequence diagram.
+- **The README, the scope and the decisions:** Phase 4 done; decisions 37 and 39 brought up to date.
+- **`tests/test_docs.py`, 41 tests:** every relative link and anchor in the docs resolves, by GitHub's rules for anchors; every `make` target named exists; every file of the repository named exists; every results file cited is in `evals/results/`.
+- **`docs/images/burst-dashboard.png`:** the Grafana dashboard over the last burst.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 657 pass, 41 more than step 11, all of them the docs checks |
+| The docs checks, against planted mistakes | A wrong anchor, a missing file, a link to nowhere, a made-up `make` target and a results file that doesn't exist each made a test fail. All pass with them taken out |
+| `ruff check`, `ruff format --check` | Clean |
+| Mermaid | All 91 diagrams in the five changed docs render |
+| `loadtest burst` on the Mac (`loadtest-2026-12-19-1730`) | 11 of 11. 40 answered within 73.0 s, median 17.75 s, 95th percentile 30.5 s; second worker at 30.7 s, at most 3; back to one 290 s after the work was done; at most 14 model requests in a minute, none turned away; 1.53 cents |
+| Database connections, sampled every second through that burst | 13 at the busiest moment, with 3 workers: 3 for each agent copy, 1 for the webhook, 2 for each worker. 8 when idle, with one worker |
+| Storage, on the Mac's database | 584 investigations, 5,001 tool calls and 65 memories in 10 MB of tables, about 17 KB an investigation; tool results 40% of it |
+| Memory search, the agent's own query on a temporary table of random embeddings | 2.2 ms for 1,000, 19.8 ms for 10,000, 102 ms for 50,000, 275 ms for 100,000. HNSW at 10,000: built in 9 s, 2.9 ms a search |
+| Bedrock in the old account, read-only | gpt-oss-120b offered in 11 regions, on demand only, with no cross-region profile. 100 requests a minute, not adjustable, in each of the 3 regions whose limits the account may read |
+| Prices in Sydney, AWS's Price List API | Nodes, RDS sizes with and without a standby, RDS Proxy, a load balancer and private links |
+
+**Failures and surprises**
+
+- **Docs that no longer matched what was built.** Seven lines said the Bedrock key allowed only two models, though it has allowed gpt-oss-20b since step 9. Section 25 of `docs/scale.md` called the alert answered last "the last alert sent": it was sent at 58.6 s, and the last alert sent went at 63.5 s. The README still gave the fixer an AWS identity. The guide still listed "one worker" and "two alerts with one cause" among its limits. All fixed.
+- **The dashboard's numbers differ from the load test's,** from the same burst. The panel's median was about 24 s and its 95th percentile about 42 s, against the load test's exact 17.8 and 30.5: the panel estimates from buckets over 2 minutes. Its busiest minute showed about 8 requests, against 14, as it averages over 2 minutes. Section 5 now says so: the panel is for watching, the result file is the record.
+- **A load test's database connection is named after the computer it runs on,** which can hold a person's name. It's only in Postgres, in no file kept, and kept out of the docs.
+- **`make grafana` prints Grafana's password** in the terminal. For the screenshot, Grafana was forwarded on its own and the password passed through the environment.
+- **Building HNSW over 100,000 embeddings took over 5 minutes** on the Mac, so the index was measured at 10,000.
+- **A whole-page capture put Grafana's fixed footer in the middle of the picture.** A window tall enough for the whole dashboard fixed it.
+- **The docs checks' first run flagged things that weren't mistakes:** "make no" inside a diagram, and Kubernetes names such as `deploy/sre-agent` read as files. Diagrams are now skipped, and a path counts as a file only if it looks like one.
+- **Drafts of the new docs got numbers wrong,** each caught by checking against the result files: 30 connections where 13 were measured, 13 bursts where there were 21 runs, a second Titan call per memory that doesn't happen, and others.
+
+**Cost:** 1.53 cents of model calls in the old account. Nothing ran on AWS; the price and limit lookups are free. **Phase 4 in all: about $1.41.**
+
 ## 2026-12-19: Phase 4, step 11: on EKS, one cluster
 
 Everything from steps 2 to 10 ran on EKS, and every target for EKS in `docs/scale.md`, section 6, was met. Then the platform was deleted, and the scan for leftovers found nothing (section 25).

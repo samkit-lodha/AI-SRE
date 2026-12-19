@@ -1,6 +1,6 @@
 # Scope
 
-> **Status:** proposed. The MVP boundary, phases and success targets need confirming before Phase 0.
+> **Status:** in use since Phase 0. Phases 0 to 4 are done (19 December 2026), and Phase 5, the release, is next. The success targets below were met in every phase so far.
 
 The MVP handles four known failure types in one Kubernetes cluster, from alert to verified fix, with a person approving every change. Phase 4 extends it to alerts from more than one cluster, tested on clusters made for testing ([decision 37](decisions.md)).
 
@@ -46,7 +46,7 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 1. First diagnosis | Alert intake and a simple read-only agent | One failure type is diagnosed end to end, locally | Done 15 Dec 2026 |
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
 | 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | Done 17 Dec 2026: the full 17-case test passed on EKS, and `make aws-up` and `make aws-down` create and delete the platform ([Running on AWS](aws.md)) |
-| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking. Extended 17 Dec toward real systems: one investigation per broken service, two copies of the central parts, a second model tried, and alerts from two clusters | An alert burst is processed without losing incidents, with numbers recorded. One broken service gives one investigation, and losing one copy of a central part, or the database for a minute, loses nothing. Alerts from two clusters are investigated centrally and fixed by each cluster's own fixer | In progress: plan approved 17 Dec and extended the same day to 12 steps, at the same cost; steps 1 to 11 done, step 11 being all of it on EKS, one cluster ([Handling alert storms](scale.md)) |
+| 4. Scale | KEDA worker scaling, load tests, cost and latency tracking. Extended 17 Dec toward real systems: one investigation per broken service, two copies of the central parts, a second model tried, and alerts from two clusters | An alert burst is processed without losing incidents, with numbers recorded. One broken service gives one investigation, and losing one copy of a central part, or the database for a minute, loses nothing. Alerts from two clusters are investigated centrally and fixed by each cluster's own fixer | Done 19 Dec 2026: every line of the "done when" met, on the Mac and on EKS. 40 alerts on 10 services gave 10 investigations, all answered within 87 s on EKS, with nothing lost or answered twice. The other copy took over within 6 s, and work resumed within a second of the database coming back. Two clusters on the Mac, each fixed by its own fixer. About $1.41 ([Handling alert storms](scale.md), section 26) |
 | 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
 
 ## Success targets
@@ -61,9 +61,11 @@ These were the starting targets. Phase 2's final test (`evals/results/2026-12-15
 | Median time from alert to proposed fix | Under 3 minutes | 23.5 s | 19 s | 18.7 s |
 | Model cost per incident | Under 1 cent, set in Phase 2 | $0.0017 on average, at most $0.0020 | $0.0020 on average, at most $0.0031 | $0.0019 on average, at most $0.0032 |
 
+Phase 4 added targets for bursts of alerts, for losing part of the agent, and for two clusters. All were met, on the Mac and on EKS: [Handling alert storms](scale.md), section 6, gives each target with what was measured. Six real faults on EKS, three at a time, all got the right cause and fix, a median of 17 to 18 seconds after their alerts.
+
 ## Open questions
 
 - [ ] Are these the right four failure types?
 - [x] Where do approvals happen: Slack, a small web page or the command line? The command line in Phase 2. Since Phase 3 the same commands make the decision in the cluster, under the person's own identity (decision 32). A web page could come with the Phase 5 demo site, and Slack later.
 - [x] Which model provider will the agent use? Amazon Bedrock ([decision 8](decisions.md)). It started with Nova 2 Lite and moved to gpt-oss-120b (decision 13). On AWS it is reached with a key from the project's old account, because Bedrock is blocked in the new one (decision 33).
-- [x] What is the monthly AWS budget for Phases 3 and 4? $50 a month, set as an AWS budget with email alerts, alongside a $25 one. The platform is deleted after each session, at about $0.37 an hour while it runs (decision 24). Phase 3's sessions came to about $6 in all, from the account's credits.
+- [x] What is the monthly AWS budget for Phases 3 and 4? $50 a month, set as an AWS budget with email alerts, alongside a $25 one. The platform is deleted after each session, at about $0.37 an hour while it runs (decision 24). Phase 3's sessions came to about $6 in all, and Phase 4 about $1.41, from the account's credits.

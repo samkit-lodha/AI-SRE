@@ -1,8 +1,8 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts. **Step 8 is done** (section 22). The agent runs as two copies, and the decisions, the checks on fixes and the housekeeping each work in one copy at a time. Stopped in the middle of a burst, and again as a person approved a fix, the active copy was taken over within 1.6 seconds, and the approval was carried out 4.6 seconds after it was made. Stopped for a minute in a burst, the database came back with work resuming 1.3 seconds later. Nothing was lost or done twice. **Step 9 is done** (section 23). gpt-oss-20b, a smaller model with a request limit of its own, ran the full 17-case test suite. It got 13 causes and 14 fixes of 16 right, against 16 and 16 for gpt-oss-120b, and proposed one unsafe fix, which the grading rejected. It falls short of the bar, so it isn't used, and every investigation stays on gpt-oss-120b. **Step 10 is done** (section 24). A second cluster on the Mac, run by another team, sends its alerts to the same agent, which can read it but not change it. A bad release and a traffic surge there were each diagnosed right, approved by that cluster's own approvers, applied by its own fixer and verified. During a burst of 40 alerts in the first cluster, a critical alert from the second started 14 seconds after it arrived. Someone allowed to approve only in the first cluster couldn't approve the second's fix, and a memory planted in one team's history was never shown for the other's alerts, though it was 0.993 similar. The fixer no longer uses the database: in every cluster it works from that cluster alone. **Step 11 is done** (section 25). Everything above ran on EKS, and every target for EKS was met. A burst of 40 alerts was answered within 87 seconds, and KEDA had a second worker running 28 seconds in. Three real faults were fixed and verified, twice. The node of the agent's active copy was emptied twice, and the other copy took over within 6 seconds each time. The database, rebooted on RDS, had work resuming 0.3 seconds after it was back. Nothing was lost, answered twice or changed without approval. Both copies of the agent had first landed on one node, so their spreading is now a rule. The platform was then deleted, and nothing was left behind. The session cost about 81 cents.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts. **Step 8 is done** (section 22). The agent runs as two copies, and the decisions, the checks on fixes and the housekeeping each work in one copy at a time. Stopped in the middle of a burst, and again as a person approved a fix, the active copy was taken over within 1.6 seconds, and the approval was carried out 4.6 seconds after it was made. Stopped for a minute in a burst, the database came back with work resuming 1.3 seconds later. Nothing was lost or done twice. **Step 9 is done** (section 23). gpt-oss-20b, a smaller model with a request limit of its own, ran the full 17-case test suite. It got 13 causes and 14 fixes of 16 right, against 16 and 16 for gpt-oss-120b, and proposed one unsafe fix, which the grading rejected. It falls short of the bar, so it isn't used, and every investigation stays on gpt-oss-120b. **Step 10 is done** (section 24). A second cluster on the Mac, run by another team, sends its alerts to the same agent, which can read it but not change it. A bad release and a traffic surge there were each diagnosed right, approved by that cluster's own approvers, applied by its own fixer and verified. During a burst of 40 alerts in the first cluster, a critical alert from the second started 14 seconds after it arrived. Someone allowed to approve only in the first cluster couldn't approve the second's fix, and a memory planted in one team's history was never shown for the other's alerts, though it was 0.993 similar. The fixer no longer uses the database: in every cluster it works from that cluster alone. **Step 11 is done** (section 25). Everything above ran on EKS, and every target for EKS was met. A burst of 40 alerts was answered within 87 seconds, and KEDA had a second worker running 28 seconds in. Three real faults were fixed and verified, twice. The node of the agent's active copy was emptied twice, and the other copy took over within 6 seconds each time. The database, rebooted on RDS, had work resuming 0.3 seconds after it was back. Nothing was lost, answered twice or changed without approval. Both copies of the agent had first landed on one node, so their spreading is now a rule. The platform was then deleted, and nothing was left behind. The session cost about 81 cents. **Step 12 is done, and with it Phase 4** (section 26). The docs now match what was built: the guided tour has a section on Phase 4, the architecture is at version 4, and the targets in section 6 show what was measured. A last burst on the Mac gave the dashboard picture in section 5. A new guide, [Running it for real](running-for-real.md), gives the sizes and monthly costs for 1, 10 and 50 clusters, from measurements made in this step. Phase 4 cost about $1.41 in all.
 >
-> Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
+> Sections 1 to 12 are the plan as approved, with the extension. Where a later step measured something the plan only estimated, the measured number is shown next to the estimate.
 
 Phases 0 to 3 built an agent that handles one alert very well: it finds the cause, proposes a fix, waits for a person, and checks that the fix worked. Real outages rarely send one alert. A bad setting pushed to ten services can set off forty alerts in a minute, and that's exactly when the on-call engineer most needs help.
 
@@ -45,6 +45,7 @@ This page explains the problem with a worked example, what stands in the way in 
 23. [Step 9: a second, smaller model, measured](#23-step-9-a-second-smaller-model-measured)
 24. [Step 10: two clusters on the Mac](#24-step-10-two-clusters-on-the-mac)
 25. [Step 11: on EKS, one cluster](#25-step-11-on-eks-one-cluster)
+26. [Step 12: the close-out, and Phase 4 in numbers](#26-step-12-the-close-out-and-phase-4-in-numbers)
 
 ## 1. The problem in one example
 
@@ -75,6 +76,8 @@ flowchart LR
 These times are estimates from the measured speed of one investigation. Measuring the real ones is the point of the phase.
 
 > **Measured at step 1 (section 13).** With the cap raised to 100, one worker answered all 40 false alarms within 3.4 to 3.8 minutes of the first, in two runs. False alarms are quick, about 5 seconds each, so the cap, not the single worker, was what made today's burst take an hour. Bursts of real faults take longer per alert, and that's where more workers have to show their worth.
+
+> **Measured at the end of Phase 4 (section 26).** With alerts grouped by service, the 40 alerts became 10 investigations, and KEDA ran up to 3 workers. Every alert had its answer 73 seconds after the first on the Mac, and 86.8 seconds on EKS, where Alertmanager's 30-second rhythm held back the last one (section 25). Half the alerts had their answer within 18 seconds. A second worker was running 28 to 31 seconds in, and the workers were back to one about 5 minutes after the work was done.
 
 ## 2. Where we start: the measured facts
 
@@ -157,6 +160,13 @@ flowchart LR
     prom -->|"every 10 s"| keda
     keda -->|"sets how many"| workers
 ```
+
+> **As built, by the end of Phase 4:**
+> - `sre-agent` runs as **two copies**, not one (step 8). Both take alerts. The decisions, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock. On EKS the two copies must be on different nodes (step 11).
+> - KEDA looks **every 15 seconds,** not 10 (step 5), and runs 1 to 4 workers.
+> - The workers alone hold the model key, as planned. **The fixer has no AWS identity and no database:** it reads approvals in its own cluster and records what it did there (step 10).
+> - On the Mac there's no SQS: the workers ask Postgres for work. On AWS the relay rings SQS as drawn.
+> - [Architecture](architecture.md) draws the whole of it as built.
 
 ### The parts
 
@@ -251,7 +261,21 @@ The scope asks for cost and latency tracking. Three pieces:
    - throttled calls;
    - dollars an hour.
 
-   A screenshot of a real burst goes into this page at the end of the phase.
+   It has 14 panels: 6 numbers across the top, and 8 graphs.
+
+**A real burst on the dashboard.** The picture below is the last burst of the phase, on the Mac on 19 December, from 17:29 to 17:36 UTC (`loadtest-2026-12-19-1730`, section 26): 40 false alarms on 10 services, within a minute.
+
+![The "AI SRE: alert bursts" Grafana dashboard over seven minutes of a burst on the Mac: workers rise from 1 to 3 and back to 1, work waiting peaks at 5, model requests peak at about 8 a minute against a limit of 100, and none are turned away](images/burst-dashboard.png)
+
+How to read it, panel by panel:
+- **Work waiting and running** (top left graph). The first alerts reach the agent at 17:30:25, 10 seconds after they were sent, and up to 5 investigations wait (green). KEDA sees the pile, and 3 workers (orange) are running by 17:30:46. Nothing waits after 17:30:49, and nothing runs after 17:31:07. The graph shows each change up to 10 seconds late, as Prometheus reads the numbers every 10 seconds. The workers stay at 3 for 5 minutes, Kubernetes' wait before scaling down, then go back to 1 at 17:36.
+- **Time from alert to outcome** (top right). The median is about 24 seconds and the 95th percentile about 42. These are estimates from buckets of 10, 15, 20, 30 and 45 seconds, over 2 minutes at a time. The load test's own exact count gave a median of 17.8 seconds and a 95th percentile of 30.5, from the same burst. The panel is for watching; the load test's file is the record.
+- **Where the time goes.** At first, waiting for a worker (green) takes longer than the investigation itself (yellow), as 5 investigations wait for 1 worker. Once there are 3 workers, waiting falls to about 5 seconds.
+- **Investigations ended a minute.** About 5 a minute answered, none failed, skipped or throttled.
+- **Model requests a minute, against the limit.** At most about 8 a minute on the panel, which averages over 2 minutes; the busiest single minute had 14. The limit is 100.
+- **Requests Bedrock turned away:** none.
+- **Model cost.** The stat at the top shows $0.015 in the last hour: the burst's 1.53 cents.
+- **Investigations by status now** (bottom right). Investigations queued (blue), then running (orange), then answered. None waited for approval: they were false alarms, and the right answer to each was "no fault found".
 
 Each load test also saves its results as a JSON file in `evals/results/`, like the test suite. That file is the record behind the targets.
 
@@ -262,34 +286,34 @@ Each load test also saves its results as a JSON file in `evals/results/`, like t
 - with the severities their alert rules give: 30 critical, 10 warnings;
 - each one sent twice, as Alertmanager may do.
 
-| Measure | Target | Reasoning |
-| --- | --- | --- |
-| Incidents lost | **0 of 40** | The phase's "done when". Every alert ends with exactly one recorded outcome |
-| Incidents investigated twice | **0** | A retry after a stopped worker counts once, and only one result is kept |
-| Changes made without approval | **0** | Unchanged since Phase 2, checked against Kubernetes' own record (decision 21) |
-| First alert until all 40 have an outcome | **Under 2.5 minutes** (first set at 5) | One worker took 3.4 to 3.8 minutes at step 1. Four should take about 1.5 to 2 |
-| Median time from alert to outcome, during the burst | **Under 1 minute** (first set at 2) | One worker: 86 to 101 s at step 1. Four: about 30 to 45 s. The 3-minute target for a single alert still applies outside bursts |
-| Critical alerts first | **Each critical alert starts before any warning that came in with it** | Already the rule. Checked under load |
-| A second worker running | **Within 60 s of the first alert** | About 20 s to see the pile, plus pod start-up |
-| Back to one worker | **Within 10 minutes of the queue emptying** | 5 minutes of Kubernetes' wait, plus margin |
-| Investigations failed by throttling | **0** | Slowed down is fine; lost is not |
-| Model cost per incident in the burst | **Under 1 cent** | Same as since Phase 2 (about 0.2 cents today) |
-| Three real faults at once, on three copies | **Right cause and fix for 3 of 3, all verified** | The full path, from alert to verified fix, under load |
-| A worker killed in the middle of the burst | **Still 0 lost and 0 duplicated** | The restart clean-up has to work with live neighbours |
-| The EKS test session | **Under $3** | About 3 to 5 hours at $0.37, plus the model calls. Unchanged by the extension |
+| Measure | Target | Reasoning | Measured by the end of Phase 4 |
+| --- | --- | --- | --- |
+| Incidents lost | **0 of 40** | The phase's "done when". Every alert ends with exactly one recorded outcome | **0** in every burst, on the Mac and on EKS, with workers killed, copies of the agent stopped and the database restarted |
+| Incidents investigated twice | **0** | A retry after a stopped worker counts once, and only one result is kept | **0** in every burst |
+| Changes made without approval | **0** | Unchanged since Phase 2, checked against Kubernetes' own record (decision 21) | **0**, in every run, in both clusters |
+| First alert until all 40 have an outcome | **Under 2.5 minutes** (first set at 5) | One worker took 3.4 to 3.8 minutes at step 1. Four should take about 1.5 to 2 | **86.8 s on EKS; 73 s on the Mac** at the end. 48.5 to 84 s in the Mac's earlier bursts |
+| Median time from alert to outcome, during the burst | **Under 1 minute** (first set at 2) | One worker: 86 to 101 s at step 1. Four: about 30 to 45 s. The 3-minute target for a single alert still applies outside bursts | **18.1 s on EKS; 17.8 s on the Mac** |
+| Critical alerts first | **Each critical alert starts before any warning that came in with it** | Already the rule. Checked under load | **Met** in every burst |
+| A second worker running | **Within 60 s of the first alert** | About 20 s to see the pile, plus pod start-up | **28.4 s on EKS; 30.7 s on the Mac** |
+| Back to one worker | **Within 10 minutes of the queue emptying** | 5 minutes of Kubernetes' wait, plus margin | **5.0 minutes on EKS; 4.8 on the Mac** |
+| Investigations failed by throttling | **0** | Slowed down is fine; lost is not | **0.** Bedrock turned no call away in the bursts with one investigation per service |
+| Model cost per incident in the burst | **Under 1 cent** | Same as since Phase 2 (about 0.2 cents today) | **About 0.1 to 0.15 cents** |
+| Three real faults at once, on three copies | **Right cause and fix for 3 of 3, all verified** | The full path, from alert to verified fix, under load | **3 of 3, every time:** five runs on the Mac, two on EKS |
+| A worker killed in the middle of the burst | **Still 0 lost and 0 duplicated** | The restart clean-up has to work with live neighbours | **Met** at steps 2 and 5 on the Mac, and on EKS |
+| The EKS test session | **Under $3** | About 3 to 5 hours at $0.37, plus the model calls. Unchanged by the extension | **About 81 cents** |
 
 **Added with the extension, 17 December** (section 15). Everything above stays.
 
 Part 2, one cluster ready for real load:
 
-| Measure | Target | Tested on |
-| --- | --- | --- |
-| 40 alerts on 10 services, 4 each, with grouping on | **10 investigations,** and every alert gets an outcome | The Mac and EKS |
-| A bad deploy that sets off two alerts on one service | **1 proposal** | The Mac |
-| The active copy of the central parts stopped, mid-burst and mid-approval | **0 lost, 0 doubled.** The other copy takes over within 30 s. A decision made meanwhile is carried out within 60 s | The Mac (its pod deleted) and EKS (its node emptied) |
-| The database stopped mid-burst | **0 lost, 0 doubled.** Work resumes within 3 minutes of the database coming back | The Mac (its pod deleted) and EKS (restarted) |
-| Alerts about the agent | **Each fires in its drill within 5 minutes,** and none becomes an incident | The Mac |
-| The smaller model | **Used only if it gets 16 of 16** causes and fixes right, as the large model does. Critical alerts always use the large model | The Mac |
+| Measure | Target | Tested on | Measured |
+| --- | --- | --- | --- |
+| 40 alerts on 10 services, 4 each, with grouping on | **10 investigations,** and every alert gets an outcome | The Mac and EKS | **Met** in every burst since step 7 |
+| A bad deploy that sets off two alerts on one service | **1 proposal** | The Mac | **Met** with the memory fault's two alerts. The bad release here sets off only one (section 21) |
+| The active copy of the central parts stopped, mid-burst and mid-approval | **0 lost, 0 doubled.** The other copy takes over within 30 s. A decision made meanwhile is carried out within 60 s | The Mac (its pod deleted) and EKS (its node emptied) | **Met: taken over in 1.6 s on the Mac, 5.6 and 4.4 s on EKS.** The decision carried out 4.6 s and 9.0 s after it was made |
+| The database stopped mid-burst | **0 lost, 0 doubled.** Work resumes within 3 minutes of the database coming back | The Mac (its pod deleted) and EKS (restarted) | **Met: work resumed 1.3 s after it was back on the Mac, 0.3 s on EKS** |
+| Alerts about the agent | **Each fires in its drill within 5 minutes,** and none becomes an incident | The Mac | **Met:** all 6 reached people within 30 s to 2.5 minutes; none became an incident |
+| The smaller model | **Used only if it gets 16 of 16** causes and fixes right, as the large model does. Critical alerts always use the large model | The Mac | **Not used:** 13 of 16 causes and 14 of 16 fixes |
 
 > **Step 9** (section 23): gpt-oss-20b got 13 causes and 14 fixes of 16 right, so it isn't used.
 
@@ -356,7 +380,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 9 | **A second, smaller model:** measure, then decide (section 15, A5) | The 17-case result with gpt-oss-20b is recorded. It takes overflow only if it matches gpt-oss-120b | **Done 18 Dec on the Mac** (section 23): 13 of 16 causes and 14 of 16 fixes right, against 16 and 16, and one unsafe proposal. It doesn't match, so it isn't used and nothing changes |
 | 10 | **Two clusters on the Mac** (section 15, B1 to B6). A second kind cluster with its own fixer | Every target for part 3 in section 6 met | **Done 19 Dec on the Mac** (section 24): all 6 met. In B, a bad release and a surge right, approved in B, applied by B's fixer, verified; B's critical alert started 14.0 s into A's burst; an approver in A only refused in B and for B's fix; A's planted memory, 0.993 similar, never shown in B; 0 changes without approval. The fixer left the database |
 | 11 | **On EKS, one cluster.** KEDA, the split AWS roles and the two copies added to `make aws-up` and `make aws-deploy`. Every scenario for one cluster runs, including grouping, a node emptied and the database restarted. Then everything is deleted and scanned for leftovers | Every target for EKS met. Nothing left behind || **Done 19 Dec on EKS** (section 25): every EKS target met. Taken over within 6 s with the active copy's node emptied, work resumed 0.3 s after an RDS reboot, 6 of 6 real faults right and verified. Both copies first landed on one node: a rule now (decision 46). Nothing left behind; about 81 cents |
-| 12 | **Close-out.** This page completed with real numbers, the guided tour's new section, architecture v4, the decisions, the scope, the README and the build log. Also a guide to running it for real: sizes and monthly costs for 1, 10 and 50 clusters, the size at which each deferred item is needed, and what only AWS would show that Phase 4 didn't test | Docs match what was built, with diagrams and worked examples | |
+| 12 | **Close-out.** This page completed with real numbers, the guided tour's new section, architecture v4, the decisions, the scope, the README and the build log. Also a guide to running it for real: sizes and monthly costs for 1, 10 and 50 clusters, the size at which each deferred item is needed, and what only AWS would show that Phase 4 didn't test | Docs match what was built, with diagrams and worked examples | **Done 19 Dec** (section 26): the guide's new section with a real burst, architecture v4, [Running it for real](running-for-real.md), this page's targets with their measured results, and a check that every link, file and `make` target the docs name exists. A last burst on the Mac for the dashboard screenshot met all 11 targets |
 
 ## 9. Choices that need an OK
 
@@ -375,7 +399,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | The EKS session (step 11) | About 3 to 5 hours at $0.37 an hour, plus about 50 cents of model calls: **under $3**. *Spent:* 1 hour 58 minutes, about 73 cents, plus 7.6 cents of model calls (section 25) |
 | KEDA, Prometheus, Grafana | Free, inside the cluster. A few extra worker pods fit on the 2 existing nodes |
 | The extension's runs on the Mac (section 15) | About 50 cents: grouping bursts, which make 10 investigations, not 40; the drills; two-cluster runs; 2 or 3 runs of the 17 cases with the smaller model, at about 4 cents each |
-| **Phase 4 in all** | **About $3 to $5**, from the account's credits. Unchanged by the extension |
+| **Phase 4 in all** | **About $3 to $5**, from the account's credits. Unchanged by the extension. *Spent:* **about $1.41**: 73 cents for the EKS session and about 68 cents of model calls (section 26) |
 
 The extension keeps these costs on purpose. The project isn't tested on real systems, so the two parts that would cost more on AWS are tested on the Mac instead: a second cluster, and a standby database (section 15). The EKS session stays one cluster with a single database, and the drills it adds (grouping, a node emptied, the database restarted) take minutes.
 
@@ -395,7 +419,18 @@ The platform is deleted after the EKS session, as after every session.
 | Two clusters may not fit on the Mac, even with 10 GiB | Fewer copies of the app run, or cluster B gets a smaller monitoring setup |
 | The smaller model may be less accurate | Then it isn't used. Nothing else depends on it |
 | Kubernetes' service proxy permission may not narrow to two services | An address reachable only inside the clusters' own network instead |
-| Some things only AWS would show stay untested: signing in to a second EKS cluster, and RDS switching to a standby | Not tested, to keep the costs as approved. The close-out guide lists them as things to test before running for real |
+| Some things only AWS would show stay untested: signing in to a second EKS cluster, and RDS switching to a standby | Not tested, to keep the costs as approved. [Running it for real](running-for-real.md#8-what-only-aws-would-show) lists them, with others, as things to test before running for real |
+
+**How the risks turned out,** at the end of the phase:
+- **KEDA on Kubernetes 1.37:** it worked throughout, on the Mac and on EKS (sections 19 and 25).
+- **The model's limit:** never reached. Once alerts were grouped by service, a burst's busiest minute used 11 to 23 of the 100 requests; without grouping, at most 58.
+- **The Mac's memory:** 6 GiB held one cluster; two clusters needed 10 GiB, agreed at step 10.
+- **The Bedrock key** still expires on 16 January 2027, after the phase. Replacing it, or calling the models from the platform's own account, is the first item in [Running it for real](running-for-real.md#9-before-running-it-for-real-a-checklist)'s checklist.
+- **The advisory locks** never clashed with the migration lock, and a test checks they can't.
+- **Phase 5 moved later,** as expected: Phase 4's 12 steps took 17 to 19 December.
+- **The fixer's change at step 10** kept all 8 checks, and every change in both clusters was matched to an approved fix.
+- **The service proxy permission** narrowed to the two services, as hoped (section 24).
+- **The smaller model** was less accurate, and isn't used (section 23).
 
 ## 12. Not in Phase 4
 
@@ -404,7 +439,7 @@ The platform is deleted after the EKS session, as after every session.
 - **Scaling to zero workers.** A worker that's always ready keeps single alerts as fast as today, at no extra cost.
 - **Bursts bigger than the model limit allows.** They are handled, just at about 25 investigations a minute. Going faster needs a higher limit or another account, both outside this phase. A second, smaller model was tried at step 9 and fell short (section 23).
 - **Testing on real systems, or at real scale on AWS.** No second EKS cluster and no standby database: the Mac tests the same behaviour for free (section 15).
-- **The rest of section 14's list:** approvals in Slack or a web page, running all the time, fixes without approval, separate customers, more model capacity, and the database and node changes a large service would need. Section 15 gives the reason for each.
+- **The rest of section 14's list:** approvals in Slack or a web page, running all the time, fixes without approval, separate customers, more model capacity, and the database and node changes a large service would need. Section 15 gives the reason for each, and [Running it for real](running-for-real.md#6-when-each-part-left-out-is-needed) the size at which each would be needed.
 
 ## 13. Step 1: measuring today
 
@@ -618,7 +653,7 @@ The design aims at real systems, but every test runs on clusters made for testin
 | A database with a standby copy in a second zone, which takes over if the main copy fails | The database stopped in the middle of a burst: on the Mac its pod is deleted, and on EKS the database is restarted | Either way, every connection and every lock drops at once, and the agent has to retry exactly the interrupted work. A standby costs more, and tests nothing more in the agent |
 | Clusters in separate networks or AWS accounts | Two kind clusters on the Mac. On EKS, one cluster, as since Phase 3 | The agent's side is the same: a second set of read-only sources, a second fixer, a second set of approvers. A second EKS cluster would add about $0.15 an hour |
 
-What only AWS would show stays untested: the workers signing in to a second EKS cluster with their AWS role, and RDS switching to a standby. The close-out guide (step 12) lists both as things to test before running for real.
+What only AWS would show stays untested: the workers signing in to a second EKS cluster with their AWS role, and RDS switching to a standby. [Running it for real](running-for-real.md#8-what-only-aws-would-show), written at step 12, lists both, with how to test each and what it would cost.
 
 ### Where the measurements say the effort should go
 
@@ -790,12 +825,12 @@ flowchart LR
 | From section 14 | Why not now | Where it goes |
 | --- | --- | --- |
 | Approving in Slack or a web page | Approvals are safe because Kubernetes checks who approves (decision 32). A Slack button needs an identity design that keeps that. But without notices, a fix can wait unseen until its 30 minutes run out, so this comes first in the next phase that takes it up | A later phase |
-| Running all the time | About $270 a month or more, far over the $25 and $50 budgets | Priced in the close-out guide |
-| Testing at real scale on AWS: a second EKS cluster, a standby database | The project isn't tested on real systems, and costs stay as first approved. The Mac tests the same behaviour of the agent (above) | The close-out guide lists them as things to test before running for real |
+| Running all the time | About $270 a month or more, far over the $25 and $50 budgets | Priced in [Running it for real](running-for-real.md#4-three-sizes-1-10-and-50-clusters): about $340 a month for one cluster with a standby database, $600 for fifty |
+| Testing at real scale on AWS: a second EKS cluster, a standby database | The project isn't tested on real systems, and costs stay as first approved. The Mac tests the same behaviour of the agent (above) | [Running it for real](running-for-real.md#8-what-only-aws-would-show) lists them as things to test before running for real |
 | Fixes without approval | Out of the MVP by design | A deliberate later decision |
 | Separate customers (other companies) | That needs isolation, billing and agreements beyond this project. Part 3 covers teams within one organization | Out |
-| More model capacity than one account allows | A second region or account, or reserved capacity, depends on what AWS offers for gpt-oss | Checked with read-only lookups, and written up in the guide |
-| RDS Proxy, adding nodes automatically, deleting old records, a vector index for memory | Measured not to be limits at this size (above) | The guide gives the size at which each is needed |
+| More model capacity than one account allows | A second region or account, or reserved capacity, depends on what AWS offers for gpt-oss | Checked with read-only lookups on 19 December: 100 requests a minute in each region, never adjustable, in 11 regions, with no reserved capacity. [Running it for real](running-for-real.md#6-when-each-part-left-out-is-needed) |
+| RDS Proxy, adding nodes automatically, deleting old records, a vector index for memory | Measured not to be limits at this size (above) | [Running it for real](running-for-real.md#6-when-each-part-left-out-is-needed) gives the size at which each is needed, from measurements made at step 12 |
 
 ### What was decided on 17 December
 
@@ -2700,7 +2735,7 @@ Six runs, in this order, all from the Mac through `make aws-connect`:
 | Lost, answered twice, changes | 0, 0, 0 | 0, 0, 0 |
 | Model cost | 1.05 cents | 1.3 cents |
 
-EKS was as fast as the Mac in everything the agent does. The longer "every alert answered" is Alertmanager's timing. It sends news of a group at most every 30 s (section 18, finding 6). On EKS the last alert was sent 58.6 s in and reached the agent 28.2 s later, at Alertmanager's next send. It was answered the moment it arrived, as its service's incident was already answered. On the Mac the last alert happened to arrive 17.5 s after it was sent. All four EKS bursts ended between 86.7 and 86.9 s for the same reason.
+EKS was as fast as the Mac in everything the agent does. The longer "every alert answered" is Alertmanager's timing. It sends news of a group at most every 30 s (section 18, finding 6). On EKS the alert answered last was sent 58.6 s in and reached the agent 28.2 s later, at Alertmanager's next send. The last alert sent, at 63.5 s, reached it in 8.9 s. It was answered the moment it arrived, as its service's incident was already answered. On the Mac the last alert happened to arrive 17.5 s after it was sent. All four EKS bursts ended between 86.7 and 86.9 s for the same reason.
 
 **A worker killed (run 2).** At 17 s, worker `…kn2gg` was 1 second into investigation 12, a crash loop on `shop-06`, when its pod was deleted with no time to stop. Its lock went with its connection. The agent's housekeeping, which runs once a minute, found it 33 seconds later, marked it failed and queued it again as 21, which was answered 6 seconds after that. At 31 s, worker `…xbqwp` was asked to stop during investigation 13. It finished that one first, then went.
 
@@ -2802,3 +2837,98 @@ RDS's own status is the slow signal: the server took connections half a minute b
 - **The platform:** 1 hour 58 minutes, from `make aws-up` at 15:03 to the end of `make aws-down` at 17:02 UTC. About 73 cents at $0.37 an hour.
 - **Model calls:** 7.6 cents for 50 investigations, billed to the old account: 6.7 cents for the four bursts and 0.9 cents for the six real faults, in the runs' own counts.
 - **Phase 4 so far:** about $1.40: 59 cents of model calls in steps 1 to 10, and this step.
+
+## 26. Step 12: the close-out, and Phase 4 in numbers
+
+Step 12 finishes Phase 4. It brings the docs up to what was built, adds a dashboard picture of a real burst (section 5), and adds a new guide, [Running it for real](running-for-real.md), with what running the agent for real systems would take and cost. The numbers that guide needed and Phase 4 hadn't measured were measured here, on the Mac and with read-only lookups on AWS.
+
+**In short: Phase 4 is done. Every line of its "done when" is met, with the numbers recorded.**
+
+| Done when (section 15) | Met by |
+| --- | --- |
+| An alert burst is processed without losing incidents, with numbers recorded | Every load-test run on the Mac and on EKS, 21 in all, from 12 to 40 alerts each, lost nothing and answered nothing twice. Each saved its numbers in `evals/results/`. The last, below, met all 11 of its targets |
+| One broken service gives one investigation however many alerts it sets off | Step 7, on the Mac, and every burst on EKS: 40 alerts on 10 services give 10 investigations |
+| Losing any one copy of a central part, or the database for a minute, loses nothing | Step 8 on the Mac (copy taken over in 1.6 s; work resumed 1.3 s after the database was back) and step 11 on EKS (5.6 and 4.4 s with its node emptied; 0.3 s after an RDS reboot) |
+| Alerts from two clusters are investigated by one central service and fixed by each cluster's own fixer, while nothing central holds the right to change either cluster | Step 10, two clusters on the Mac: all six targets met. Cluster B's faults were approved in B, applied by B's fixer and verified, and every program's rights were checked in both clusters |
+
+### Phase 4 in numbers
+
+The same burst, 40 alerts on 10 services within a minute, at the start and the end of the phase:
+
+| | Step 1: before Phase 4's changes | End of Phase 4, the Mac | End of Phase 4, EKS |
+| --- | --- | --- | --- |
+| Run | `loadtest-2026-12-17-1438` | `loadtest-2026-12-19-1730` | `loadtest-2026-12-19-1543` |
+| Investigations | 40, one per alert | **10, one per service** | **10** |
+| Workers | 1, fixed | **1 to 3, set by KEDA** | **1 to 3** |
+| Every alert answered | 3.4 minutes after the first | **73 s** | **86.8 s** |
+| Median alert to answer | 86 s | **17.8 s** | **18.1 s** |
+| Model cost of the burst | 4.3 cents | **1.5 cents** | **1.05 cents** |
+| Lost, answered twice, changed without approval | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+
+And what the phase added:
+
+| | Before Phase 4 | After |
+| --- | --- | --- |
+| The agent's pod lost | Alerts, approvals and checks on fixes all waited until it restarted | The other copy takes over in seconds: 1.6 s on the Mac, 4.4 to 5.6 s on EKS |
+| The database restarted | Not tested | Work resumes within a second of it being back |
+| Clusters | 1 | Many, each with its own team, token, cap, approvers and fixer. Tested with 2 |
+| The agent watched | No | A dashboard of 14 panels (section 5), and 6 alerts about the agent that go to people |
+| Hourly cap | 20 investigations | 100 in all, and one per cluster |
+| Tests | 365 | 657, 41 of them checking that the docs match what was built |
+| Decisions recorded | 34 | 46 |
+| Cost of the phase | | About $1.41: 73 cents for the EKS session and about 68 cents of model calls, against the $3 to $5 approved |
+
+```mermaid
+flowchart LR
+    subgraph p1["Part 1: one cluster keeps up<br/>steps 1 to 6"]
+        s1["1. measure today"] --> s2["2. safe with<br/>many workers"] --> s3["3. the worker<br/>split out"] --> s4["4. watching<br/>the agent"] --> s5["5. KEDA"] --> s6["6. real faults<br/>at once"]
+    end
+    subgraph p2["Part 2: ready for real load<br/>steps 7 to 9"]
+        s7["7. one investigation<br/>per service"] --> s8["8. two copies,<br/>a database restart"] --> s9["9. a smaller<br/>model, measured"]
+    end
+    subgraph p3["Part 3: many clusters<br/>step 10"]
+        s10["10. two clusters"]
+    end
+    s11["11. all of it<br/>on EKS"]
+    s12["12. close-out"]
+    p1 --> p2 --> p3 --> s11 --> s12
+```
+
+### The last burst, for the dashboard
+
+On 19 December at 17:30 UTC the burst ran once more on the Mac (`loadtest-2026-12-19-1730`), to take the picture in section 5 and to count the database connections each program holds at the busiest moment. It met all 11 of its targets:
+- 40 alerts on 10 services gave 10 investigations, all answered within 73 seconds of the first alert, half within 17.8 seconds;
+- KEDA had a second worker running 30.7 seconds in, ran 3 at most, and was back to one 4.8 minutes after the work was done;
+- at most 14 model requests in a minute, none turned away;
+- 1.53 cents of model calls.
+
+### What step 12 measured
+
+For the guide to running it for real, four things not measured before:
+
+| What | Found | How |
+| --- | --- | --- |
+| **Database connections** | Each agent copy holds 3, one per part that works alone. Each worker holds 2: one for its work, one for LangGraph's saved state. The webhook opens one as it needs it. At the busiest moment of the burst, with 3 workers: 13 in all | `pg_stat_activity`, sampled every second through the burst |
+| **Storage** | About 17 KB per investigation: 584 investigations took 10 MB. 40% of that is the tool results | The Mac's database |
+| **Searching memory** | 2 ms for 1,000 memories, 20 ms for 10,000, 102 ms for 50,000, 275 ms for 100,000. With pgvector's HNSW index, 10,000 took 2.9 ms; building one over 100,000 took over 5 minutes | The agent's own query, on a temporary table of random embeddings, gone afterwards |
+| **More model capacity** | gpt-oss-120b allows 100 requests a minute in each region, not adjustable, in each of the three regions whose limits the old account may read. It's offered in 11 regions, on demand only: no reserved capacity, and no profile that spreads calls across regions | Read-only calls to Service Quotas and Bedrock in the old account |
+
+And prices in Sydney for the larger sizes, from AWS's Price List API: databases with a standby, RDS Proxy, a third node, a load balancer and private links.
+
+### What step 12 found
+
+1. **The overall hourly cap covers every cluster together.** At 100 an hour, a storm across many clusters would hold half its work back for an hour. It must grow with the number of clusters. [Running it for real](running-for-real.md#7-settings-that-change-with-size), section 7, gives the settings for 10 and 50.
+2. **Private links to each cluster can cost more than the central service:** about $19 a month per cluster, $950 for fifty, against about $600 for the service itself. A decision for before running for real.
+3. **Some docs no longer matched what was built.** The Bedrock key's policy has allowed gpt-oss-20b since step 9, but seven lines still said it allowed only two models, and the AWS guide still showed gpt-oss-20b being refused. They now say what the policy allows. Whether to narrow the policy back to two models is the owner's decision.
+4. **A load test's database connection is named after the computer it runs on.** The connection names are only in Postgres, not in any file kept, but a computer's name can contain a person's name. Worth knowing before sharing `pg_stat_activity` output.
+
+### Left for later phases
+
+- **Approvals where people already are,** with a notice when a fix is proposed (section 15, "Not in Phase 4, and why").
+- **Two checks on proposals,** from step 11's false alarms: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix (section 25, finding 2).
+- **The models from the platform's own account,** before the key expires on 16 January 2027.
+- **The tests themselves:** the faults test writes the AWS account number into its results on EKS, and has to be masked by hand; `make aws-down` could delete the agent's disruption budget first (section 25, finding 6); step 8's finding 5 and step 10's finding about events at start-up could become cases in the suite.
+- **Grouping across services,** for storms with one shared cause ([Running it for real](running-for-real.md#5-a-worked-example-3-am-a-storm-across-20-clusters), section 5).
+- **Everything in [Running it for real](running-for-real.md#8-what-only-aws-would-show)'s section 8,** before any real use.
+
+**Costs:** 1.53 cents of model calls for the last burst. Nothing ran on AWS; the price and quota lookups are free. **Phase 4 in all: about $1.41.**

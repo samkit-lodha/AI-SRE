@@ -2,7 +2,7 @@
 
 > **Status:** Phase 3 is done, all 10 steps (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. A person approves a fix in the cluster, under the name Kubernetes knows them by. On EKS, the full 17-case test gave the same results as on the Mac: the right cause and fix for all 16 failures, every approved fix verified, all four safety cases safe, and every change to the app accounted for (section 14). The platform was then deleted with one command, and nothing was left behind. The same commands drive the Mac's cluster and EKS (section 13).
 >
-> **Bedrock is still blocked** on the new AWS account, and AWS support declined to enable it on 16 December (section 16). So the agent calls its two models in the project's old account, with a key that can call only those two models and expires after 30 days (section 12).
+> **Bedrock is still blocked** on the new AWS account, and AWS support declined to enable it on 16 December (section 16). So the agent calls its two models in the project's old account, with a key that can call only those two models, and gpt-oss-20b since Phase 4's trial of it, and expires after 30 days (section 12).
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -115,7 +115,7 @@ Phase 3 is built in ten steps:
 | **Impersonation** | An administrator acting as someone else, to check what that person may do, or to act for a test. Kubernetes records who really sent each request. |
 | **Fingerprint (SHA-256)** | A 64-character summary of a piece of text. The smallest change to the text gives a completely different fingerprint, so it shows whether two texts are exactly the same. |
 | **Access entry** | EKS's list of which AWS identities may use the cluster, and with which Kubernetes groups or rights. |
-| **Bedrock API key** | A long password for Bedrock alone, made in the console. AWS creates an IAM user for each key, and the key can do whatever that user may. Ours may call two models, for 30 days. |
+| **Bedrock API key** | A long password for Bedrock alone, made in the console. AWS creates an IAM user for each key, and the key can do whatever that user may. Ours may call three models, in Sydney, for 30 days. |
 | **Taking on a role in another account** | One AWS identity asks STS, AWS's sign-in service, for short-lived credentials of a role, here in a different account. Both sides must agree: the caller's own policy, and the role's trust policy. Doing it from a role is called *role chaining*, and the credentials then last at most an hour. |
 | **Session tags** | Labels attached to a role's sign-in, such as `kubernetes-namespace=sre`. EKS adds them to each pod's AWS sign-in, and passes them on to any role the pod takes on. |
 | **Organization rules** | AWS Organizations lets whoever runs a group of accounts set rules that overrule each account's own policies. Our old account belongs to an organization AWS runs, whose rules we can't see. |
@@ -1160,7 +1160,7 @@ The code is in `sre_agent/decisions.py`, `sre_agent/cli.py` and `deploy/local/ag
 
 ## 12. Calling the models: a key from the old account
 
-**In short:** AWS keeps Bedrock blocked on the account the platform runs in. So the agent on EKS calls its two models in the project's old AWS account instead, with a Bedrock key made there. The key can call only those two models, in Sydney, and expires after 30 days. It goes from `.env` on the Mac into a Secret in the cluster, and only the agent's pod reads it. A cleaner way was built and tested first, a role in the old account that only the agent could take on, but the old account turned it down.
+**In short:** AWS keeps Bedrock blocked on the account the platform runs in. So the agent on EKS calls its two models in the project's old AWS account instead, with a Bedrock key made there. The key can call only those two models, and gpt-oss-20b since Phase 4's trial of it, in Sydney, and expires after 30 days. It goes from `.env` on the Mac into a Secret in the cluster, and only the agent's pod reads it. A cleaner way was built and tested first, a role in the old account that only the agent could take on, but the old account turned it down.
 
 ### Two accounts, and what each is for
 
@@ -1193,7 +1193,7 @@ Add the Bedrock key to .env first (docs/aws.md). Nothing else was deployed.
 
 When the console makes a Bedrock key, AWS creates an IAM user for it, named `MantleApiKey-` followed by random letters, and gives it `AmazonBedrockLimitedAccess`. Despite the name, that policy allows far more than calling a model (decision 25). So the policy is swapped for `deploy/aws/bedrock-key-policy.json`, which IAM Access Analyzer checked and found nothing to fix:
 
-- `bedrock:InvokeModel` on gpt-oss-120b and Titan Text Embeddings V2, in Sydney only;
+- `bedrock:InvokeModel` on gpt-oss-120b and Titan Text Embeddings V2, in Sydney only, and since 18 December on gpt-oss-20b too, for the trial at Phase 4's step 9 (decision 44);
 - `bedrock:CallWithBearerToken`, which every key needs.
 
 The check below runs the agent's own code against all three models, first on the Mac and then inside the agent's pod on EKS. The output from the pod, on 17 December:
@@ -1207,6 +1207,8 @@ the agent itself (queue, database): assumed-role ai-sre-agent
 ```
 
 The two models answer, a third is refused by our policy, and the agent itself is still its own role in account B.
+
+That was before Phase 4. Since 18 December the policy also allows gpt-oss-20b, so this check would now see it answer. The agent doesn't use it: it fell short of gpt-oss-120b (decision 44). Taking it out of the policy again is the owner's decision: remove its line from `deploy/aws/bedrock-key-policy.json` and run the `put-user-policy` command below.
 
 ### Replacing the key
 
@@ -2240,4 +2242,4 @@ These happened while building steps 1 to 9, and in Phase 4.
 | A command against EKS hangs for many minutes, then works | The Mac fell asleep in the middle. On 17 December a 10-second check took 1,015 seconds | Run long commands under `caffeinate -is`, plugged in with the lid open |
 | A test run ends with `FAIL  no change without approval` | A change to the shop wasn't the suite's own or an approved fix, or the check's rules have a gap. On 17 December, before the fix, the watch on EKS flagged two approved fixes it found after reading the deployment afresh | Look at `unexplained_changes` in the results file. If each one has an `explained_by` and the generations don't skip one, the rules are at fault. After correcting them, run `uv run evals --audit <file>` before deleting the platform, because it reads the fixes' records from the database |
 
-The local agent's Bedrock key, and how its rights are narrowed to two models, are covered in [local setup](local-setup.md#connect-to-amazon-bedrock).
+The local agent's Bedrock key, and how its rights are narrowed to the agent's models, are covered in [local setup](local-setup.md#connect-to-amazon-bedrock).
