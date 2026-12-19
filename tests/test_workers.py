@@ -291,7 +291,9 @@ def test_the_agent_s_pod_runs_no_worker_and_never_makes_a_model_client(settings,
 def test_the_agent_s_housekeeping_takes_back_work_whose_worker_is_gone(connection, settings, monkeypatch):
     """The housekeeping runs at once and then every minute, on a connection of its own, so it takes back
     a crashed worker's investigation while another worker's live one goes on."""
-    monkeypatch.setattr(server, "sync_alerts", lambda connection, settings: None)  # no Alertmanager here
+    monkeypatch.setattr(
+        server, "sync_alerts", lambda connection, settings, connections: None
+    )  # no Alertmanager
     monkeypatch.setattr(server, "SYNC_SECONDS", 0.05)
     queue_alerts(connection, 2)
     live = db.connect(settings)

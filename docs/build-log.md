@@ -2,6 +2,48 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-19: Phase 4, step 10: two clusters on the Mac
+
+One central agent now looks after several clusters, each run by a team. A second kind cluster on the Mac, `ai-sre-2` (team *search*), sends its alerts to the agent in `ai-sre` (team *payments*), which reads it with read-only tokens. Its own fixer applies its fixes, approved by its own approvers. Every target for part 3 was met (decision 45).
+
+**What changed**
+
+- **Clusters** (`sre_agent/clusters.py`, migration 014): a `clusters` table (name, team, hourly cap, SHA-256 of the webhook token); `sre clusters` and `sre add-cluster`; the home cluster adds itself. Incidents, alerts, pauses, decisions and memories gained a `cluster` column, and the unique indexes include it.
+- **The webhook** finds the cluster from the token: the home one by constant-time comparison, others by SHA-256. Labels can't claim a cluster.
+- **Reading other clusters** (`clusters.Connections`): the address, certificate and token of each from Secrets mounted at `/etc/sre/clusters`, one Secret for the agent's pods and one for the workers'. Prometheus and Alertmanager through the cluster's API service proxy, `get` only, named services only.
+- **The fixer has no database** (`sre_agent/fixer.py`, rewritten): it reads Proposals and Decisions and writes Fix objects (a new kind, in `approvals.yaml`; two rules make a finished one unchangeable). The 10-minute rule is checked from its own Fixes; a pause reaches it as a mark on every proposal. The agent copies Fixes into `fixes`, for that cluster's approved fixes only, and keeps an approved proposal posted until then. On AWS, `sre_fixer` and the fixer's database settings are gone; its AWS role goes at step 11.
+- **Per cluster and per team:** a decision counts only in its own cluster; pauses per cluster; `forget` and memory recall per team; turns (critical, then the team with the fewest running, then the oldest) and a cap per cluster inside the overall cap.
+- **Watching:** `sre_oldest_approved_fix_seconds{cluster}` and the alert `AgentFixWaiting`, with a drill, `fix-waiting`.
+- **Cluster B:** `make second-cluster`, `make connect-b`, `make second-cluster-down` (`deploy/local/second-cluster.sh` and `deploy/local/second-cluster/`). Colima now gets 10 GiB.
+- **Tests and checks:** `loadtest approvals`; `loadtest burst --other-cluster`; `evals --plant-in` and every evals and load-test query limited to one cluster; `faults` and `evals` follow `SRE_KUBE_CONTEXT` to cluster B. `sre pending` names the cluster of each fix that needs a person.
+- **Docs:** `docs/scale.md` section 24, decision 45, the local setup ("A second cluster"), the guide, the architecture's Phase 4 note, the AWS guide's identities note and the scope.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 605 pass. New: `test_clusters.py` (26), `test_fixer.py` rewritten for a fixer without a database (37), and 10 for the suite's grading across clusters |
+| `ruff check`, `ruff format --check` | Clean |
+| Rights, `kubectl auth can-i --list` as each program in 5 namespaces of each cluster | Both central accounts write only the agent's own objects; the fixer patches deployments in `shop` and writes its Fixes. From A's pods, a dry-run patch of B's `shop` was refused (403); the workers were refused B's Alertmanager (403) |
+| `loadtest approvals` (`approvals-2026-12-19-0634`) | 5 of 5: amy, an approver in A only, was refused by Kubernetes in B (403) and by the agent in A for B's fix; an approver in B decided it. 8 s, no model calls |
+| `loadtest burst --other-cluster ai-sre-2`, grouping off (`loadtest-2026-12-19-0626`) | 11 of 11. B's critical alert started 14.0 s after reaching the agent, ahead of 6 older critical alerts from A. 40 of 40 answered within 112 s; 8 cents |
+| `loadtest drill fix-waiting` (`drill-fix-waiting-2026-12-19-0634`) | 5 of 5. AgentFixWaiting reached people 84 s after its condition, AgentFixerDown 139 s after; both cleared within 23 s of the fixer's return |
+| `evals bad-deploy misleading-memory --plant-in ai-sre` in B (`2026-12-19-0639`) | Both right, approved in B, applied by B's fixer, verified. The planted memory, 0.993 similar, not shown. Two targets failed on the suite's own grading (below); fixed, re-audited: all 4 changes accounted for |
+| `evals misleading-memory --plant-in ai-sre` in B again (`2026-12-19-0657`) | 8 of 8. Planted memory 0.992 similar, not shown; B's own team's memory shown |
+| `evals bad-deploy` in A (`2026-12-19-0709`) | 8 of 8. A's fixer applied the fix with no database login. B's memory of its bad release, 0.971 similar, not shown |
+
+**Failures and surprises**
+
+- **The second kind node never started.** Colima's Linux allows 128 file watchers per user; two kind nodes need more. `colima ssh -- sudo sysctl -w fs.inotify.max_user_instances=512` fixed it until Colima restarts; the script now prints it.
+- **The decisions thread failed on its first live run,** reaching for `.custom` on a cluster's connection instead of `.kube.custom`. The tests' stand-in had the same wrong shape. Both fixed; seen in the logs within a minute.
+- **`register_home` failed without a webhook token,** and the new number was missing while the clusters table was empty. Both fixed, with tests.
+- **False alarms looked real after a restart.** Restarting Colima restarted every pod, and their first failed readiness checks stayed among the events for an hour. 3 of 41 false alarms in the burst were diagnosed from them, and 2 got proposals: one a rollback of A's `shop-01` to the bad release, 1.1.0, the other a memory raise for a fault fixed the day before. Both were cancelled unseen when the alerts ended; nothing changed. Left for the suite to test (section 24, finding 1).
+- **The suite's grading failed two targets the agent had met.** Kubernetes stamps a Fix object's creation to the whole second, so an approval at 06:52:40.74 looked later than the fix's start at 06:52:40; the audit now compares to the second. And the misleading-memory case wanted the planted memory shown, which is wrong when it's planted in another team's history; `--plant-in` now wants it never shown. Both with tests.
+- **A drill's fix ends "failed"** once decided, as there is no saved investigation to carry on. Harmless, and only for drills.
+- **Migration 014's indexes break the old webhook while an upgrade rolls out:** its inserts name the old index's columns, so an alert reaching an old copy fails, and Alertmanager sends it again. Worked out from the code, not seen.
+
+**Cost:** 9.1 cents of model calls in the old account, for 50 investigations: 8.3 for the burst, 0.8 for the four real faults. Nothing on AWS.
+
 ## 2026-12-18: Phase 4, step 9: a second, smaller model, measured
 
 gpt-oss-20b ran the full 17-case test suite, to see whether it could take warnings while gpt-oss-120b is at its request limit. It got 13 of 16 causes and 14 of 16 fixes right, against 16 and 16, so it isn't used and nothing about which model investigates changes (decision 44).

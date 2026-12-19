@@ -68,7 +68,9 @@ def test_pending_shows_the_fix_as_the_agent_posted_it(sam, waiting, settings, ca
     cli.show_pending(sam, settings)
     out = capsys.readouterr().out
     # 30 if this computer's clock is a few milliseconds behind the database's, which set the deadline.
-    assert re.search(f"Investigation {waiting}: HighErrorRate on shop, (29|30) min left", out)
+    assert re.search(
+        f"Investigation {waiting}: HighErrorRate on shop in cluster ai-sre, (29|30) min left", out
+    )
     assert "Fix:      Scale shop from 2 to 4 pods" in out and "Cause:    Traffic tripled" in out
     assert f"sre approve {waiting}" in out and "PAUSED" not in out
 
@@ -179,9 +181,11 @@ def test_a_decision_nobody_answers_says_where_it_is(monkeypatch):
 
 def test_pausing_and_unpausing_by_command(connection, sam, capsys):
     print(cli.decide(sam, "pause", reason="deploy freeze"))
-    assert "All fixes are paused by sam" in capsys.readouterr().out
+    assert "All fixes in ai-sre are paused by sam" in capsys.readouterr().out
     assert store.current_pause(connection).reason == "deploy freeze"
-    with pytest.raises(SystemExit, match="Not paused. Fixes were already paused. Fixes are paused by sam"):
+    with pytest.raises(
+        SystemExit, match="Not paused. Fixes in ai-sre were already paused. Fixes are paused by sam"
+    ):
         cli.decide(sam, "pause", reason="again")
     cli.decide(sam, "unpause")
     assert store.current_pause(connection) is None

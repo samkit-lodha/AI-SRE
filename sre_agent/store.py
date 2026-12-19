@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from sre_agent import memory
 from sre_agent.agent import Investigation, ToolCall
-from sre_agent.alerts import Alert
+from sre_agent.alerts import FIRST_CLUSTER, Alert
 
 MAX_ATTEMPTS = 2
 # An investigation that Bedrock turns away for being over the account's limit is queued again without
@@ -42,33 +42,40 @@ class Job:
     investigation_id: int
     alert: Alert  # the incident's first alert still firing
     others: tuple[Alert, ...] = ()  # the incident's other alerts firing when the investigation started
+    team: str | None = None  # the team that runs the alert's cluster, whose memories may be shown
+
+    @property
+    def cluster(self) -> str:
+        return self.alert.cluster
 
 
 def open_incident(connection: Connection, alert: Alert, by_service: bool = True) -> tuple[int, bool]:
-    """Add the alert to the open incident for its service, or for its kind of alert on its service if
-    `by_service` is off, or open one. Returns the incident and whether it is new. A repeated alert changes
-    nothing. A critical alert makes its incident critical, so it is investigated before warnings."""
-    key = alert.incident_key(by_service)
+    """Add the alert to the open incident for its service in its cluster, or for its kind of alert on its
+    service if `by_service` is off, or open one. Returns the incident and whether it is new. A repeated
+    alert changes nothing. A critical alert makes its incident critical, so it is investigated before
+    warnings. The same service broken in two clusters is two incidents."""
+    key, cluster = alert.incident_key(by_service), alert.cluster
     with connection.transaction():
         # A later start means the alert stopped and came back, so the "resolved" message was lost.
         # Without this, the old incident would hide every future alert of the same kind.
         connection.execute(
             "UPDATE alerts SET resolved_at = now()"
-            " WHERE fingerprint = %s AND resolved_at IS NULL AND started_at < %s",
-            (alert.fingerprint, alert.started_at),
+            " WHERE cluster = %s AND fingerprint = %s AND resolved_at IS NULL AND started_at < %s",
+            (cluster, alert.fingerprint, alert.started_at),
         )
         _close_finished_incidents(connection)
         if repeated := connection.execute(
-            "SELECT incident_id FROM alerts WHERE fingerprint = %s AND resolved_at IS NULL",
-            (alert.fingerprint,),
+            "SELECT incident_id FROM alerts WHERE cluster = %s AND fingerprint = %s AND resolved_at IS NULL",
+            (cluster, alert.fingerprint),
         ).fetchone():
             return repeated[0], False
 
         new = connection.execute(
-            "INSERT INTO incidents (key, fingerprint, alert, severity, labels, annotations, started_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (key) WHERE resolved_at IS NULL DO NOTHING RETURNING id",
+            "INSERT INTO incidents (cluster, key, fingerprint, alert, severity, labels, annotations,"
+            " started_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (cluster, key) WHERE resolved_at IS NULL DO NOTHING RETURNING id",
             (
+                cluster,
                 key,
                 alert.fingerprint,
                 alert.name,
@@ -82,13 +89,22 @@ def open_incident(connection: Connection, alert: Alert, by_service: bool = True)
             new[0]
             if new
             else connection.execute(
-                "SELECT id FROM incidents WHERE key = %s AND resolved_at IS NULL", (key,)
+                "SELECT id FROM incidents WHERE cluster = %s AND key = %s AND resolved_at IS NULL",
+                (cluster, key),
             ).fetchone()[0]
         )
         connection.execute(
-            "INSERT INTO alerts (incident_id, fingerprint, labels, annotations, started_at)"
-            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (fingerprint) WHERE resolved_at IS NULL DO NOTHING",
-            (incident_id, alert.fingerprint, Jsonb(alert.labels), Jsonb(alert.annotations), alert.started_at),
+            "INSERT INTO alerts (cluster, incident_id, fingerprint, labels, annotations, started_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (cluster, fingerprint) WHERE resolved_at IS NULL DO NOTHING",
+            (
+                cluster,
+                incident_id,
+                alert.fingerprint,
+                Jsonb(alert.labels),
+                Jsonb(alert.annotations),
+                alert.started_at,
+            ),
         )
         if new is None and alert.severity == "critical":
             connection.execute(
@@ -106,25 +122,34 @@ def _close_finished_incidents(connection: Connection) -> None:
     )
 
 
-def resolve_alert(connection: Connection, fingerprint: str) -> None:
+def resolve_alert(connection: Connection, fingerprint: str, cluster: str = FIRST_CLUSTER) -> None:
     with connection.transaction():
         connection.execute(
-            "UPDATE alerts SET resolved_at = now() WHERE fingerprint = %s AND resolved_at IS NULL",
-            (fingerprint,),
+            "UPDATE alerts SET resolved_at = now()"
+            " WHERE cluster = %s AND fingerprint = %s AND resolved_at IS NULL",
+            (cluster, fingerprint),
         )
         _close_finished_incidents(connection)
 
 
-def sync(connection: Connection, namespace: str, firing: set[str], checked_at: datetime) -> int:
-    """Clear the namespace's open alerts that Alertmanager no longer reports, given the fingerprints it
-    reported at checked_at. This catches "resolved" messages that were lost. Returns how many cleared."""
+def sync(
+    connection: Connection,
+    namespace: str,
+    firing: set[str],
+    checked_at: datetime,
+    cluster: str = FIRST_CLUSTER,
+) -> int:
+    """Clear the namespace's open alerts in the cluster that its Alertmanager no longer reports, given the
+    fingerprints it reported at checked_at. This catches "resolved" messages that were lost. Returns how
+    many cleared."""
     with connection.transaction():
         cleared = connection.execute(
             "UPDATE alerts SET resolved_at = now()"
-            " WHERE resolved_at IS NULL AND labels ->> 'namespace' = %s AND NOT (fingerprint = ANY(%s))"
+            " WHERE resolved_at IS NULL AND cluster = %s AND labels ->> 'namespace' = %s"
+            " AND NOT (fingerprint = ANY(%s))"
             # An alert received after the check may simply be newer than Alertmanager's answer.
             " AND received_at < %s",
-            (namespace, list(firing), checked_at),
+            (cluster, namespace, list(firing), checked_at),
         ).rowcount
         _close_finished_incidents(connection)
     return cleared
@@ -189,11 +214,39 @@ def _queue(connection: Connection, incident_id: int) -> None:
     )
 
 
+# The next piece of work (docs/scale.md, step 10). Critical incidents first. Among equally urgent ones,
+# the team with the fewest investigations running goes next, so one team's storm can't hold up another
+# team's alert; then the oldest. Nothing is taken once the overall cap is reached, nor for a cluster that
+# has reached its own cap. A cluster not listed has only the overall cap, and counts as a team of its own.
+NEXT_JOB = """
+WITH running AS (
+    SELECT coalesce(c.team, i.cluster) AS team, count(*) AS investigations
+    FROM investigations v JOIN incidents i ON i.id = v.incident_id LEFT JOIN clusters c ON c.name = i.cluster
+    WHERE v.status = 'running' GROUP BY 1
+), started AS (
+    SELECT i.cluster, count(*) AS investigations
+    FROM investigations v JOIN incidents i ON i.id = v.incident_id
+    WHERE v.triggered_by = 'alert' AND v.started_at > now() - interval '1 hour' GROUP BY 1
+)
+SELECT v.id, v.incident_id, i.cluster, coalesce(c.team, i.cluster)
+FROM investigations v JOIN incidents i ON i.id = v.incident_id
+LEFT JOIN clusters c ON c.name = i.cluster
+LEFT JOIN running r ON r.team = coalesce(c.team, i.cluster)
+LEFT JOIN started s ON s.cluster = i.cluster
+WHERE v.status = 'queued'
+  AND (SELECT count(*) FROM investigations
+       WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour') < %(overall)s
+  AND (c.max_per_hour IS NULL OR coalesce(s.investigations, 0) < c.max_per_hour)
+ORDER BY i.severity = 'critical' DESC, coalesce(r.investigations, 0), v.id
+LIMIT 1 FOR UPDATE OF v SKIP LOCKED
+"""
+
+
 def take_job(connection: Connection, model: str, max_per_hour: int, worker: str | None = None) -> Job | None:
-    """Claim the next queued investigation, critical incidents first, unless the hourly limit on model
-    spending is reached. Work whose alerts have already cleared is skipped, not investigated. The job
-    carries every alert of the incident firing now, up to MAX_ALERTS_READ, and the investigation records
-    which they were.
+    """Claim the next queued investigation (NEXT_JOB): critical incidents first, then by turns between
+    teams, unless the hourly limit on model spending is reached, overall or for the alert's cluster. Work
+    whose alerts have already cleared is skipped, not investigated. The job carries every alert of the
+    incident firing now, up to MAX_ALERTS_READ, and the investigation records which they were.
 
     Many workers may call this at once. They take turns under a short lock, so two of them can't both
     take the last place under the hourly limit. The connection then holds the investigation's own lock
@@ -209,18 +262,11 @@ def take_job(connection: Connection, model: str, max_per_hour: int, worker: str 
     try:
         with connection.transaction():
             connection.execute(f"SELECT pg_advisory_xact_lock({INVESTIGATIONS}, 0)")
-            # A statement of its own, so the count sees every claim committed while this one waited.
-            row = connection.execute(
-                "SELECT v.id, v.incident_id FROM investigations v JOIN incidents i ON i.id = v.incident_id"
-                " WHERE v.status = 'queued'"
-                " AND (SELECT count(*) FROM investigations"
-                "      WHERE triggered_by = 'alert' AND started_at > now() - interval '1 hour') < %s"
-                " ORDER BY i.severity = 'critical' DESC, v.id LIMIT 1 FOR UPDATE OF v SKIP LOCKED",
-                (max_per_hour,),
-            ).fetchone()
+            # A statement of its own, so the counts see every claim committed while this one waited.
+            row = connection.execute(NEXT_JOB, {"overall": max_per_hour}).fetchone()
             if row is None:
                 return None
-            investigation_id, incident_id = row
+            investigation_id, incident_id, cluster, team = row
             # Taken before the investigation shows as running, so `recover` can never find it running
             # and unlocked.
             connection.execute(f"SELECT pg_advisory_lock({INVESTIGATIONS}, %s)", (investigation_id,))
@@ -237,13 +283,14 @@ def take_job(connection: Connection, model: str, max_per_hour: int, worker: str 
                 " alerts_read = %s WHERE id = %s",
                 (model, worker, [row[0] for row in firing], investigation_id),
             )
-            alerts = [Alert(*row[1:]) for row in firing] or [
+            alerts = [Alert(*row[1:], cluster=cluster) for row in firing] or [
                 # The last alert cleared just now. The incident's first alert still says what it was about.
                 Alert(
                     *connection.execute(
                         "SELECT fingerprint, labels, annotations, started_at FROM incidents WHERE id = %s",
                         (incident_id,),
-                    ).fetchone()
+                    ).fetchone(),
+                    cluster=cluster,
                 )
             ]
     except Exception:
@@ -251,7 +298,7 @@ def take_job(connection: Connection, model: str, max_per_hour: int, worker: str 
         if locked is not None and not connection.broken:
             release(connection, locked)
         raise
-    return Job(investigation_id, alerts[0], tuple(alerts[1:]))
+    return Job(investigation_id, alerts[0], tuple(alerts[1:]), team)
 
 
 def release(connection: Connection, investigation_id: int) -> None:
@@ -348,20 +395,21 @@ def refusal(connection: Connection, investigation_id: int, approved: bool, lock:
     been decided, the time ran out, or, for an approval, fixes are paused. A rejection is allowed
     even during a pause, because it changes nothing."""
     row = connection.execute(
-        "SELECT decision, decided_by, expires_at <= now() FROM approvals WHERE investigation_id = %s"
-        + (" FOR UPDATE" if lock else ""),
+        "SELECT a.decision, a.decided_by, a.expires_at <= now(), i.cluster FROM approvals a"
+        " JOIN investigations v ON v.id = a.investigation_id JOIN incidents i ON i.id = v.incident_id"
+        " WHERE a.investigation_id = %s" + (" FOR UPDATE OF a" if lock else ""),
         (investigation_id,),
     ).fetchone()
     if row is None:
         return f"Investigation {investigation_id} has no proposed fix."
-    decided, decided_by, late = row
+    decided, decided_by, late, cluster = row
     if decided:
         return f"Investigation {investigation_id} was already {decided}" + (
             f" by {decided_by}." if decided_by else "."
         )
     if late:
         return f"The {DECISION_MINUTES} minutes to decide on investigation {investigation_id} ran out."
-    if approved and (pause := current_pause(connection)):
+    if approved and (pause := current_pause(connection, cluster)):
         return (
             f"Fixes are paused by {pause.by} since {pause.at.astimezone():%H:%M}: {pause.reason}."
             " Nothing can be approved until someone runs `sre unpause`."
@@ -395,16 +443,45 @@ def decide(connection: Connection, investigation_id: int, approved: bool, by: st
             )
 
 
-def pending(connection: Connection) -> list[dict]:
-    """Proposed fixes still waiting for a decision, oldest first."""
+def pending(connection: Connection, cluster: str | None = None) -> list[dict]:
+    """Proposed fixes still waiting for a decision, oldest first: in one cluster, or in all of them."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT v.id, i.alert, v.diagnosis ->> 'root_cause' AS root_cause, p.proposal,"
-            " p.requested_at, p.expires_at, p.expires_at - now() AS time_left"
+            "SELECT v.id, i.alert, i.cluster, i.labels, v.diagnosis ->> 'root_cause' AS root_cause,"
+            " p.proposal, p.requested_at, p.expires_at, p.expires_at - now() AS time_left"
             " FROM approvals p JOIN investigations v ON v.id = p.investigation_id"
             " JOIN incidents i ON i.id = v.incident_id"
-            " WHERE p.decision IS NULL AND p.expires_at > now() ORDER BY p.requested_at, v.id"
+            " WHERE p.decision IS NULL AND p.expires_at > now()"
+            " AND (%(cluster)s::text IS NULL OR i.cluster = %(cluster)s) ORDER BY p.requested_at, v.id",
+            {"cluster": cluster},
         ).fetchall()
+
+
+def to_post(connection: Connection, cluster: str) -> list[dict]:
+    """The cluster's fixes to post as Proposal objects: those waiting for a decision, and those approved
+    whose result the cluster's fixer hasn't recorded yet, however long ago. The fixer refuses a fix whose
+    time ran out, so each one ends with a result."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            "SELECT v.id, i.alert, i.cluster, i.labels, v.diagnosis ->> 'root_cause' AS root_cause,"
+            " p.proposal, p.requested_at, p.expires_at, p.decision, p.decided_by, p.decided_at"
+            " FROM approvals p JOIN investigations v ON v.id = p.investigation_id"
+            " JOIN incidents i ON i.id = v.incident_id"
+            " WHERE i.cluster = %s AND ((p.decision IS NULL AND p.expires_at > now())"
+            "   OR (p.decision = 'approved'"
+            "       AND NOT EXISTS (SELECT 1 FROM fixes f WHERE f.investigation_id = p.investigation_id)))"
+            " ORDER BY p.requested_at, v.id",
+            (cluster,),
+        ).fetchall()
+
+
+def cluster_of(connection: Connection, investigation_id: int) -> str | None:
+    """The cluster an investigation's alert came from, or None if there is no such investigation."""
+    row = connection.execute(
+        "SELECT i.cluster FROM investigations v JOIN incidents i ON i.id = v.incident_id WHERE v.id = %s",
+        (investigation_id,),
+    ).fetchone()
+    return row[0] if row else None
 
 
 @dataclass(frozen=True)
@@ -414,29 +491,33 @@ class Pause:
     reason: str
 
 
-def current_pause(connection: Connection) -> Pause | None:
+def current_pause(connection: Connection, cluster: str = FIRST_CLUSTER) -> Pause | None:
+    """The pause on the cluster's fixes, if there is one. Each cluster is paused on its own."""
     row = connection.execute(
-        "SELECT paused_by, paused_at, reason FROM pauses WHERE unpaused_at IS NULL"
+        "SELECT paused_by, paused_at, reason FROM pauses WHERE cluster = %s AND unpaused_at IS NULL",
+        (cluster,),
     ).fetchone()
     return Pause(*row) if row else None
 
 
-def pause(connection: Connection, by: str, reason: str) -> bool:
-    """Stop all fixes. Returns False if they were already paused."""
+def pause(connection: Connection, by: str, reason: str, cluster: str = FIRST_CLUSTER) -> bool:
+    """Stop all of the cluster's fixes. Returns False if they were already paused."""
     return bool(
         connection.execute(
-            "INSERT INTO pauses (paused_by, reason) VALUES (%s, %s)"
-            " ON CONFLICT ((true)) WHERE unpaused_at IS NULL DO NOTHING",
-            (by, reason),
+            "INSERT INTO pauses (cluster, paused_by, reason) VALUES (%s, %s, %s)"
+            " ON CONFLICT (cluster) WHERE unpaused_at IS NULL DO NOTHING",
+            (cluster, by, reason),
         ).rowcount
     )
 
 
-def unpause(connection: Connection, by: str) -> bool:
-    """Allow fixes again. Returns False if they weren't paused."""
+def unpause(connection: Connection, by: str, cluster: str = FIRST_CLUSTER) -> bool:
+    """Allow the cluster's fixes again. Returns False if they weren't paused."""
     return bool(
         connection.execute(
-            "UPDATE pauses SET unpaused_by = %s, unpaused_at = now() WHERE unpaused_at IS NULL", (by,)
+            "UPDATE pauses SET unpaused_by = %s, unpaused_at = now()"
+            " WHERE cluster = %s AND unpaused_at IS NULL",
+            (by, cluster),
         ).rowcount
     )
 
@@ -566,7 +647,7 @@ def recover(connection: Connection) -> int:
 
 
 _SUMMARY = (
-    "SELECT v.*, i.alert, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
+    "SELECT v.*, i.alert, i.cluster, i.labels, i.severity, i.started_at AS alert_started, i.resolved_at,"
     " (SELECT count(*) FROM tool_calls t WHERE t.investigation_id = v.id) AS calls,"
     " (SELECT count(*) FROM alerts a WHERE a.incident_id = i.id) AS alerts,"
     " ARRAY(SELECT DISTINCT a.labels ->> 'alertname' FROM alerts a WHERE a.incident_id = i.id)"
@@ -594,10 +675,12 @@ def load(connection: Connection, investigation_id: int) -> dict | None:
 
 
 def handed_over(connection: Connection) -> list[dict]:
-    """Applied fixes that didn't resolve the problem, while its alert still fires. A person must take over."""
+    """Applied fixes that didn't resolve the problem, while its alert still fires, in every cluster. A person
+    must take over, in the fix's own cluster."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT w.investigation_id AS id, i.alert, p.proposal ->> 'change' AS change, w.verdict, w.undo"
+            "SELECT w.investigation_id AS id, i.cluster, i.alert, p.proposal ->> 'change' AS change,"
+            " w.verdict, w.undo"
             " FROM verifications w JOIN approvals p USING (investigation_id)"
             " JOIN investigations v ON v.id = w.investigation_id JOIN incidents i ON i.id = v.incident_id"
             " WHERE w.status = 'unresolved' AND i.resolved_at IS NULL ORDER BY w.finished_at"

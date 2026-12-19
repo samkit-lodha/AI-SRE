@@ -1,13 +1,15 @@
 # The fixer applies fixes that a person approved. It runs from the agent's image, but as its own
-# program with its own identity (see permissions.yaml). It gets no Bedrock key and no webhook token:
-# it never calls the model and never receives alerts. All it needs is the database.
+# program with its own identity (see permissions.yaml). It gets no Bedrock key, no webhook token and no
+# way into the database: it never calls the model, never receives alerts, and works from its own cluster
+# alone (docs/scale.md, step 10). The same file runs in every cluster.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sre-fixer
   namespace: sre
 spec:
-  # One fixer only, so fixes are applied one at a time. At startup it marks any fix it left half-done.
+  # One fixer per cluster, so its fixes are applied one at a time. At startup it marks any fix it left
+  # half-done.
   replicas: 1
   strategy:
     type: Recreate
@@ -32,8 +34,9 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [python, -m, sre_agent.fixer]
           env:
-            - name: SRE_DATABASE_URL
-              value: postgresql://sre:local-only@postgres/sre
+            # This cluster's own, to check that a fix's alert still fires.
+            - name: SRE_ALERTMANAGER_URL
+              value: http://monitoring-kube-prometheus-alertmanager.monitoring:9093
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

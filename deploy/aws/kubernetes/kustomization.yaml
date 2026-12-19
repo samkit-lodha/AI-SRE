@@ -1,8 +1,8 @@
 # The programs on EKS: the same files as locally (deploy/local), changed only where AWS differs.
 #
-# - The agent, its workers and the fixer sign in to RDS with IAM tokens, checking the database's
-#   certificate, instead of with the local password: the agent and the workers as sre_agent, the fixer
-#   as sre_fixer. None migrates: a setup job does that first.
+# - The agent and its workers sign in to RDS with IAM tokens, checking the database's certificate,
+#   instead of with the local password, as sre_agent. Neither migrates: a setup job does that first.
+#   The fixer needs no patch: from step 10 of Phase 4 it has no way into the database at all.
 # - The agent announces new work through SQS, and the workers receive it, each with its own AWS role
 #   (Pod Identity). The workers call Bedrock with the key in the `bedrock` Secret, as on the Mac, while
 #   Bedrock is blocked in this account (decision 33).
@@ -99,34 +99,6 @@ patches:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.name
-      - op: add
-        path: /spec/template/spec/containers/0/volumeMounts
-        value:
-          - name: rds-ca
-            mountPath: /etc/rds
-            readOnly: true
-      - op: add
-        path: /spec/template/spec/volumes
-        value:
-          - name: rds-ca
-            configMap:
-              name: rds-ca
-  - target:
-      kind: Deployment
-      name: sre-fixer
-    patch: |-
-      - op: replace
-        path: /spec/template/spec/containers/0/env
-        value:
-          - name: SRE_DATABASE_URL
-            valueFrom:
-              configMapKeyRef:
-                name: aws-platform
-                key: fixer_database_url
-          - name: SRE_DATABASE_IAM_AUTH
-            value: "true"
-          - name: SRE_MIGRATE_ON_START
-            value: "false"
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts
         value:

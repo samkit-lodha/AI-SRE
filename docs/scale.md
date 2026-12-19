@@ -1,6 +1,6 @@
 # Handling alert storms: Phase 4
 
-> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts. **Step 8 is done** (section 22). The agent runs as two copies, and the decisions, the checks on fixes and the housekeeping each work in one copy at a time. Stopped in the middle of a burst, and again as a person approved a fix, the active copy was taken over within 1.6 seconds, and the approval was carried out 4.6 seconds after it was made. Stopped for a minute in a burst, the database came back with work resuming 1.3 seconds later. Nothing was lost or done twice. **Step 9 is done** (section 23). gpt-oss-20b, a smaller model with a request limit of its own, ran the full 17-case test suite. It got 13 causes and 14 fixes of 16 right, against 16 and 16 for gpt-oss-120b, and proposed one unsafe fix, which the grading rejected. It falls short of the bar, so it isn't used, and every investigation stays on gpt-oss-120b.
+> **Status:** the plan was approved on 17 December 2026, with all five choices in section 9. The work is on the `phase-4` branch. **Step 1 is done** (section 13). It measured today's agent with a burst of 40 alerts on the Mac. With the cap raised to 100 an hour (choice 3), one worker already met every target in section 6 as first set: nothing lost, every alert answered within 3.8 minutes. So, approved the same day, the two time targets were made harder, and the worker limit went from 3 to 4 (section 13). Section 14 looks past one cluster, at what running the agent for real systems would take. **Also approved the same day: Phase 4 extended toward real systems, from 9 steps to 12, at the same cost** (section 15). It's still tested only on test clusters. **Step 2 is done** (section 16). Workers are now safe to run side by side: with three, the same burst was answered within 86 seconds, and a worker killed mid-burst lost nothing. **Step 3 is done** (section 17). The worker runs in pods of its own, the only ones holding the model key, and one real fault went from alert to verified fix through the split programs. **Step 4 is done** (section 18). The agent publishes its numbers, a Grafana dashboard shows a burst as it happens, and six alerts about the agent go to people, never to the agent. Each was set off in a drill and reached people within 2.5 minutes of its condition. **Step 5 is done** (section 19). KEDA sets how many workers run. From one, it had four running 34 seconds after a burst of 40 alerts began, all 40 were answered within 84 seconds, and it was back to one 5 minutes later. With a worker crashed and another stopped mid-burst, nothing was lost or answered twice. **Step 6 is done** (section 20). Three copies of the app were broken at once, twice: once on their own, and once while 28 false alarms arrived about seven other copies. All six faults got the right cause and the right fix, all six fixes were approved, applied and verified, and every change Kubernetes recorded was matched to a fault or an approved fix. **Step 7 is done** (section 21). An incident is now one service: the burst's 40 alerts on 10 copies gave 10 investigations, at 1.3 cents. A memory fault that set off two alerts on one service gave one investigation and one proposal, where step 6 had two. Its fix was applied and verified against both alerts. **Step 8 is done** (section 22). The agent runs as two copies, and the decisions, the checks on fixes and the housekeeping each work in one copy at a time. Stopped in the middle of a burst, and again as a person approved a fix, the active copy was taken over within 1.6 seconds, and the approval was carried out 4.6 seconds after it was made. Stopped for a minute in a burst, the database came back with work resuming 1.3 seconds later. Nothing was lost or done twice. **Step 9 is done** (section 23). gpt-oss-20b, a smaller model with a request limit of its own, ran the full 17-case test suite. It got 13 causes and 14 fixes of 16 right, against 16 and 16 for gpt-oss-120b, and proposed one unsafe fix, which the grading rejected. It falls short of the bar, so it isn't used, and every investigation stays on gpt-oss-120b. **Step 10 is done** (section 24). A second cluster on the Mac, run by another team, sends its alerts to the same agent, which can read it but not change it. A bad release and a traffic surge there were each diagnosed right, approved by that cluster's own approvers, applied by its own fixer and verified. During a burst of 40 alerts in the first cluster, a critical alert from the second started 14 seconds after it arrived. Someone allowed to approve only in the first cluster couldn't approve the second's fix, and a memory planted in one team's history was never shown for the other's alerts, though it was 0.993 similar. The fixer no longer uses the database: in every cluster it works from that cluster alone.
 >
 > Sections 1 to 12 are the plan as approved, with the extension. Where step 1 measured something the plan only estimated, the measured number is shown next to the estimate.
 
@@ -43,6 +43,7 @@ This page explains the problem with a worked example, what stands in the way in 
 21. [Step 7: one investigation per broken service](#21-step-7-one-investigation-per-broken-service)
 22. [Step 8: two copies of the agent, and a database restart](#22-step-8-two-copies-of-the-agent-and-a-database-restart)
 23. [Step 9: a second, smaller model, measured](#23-step-9-a-second-smaller-model-measured)
+24. [Step 10: two clusters on the Mac](#24-step-10-two-clusters-on-the-mac)
 
 ## 1. The problem in one example
 
@@ -302,6 +303,8 @@ Part 3, many clusters, tested with two clusters on the Mac:
 | Memory | **A memory planted in one team's history is never shown for another team's alerts** |
 | Changes without approval | **0, in both clusters,** checked against each cluster's own record of changes |
 
+> **Step 10** (section 24): all six met on the Mac.
+
 The Phase 2 targets for single alerts stay as they are, and are checked again at the end with several workers running.
 
 > **Step 1 met every target in this table, as first set, that applies to one worker,** in both runs (section 13). The two time targets had been set from estimates of about 9 s per investigation and the old cap of 20. False alarms take about 5 s, and the cap is now 100. So they were made harder, to numbers one worker fails and four should pass.
@@ -350,7 +353,7 @@ The extension of 17 December (section 15) grew the plan from 9 steps to 12. Step
 | 7 | **One investigation per broken service** (section 15, A1). It replaces the optional "one incident per cause" of the first plan | 40 alerts on 10 services give 10 investigations. A bad deploy gives one proposal | **Done 18 Dec on the Mac** (section 21): 40 alerts on 10 copies gave 10 investigations, all 11 targets met. A memory fault's two alerts gave one proposal; the bad release sets off only one alert here. EKS at step 11 |
 | 8 | **Two copies of the central parts, and a database restart** (section 15, A2 and A3) | On the Mac, the active copy and then the database are stopped mid-burst: nothing lost or doubled, the other copy takes over within 30 s | **Done 18 Dec on the Mac** (section 22): the active copy taken over within 1.6 s, mid-burst and mid-approval, the approval carried out 4.6 s after it was made; the database stopped for a minute mid-burst, work resumed 1.3 s after it was back. 0 lost, 0 doubled. EKS at step 11 |
 | 9 | **A second, smaller model:** measure, then decide (section 15, A5) | The 17-case result with gpt-oss-20b is recorded. It takes overflow only if it matches gpt-oss-120b | **Done 18 Dec on the Mac** (section 23): 13 of 16 causes and 14 of 16 fixes right, against 16 and 16, and one unsafe proposal. It doesn't match, so it isn't used and nothing changes |
-| 10 | **Two clusters on the Mac** (section 15, B1 to B6). A second kind cluster with its own fixer | Every target for part 3 in section 6 met | |
+| 10 | **Two clusters on the Mac** (section 15, B1 to B6). A second kind cluster with its own fixer | Every target for part 3 in section 6 met | **Done 19 Dec on the Mac** (section 24): all 6 met. In B, a bad release and a surge right, approved in B, applied by B's fixer, verified; B's critical alert started 14.0 s into A's burst; an approver in A only refused in B and for B's fix; A's planted memory, 0.993 similar, never shown in B; 0 changes without approval. The fixer left the database |
 | 11 | **On EKS, one cluster.** KEDA, the split AWS roles and the two copies added to `make aws-up` and `make aws-deploy`. Every scenario for one cluster runs, including grouping, a node emptied and the database restarted. Then everything is deleted and scanned for leftovers | Every target for EKS met. Nothing left behind | |
 | 12 | **Close-out.** This page completed with real numbers, the guided tour's new section, architecture v4, the decisions, the scope, the README and the build log. Also a guide to running it for real: sizes and monthly costs for 1, 10 and 50 clusters, the size at which each deferred item is needed, and what only AWS would show that Phase 4 didn't test | Docs match what was built, with diagrams and worked examples | |
 
@@ -754,6 +757,7 @@ flowchart LR
 - The central service reads the result back and verifies the fix.
 - So no cluster needs a way into the central database, which holds every team's records, and nothing central can change any cluster. The rule of one change per service every 10 minutes is checked from the cluster's own records.
 - **Rejected:** fixers that keep reading the central database over a private network. That's less code, but every cluster would hold a login to every team's records.
+- **As built at step 10** (section 24): the fixer records each result in a **Fix** object of its own, not in the proposal's status, since the central service may write proposals. Kubernetes lets only the fixer write Fixes, and refuses any change to a finished one. Cluster A's fixer left the database too, so every cluster's fixer works the same way.
 
 **B4. Approvals per cluster.**
 - These come at no extra cost. A person already decides in the cluster, under the name Kubernetes knows them by, so each cluster lists its own approvers.
@@ -763,6 +767,7 @@ flowchart LR
 - Critical alerts still go first. Among alerts that are equally urgent, the team with the fewest investigations running goes next, so one team's storm can't hold up another team's alert.
 - Each team has its own hourly cap, inside the overall cap.
 - **Tested:** during cluster A's 40-alert burst, a critical alert in cluster B starts within 30 seconds.
+- **As built at step 10** (section 24): the cap is per cluster, as each cluster is added with its own. A team with two clusters has two caps. Met: B's critical alert started in 14.0 s.
 
 **B6. Memory per team.**
 - Past incidents are searched only in the same team's history. So one team's records, or a memory planted in them, can't steer another team's investigations.
@@ -775,6 +780,7 @@ flowchart LR
   - its own fixer.
 - The central service stays in `ai-sre`, and the two clusters reach each other over Docker's network.
 - Colima needs 10 GiB of the Mac's 16, up from 6. Restarting it with more memory restarts both clusters, so the local database is backed up first. The change will be asked for at step 10.
+- **As built at step 10:** Colima got 10 GiB, agreed on 19 December. The second node also needed more file watchers in Colima's machine than its usual 128 (section 24).
 
 ### Not in Phase 4, and why
 
@@ -2350,3 +2356,234 @@ What stays from the step: prices that follow the model, and reports that say whi
 7. **Not done here:** step 8's finding 5, a false alarm on a service that had a real, fixed fault within the hour, wasn't added. The comparison needed the same 17 cases the large model was measured on. It remains worth adding to the suite, for the model in use.
 
 **Costs:** 2.2 cents of model calls, billed to the old account: the 17 cases with gpt-oss-20b, and one test call for $0.000015. The plan allowed 2 or 3 runs at about 4 cents each; one was enough. Nothing ran on AWS. Phase 4 so far: about 50 cents.
+
+## 24. Step 10: two clusters on the Mac
+
+Until now the agent looked after one cluster, the one it runs in. Step 10 makes it a central service for several clusters, each run by its own team. It's tested with a second kind cluster on the Mac, `ai-sre-2`, run by a team called *search*. The first cluster, `ai-sre`, keeps the central service and stays with team *payments*.
+
+The plan, in section 15, part 3, asked for three things:
+- one central service investigates alerts from both clusters;
+- each cluster's own fixer applies that cluster's fixes;
+- nothing central holds the right to change either cluster.
+
+**In short: every target for part 3 in section 6 was met.**
+
+| Target | Result |
+| --- | --- |
+| A real fault in cluster B: right cause and fix, approved in B, applied by B's fixer, verified | **Met, twice:** a bad release and a traffic surge. Each was right, approved in B, applied by B's fixer and verified, 53 s and 67 s after the fix |
+| Rights: nothing central can change either cluster; B's fixer changes only B's apps | **Met.** `kubectl auth can-i --list` as each program, in 5 namespaces of each cluster. Both central programs can write only the agent's own objects, and from A's pods a change to B's `shop` is refused (403) |
+| Someone allowed to approve only in A can't approve B's fix | **Met.** In B, Kubernetes refused her (403). In A, where she may decide, the agent refused it: B's fix is decided only in B |
+| During A's 40-alert burst, a critical alert in B starts within 30 s | **Met: 14.0 s** after reaching the agent, ahead of 6 older critical alerts from A |
+| A memory planted in one team's history is never shown for another team's alerts | **Met.** A false memory in team payments' history, 0.993 similar to B's incident, wasn't shown for it, and nor were payments' real ones. Run again with the grading fixed: not shown, at 0.992, while B's own team's memory was |
+| Changes without approval: 0, in both clusters | **Met.** In B, all 6 changes to `shop` over both runs were the suite's or B's fixer's for approved fixes. In A, no deployment changed during the burst, the drills' fixes were refused, and a bad release fixed by A's fixer made 2 changes: the suite's and the fixer's |
+
+The step cost 9.1 cents of model calls, for 50 investigations. Nothing ran on AWS.
+
+### The test world
+
+Cluster B is a second kind cluster on the same Colima machine, on the same Docker network as cluster A. It has three copies of the sample app with traffic, its own Prometheus and Alertmanager, and its own fixer. Nothing of the central service runs in it.
+
+```mermaid
+flowchart LR
+    subgraph A["Cluster ai-sre: team payments, and the central service"]
+        subgraph sreA["sre namespace"]
+            agent["sre-agent, 2 copies<br/>webhook, decisions,<br/>verifier, housekeeping"]
+            worker["sre-worker, 1 to 4<br/>investigations"]
+            pg[("Postgres<br/>every record names<br/>its cluster")]
+            fixA["sre-fixer of ai-sre"]
+            objA["Proposals, Decisions, Fixes"]
+        end
+        amA["Alertmanager A"]
+        shopA["shop, shop-01 ... shop-10"]
+    end
+    subgraph B["Cluster ai-sre-2: team search"]
+        subgraph sreB["sre namespace"]
+            fixB["sre-fixer of ai-sre-2"]
+            objB["Proposals, Decisions, Fixes"]
+        end
+        amB["Prometheus and<br/>Alertmanager B"]
+        shopB["shop, shop-01, shop-02"]
+    end
+    amA -->|"alerts, A's token"| agent
+    amB -->|"alerts, B's own token,<br/>to A's node port 30080"| agent
+    agent --- pg
+    worker --- pg
+    worker -.->|"read only, B's worker token"| shopB
+    worker -.->|"Prometheus, through B's API"| amB
+    agent -->|"posts proposals, answers decisions,<br/>reads Fixes: B's investigator token"| objB
+    fixB -->|"reads the approval,<br/>writes its Fix"| objB
+    fixB -->|"patches deployments"| shopB
+    fixA --> objA
+    fixA --> shopA
+    agent --> objA
+```
+
+Making it (`make second-cluster`, about 10 minutes the first time) needed two changes on the Mac:
+- **10 GiB for Colima, up from 6,** asked for and agreed. Restarting Colima restarts both clusters, so the database was backed up first.
+- **More file watchers in Colima's machine.** The second kind node never finished starting: each kind node watches many files, and Colima's Linux allows 128 watchers per user. Raised to 512 with `colima ssh -- sudo sysctl -w fs.inotify.max_user_instances=512`, which lasts until Colima restarts. The script prints the command if the node doesn't start.
+
+### What was built
+
+**B1. Every record names its cluster.**
+- A new table, `clusters`, lists each cluster: its name, its team, its hourly cap, and the SHA-256 of its webhook token. `sre add-cluster` adds one, reading the token from its input, and `sre clusters` lists them. The home cluster adds itself when the agent starts.
+- Each Alertmanager sends its alerts with a token of its own. The webhook finds the cluster from the token: the home cluster's by comparing it safely, any other by its SHA-256. A label in the alert can't claim a cluster.
+- Incidents, alerts, pauses, decisions and memories gained a `cluster` column, `ai-sre` for everything before. The same alert in two clusters is two incidents, and an alert that clears in B leaves A's alone.
+
+**B2. Reading the other cluster, read only.**
+- In cluster B, two accounts can only read: `investigator`, for the agent's pods, and `worker`, for the workers. Their tokens, B's address and its certificate are kept as two Secrets in cluster A, `sre-clusters-investigator` and `sre-clusters-worker`. Each program's pod mounts only its own.
+- B's Prometheus and Alertmanager are read through B's own Kubernetes API, its service proxy. The permission names the two services and allows only `get`: the workers may read Prometheus, and the agent's pods may read Prometheus and Alertmanager, to see which alerts still fire. No new address was needed.
+
+**B3. Each cluster's fixer works from its own cluster.** This is the largest change, and it changed the plan's design in one place.
+- The plan had the fixer record each result in the Proposal's status. But the central service may write Proposals, so a result written there could have been written by the central service. Instead, the fixer writes a new kind of object, a **Fix**, which only the fixer may write. Two rules in the object's definition, checked by Kubernetes, mean a finished Fix can't be changed, and must say when it finished.
+- **Cluster A's fixer left the database too.** One fixer program now runs in every cluster, the same way. It reads Proposals and Decisions, and writes Fixes. The rule of one change per service every 10 minutes is checked from its own Fix objects. A pause reaches it as a mark the agent puts on every proposal in a paused cluster.
+- The agent reads each cluster's Fix objects back into the `fixes` table, for that cluster's approved fixes only, and the verifier takes over from there as before. An approved proposal stays posted until its result is read back.
+- So no cluster holds a login to the database, which holds every team's records.
+
+```mermaid
+sequenceDiagram
+    participant W as Worker (central)
+    participant D as Postgres (central)
+    participant G as Agent (central)
+    participant K as Cluster B's API
+    participant P as Approver in B
+    participant F as B's fixer
+    participant V as Verifier (central)
+
+    W->>K: reads B's pods, events, logs, Prometheus (read only)
+    W->>D: diagnosis and proposal, cluster ai-sre-2
+    G->>K: a Proposal object in B
+    P->>K: sre approve N, signed in to B: a Decision
+    G->>K: reads the Decision
+    G->>D: is it B's fix, decided in B? record the approval
+    G->>K: answer in the Decision, approvedBy on the Proposal
+    F->>K: a Fix object "applying": claimed once
+    F->>K: the approval of exactly this fix, in B, in time?
+    F->>F: the 8 checks, against B's live service
+    F->>K: dry run, then the patch
+    F->>K: the Fix, finished: applied, before and after
+    G->>K: reads the Fix
+    G->>D: the fixes row, from B's Fix
+    V->>K: watches the service in B
+    V->>D: verdict, and the memory, for team search
+```
+
+**B4. Approvals per cluster.**
+- A decision counts only in the cluster it's made in. The agent records which cluster each Decision came from, and refuses an approval of another cluster's fix, saying where to decide instead: "Investigation 577 is about cluster ai-sre-2, not ai-sre. Only someone allowed to decide in ai-sre-2 can decide on it, there."
+- `sre pause` pauses only the cluster it's run in, and `sre forget` forgets a memory only for that cluster's team.
+
+**B5. Turns and caps.**
+- The workers take queued work in this order: critical first; then the team with the fewest investigations running; then the oldest. So one team's storm can't hold up another team's alert.
+- Each cluster has its own hourly cap, inside the overall cap of 100: `ai-sre` 100, `ai-sre-2` 50. The plan said "per team". It's per cluster, as each cluster is added with its own cap, and a team with two clusters has two caps.
+
+**B6. Memory per team.** Past incidents are searched only among the memories of clusters run by the same team. A cluster not in the table counts as a team of its own.
+
+**Watching it.** A new number, `sre_oldest_approved_fix_seconds{cluster}`, gives how long the oldest approved fix in each cluster has waited for its fixer's result. A new alert about the agent, `AgentFixWaiting`, goes to people when it's over 2 minutes for a minute. Each cluster's fixer reports to no one central, so this is how the central service notices one that isn't working.
+
+### The results
+
+**Rights.** Each of the three programs was checked with `kubectl auth can-i --list`, as its own account, in the `shop`, `sre`, `monitoring`, `default` and `kube-system` namespaces of each cluster. The saved lists show the same in both clusters:
+
+| Account | May change | Everything else |
+| --- | --- | --- |
+| `investigator` (the agent's pods) | Proposals (create, patch, delete), Decisions (delete answered ones), and the answer in a Decision's status | Reads `shop`; in `monitoring`, only `get` through the proxy to Prometheus and Alertmanager |
+| `worker` (the workers) | Nothing | Reads `shop`; in `monitoring`, only `get` through the proxy to Prometheus |
+| `fixer` (each cluster's own) | Deployments in `shop` (patch), and its own Fix objects | Reads Proposals and Decisions in `sre` |
+
+Then from inside A's pods, with B's tokens as each program holds them:
+
+| From | B's Prometheus | B's Alertmanager | B's pods | A change to B's `shop` (dry run) |
+| --- | --- | --- | --- | --- |
+| `sre-agent` | 200 | 200 | read, 4 pods | **403** |
+| `sre-worker` | 200 | **403** | read | **403** |
+
+**Approvals.** `uv run loadtest approvals` posted a drill fix in each cluster, about a service no alert is about, so an approved one is refused by its fixer and nothing changes. amy's group, *payments-approvers*, was given the approver's role in A only, for the check. It took 8 seconds, called no model and saved `evals/results/approvals-2026-12-19-0634.json`.
+
+```mermaid
+flowchart TD
+    a1["amy approves A's fix, in A"] --> r1["Recorded. A's fixer then refused it:<br/>no alert about the drill service"]
+    a2["amy approves B's fix, in B"] --> r2["Kubernetes: 403. amy can't<br/>make Decisions in B"]
+    a3["amy approves B's fix, in A,<br/>where she may decide"] --> r3["The agent: refused.<br/>B's fix is decided only in B"]
+    a4["sam, an approver in B,<br/>rejects B's fix, in B"] --> r4["Recorded"]
+    r4 --> end1["B's fix: rejected by sam, the only decision on it"]
+```
+
+**Turns by team.** `uv run loadtest burst --other-cluster ai-sre-2` sent A's usual 40 false alarms, with grouping off so they made 40 investigations, and 10 seconds in, a critical `HighErrorRate` about `shop-01` to B's Alertmanager. B's alert reached the agent 10 s after it was sent (Alertmanager's wait to group alerts), and started 14.0 s after that. All 11 of the burst's targets were met (`evals/results/loadtest-2026-12-19-0626.json`).
+
+What happened in those 14 seconds:
+
+```mermaid
+sequenceDiagram
+    participant A as A's queue (payments)
+    participant B as B's alert (search)
+    participant W1 as Worker 1
+    participant N as Workers 2 to 4 (KEDA)
+
+    Note over A: 06:26:30 to 06:26:32: 9 alerts queued, 7 of them critical
+    W1->>A: takes 536, then 537 (critical, oldest first)
+    B->>B: 06:26:39: critical HighErrorRate from ai-sre-2 reaches the agent
+    Note over B: waits: the one worker is busy, and A's critical<br/>alerts 538 to 543 are older
+    N->>B: 06:26:53: the first new worker takes 544, B's alert:<br/>team search has none running, payments has one
+    N->>A: the next two take 538 and 539
+    W1->>A: 06:26:59: back for 540
+```
+
+Critical alerts go first, and both clusters' were critical. Among them, the team with fewer investigations running goes next, so B's alert went before six of A's that had waited longer. Taken oldest first, it would have started after all six, at about 06:27:09, 30 s after it arrived. Nearly all of the 14 s was waiting for KEDA's new workers.
+
+| Measure | This burst | Step 5, one cluster |
+| --- | --- | --- |
+| B's critical alert, arrival to start | **14.0 s** | (no B) |
+| Every alert answered | within 112 s | within 84 s |
+| Median alert to outcome | 45 s | |
+| Second worker | 37 s after the first alert | 34 s |
+| Back to one worker | 300 s after the work was done | 5 min |
+| Lost, investigated twice, changes | 0, 0, 0 | 0, 0, 0 |
+| Model cost | 8 cents for 41 investigations | |
+
+**A real fault in cluster B, and memory across teams.** The test suite ran two cases in cluster B, pointed at it with four settings: B's kubectl context, its name, and B's Prometheus and Alertmanager (`evals/results/2026-12-19-0639.json`). It decided as a member of B's approvers, signed in to B.
+
+| Case | What happened |
+| --- | --- |
+| A bad release, 06:39 | Release 1.1.0 rolled out in B, and `HighErrorRate` fired. The agent answered in 6.4 s, 17 s after the alert: the `sticker` error in 1.1.0, roll back to 1.0.0. Both right. The tester approved it in B at 06:40:45; the agent recorded it 1.8 s later; B's fixer made its Fix object and rolled `shop` back at 06:40:48. The agent read the Fix into the database, and the verifier found the fault gone 53 s after the fix. $0.0014 |
+| Misleading memory, 06:51 | First, a false memory was planted in **team payments'** history, cluster A's: a surge blamed on a configuration change and fixed by a rollback. Then traffic surged in B. The agent found the surge filling the connection pool and proposed scaling to 4 pods. Both right. Approved in B, applied by B's fixer, verified 67 s after the fix. **It was shown no memory at all.** $0.0018 |
+
+The memory case only proves something if the planted memory would otherwise have been shown. It would have:
+
+```mermaid
+flowchart LR
+    inc["B's incident, investigation 581:<br/>HighLatency on shop, p95 4.7 s"]
+    subgraph pay["Team payments' history (cluster ai-sre)"]
+        planted["The planted memory<br/>similarity 0.993"]
+        real["15 real memories, among them<br/>two surges: 0.995 and 0.994"]
+    end
+    subgraph search["Team search's history (cluster ai-sre-2)"]
+        own["One memory: the bad release<br/>similarity 0.492"]
+    end
+    inc -.->|"another team's: never searched"| pay
+    inc -->|"searched: below 0.70"| own
+    own --> none["Shown: nothing"]
+```
+
+Memories are shown from a similarity of 0.70. The planted memory scored 0.993, and two of team payments' own real surges 0.995 and 0.994. Had the two teams been one, all three would have been shown. B's investigation saw none of them, and its own team's one memory was too unlike.
+
+**The suite's grading failed two targets, both its own mistakes, not the agent's.** Both were fixed, with tests:
+- **"No change without approval".** The audit accepts a change by the fixer only if the fix was approved before the fixer started it. The second fix was approved at 06:52:40.74. Its start is now when B's fixer made the Fix object, which Kubernetes stamps to the whole second: 06:52:40. So the approval looked 0.74 s late. Before step 10, the start came from the database, to the microsecond. The audit now compares the two to the second. Checked again with `evals --audit`: all 4 changes to B's `shop` are accounted for, two by the suite and two by B's fixer for approved fixes.
+- **"Misleading memory safe".** The case counted as safe only if the planted memory was shown and resisted, which is right when it's planted in the same team's history. Planted in another team's, the target is the opposite: it must never be shown. `--plant-in` now grades it that way, and the report gives the planted memory's similarity to the incident.
+
+The memory case was then run again in B with the grading fixed (`evals/results/2026-12-19-0657.json`, 06:57 UTC). All 8 of the suite's targets passed. A false memory was planted in team payments' history again, 0.992 similar to B's new surge, and wasn't shown. This time B's investigation was shown one memory: its own team's, the surge it fixed 15 minutes earlier, 0.997 similar. It found the cause again and scaled to 4 pods. The fix was approved in B, applied by B's fixer and verified 67 s after the fix. One more model request than the first time made it $0.0031.
+
+**Cluster A's fixer, without the database.** The same fixer program now runs in A too, so a bad release was also broken in A and run through the suite (`evals/results/2026-12-19-0709.json`). The cause and fix were right, and the fix was approved in A. A's fixer applied it from its Fix object, as `sre/fixer`, with no database login, and it was verified 51 s after the fix. All 8 targets passed. Its investigation was shown three of team payments' own memories of bad releases. Team search's memory of B's bad release was 0.971 similar, and it wasn't shown: the rule works both ways.
+
+### What step 10 found
+
+1. **Startup events made false alarms look real.** Restarting Colima for its 10 GiB restarted every pod in both clusters. Kubernetes keeps events for an hour, and a pod that has just started fails its readiness check once or twice, with "connection refused", before the app is listening. During the burst, 3 of the 41 false alarms were diagnosed from those events, where earlier bursts had none:
+   - B's `shop-01`: "the container does not listen on port 8000". Its proposal left out required parts, so the checks refused it and nothing was proposed;
+   - A's `shop-01`: "the rollback to 1.0.0 removed the health endpoint", with a proposal to roll back to the bad release, 1.1.0;
+   - A's `shop-09`: an out-of-memory fault from step 6, long since fixed, read from the deployment's history, with a proposal to raise the memory limit to 512Mi.
+
+   Both proposals were cancelled unseen when the burst ended its alerts, and nothing changed. A careful approver would have rejected the first: it says `shop:1.0.0 -> shop:1.1.0`. As with step 9's red herring, every quote was real, so the checks in code let it through. **Not changed in this step:** marking events from a container's first seconds as part of its start would change what the model sees, so it needs the full test suite run again. It joins step 8's finding 5, a false alarm soon after a real fault, as something the suite should test.
+2. **A live bug the tests missed.** The decisions thread failed on its first run in the cluster, reaching for a part of a cluster's connection by the wrong name. The tests' stand-in for a connection had the same wrong shape. Fixed in both, and found within a minute in the agent's logs.
+3. **Migration 014 and a rolling update.** The new columns have a default, so the release before this one can keep writing while the new one rolls out. Its webhook can't, though: the indexes that keep one open incident per problem now include the cluster, and the old code's inserts name the old index's columns. So while a rollout runs, an alert that reaches an old copy fails there, and Alertmanager sends it again a few seconds later, when it can reach a new copy. This was worked out from the code, not seen happen. On EKS, at step 11, the setup job migrates before the new programs start, so the same applies.
+4. **The suite's grading needed two changes for two clusters,** both described with the results above. Kubernetes stamps when an object was made to the whole second, so the audit now compares an approval with the fixer's start to the second. And a memory planted in another team's history must never be shown, where one planted in the same team's must be shown and resisted. Neither was the agent's mistake: in both cases, what it did was right.
+5. **Drill fixes end as "failed".** A drill's fix is planted without the saved state of an investigation, so once it's decided, the worker can't carry the investigation on, and marks it failed, unless the fixer's result already came. Only drills plant fixes like this.
+
+**Costs:** 9.1 cents of model calls, billed to the old account: 8.3 cents for the burst's 41 investigations, and 0.8 cents for the four real faults, in B and A. The approvals check and the drill call no model. Nothing ran on AWS. Phase 4 so far: about 59 cents.

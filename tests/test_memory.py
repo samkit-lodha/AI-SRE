@@ -20,6 +20,8 @@ from sre_agent.tools.base import Arguments, Tool
 from tests.fake_cluster import FakeCluster
 
 STARTED = datetime(2026, 12, 15, 16, 40, tzinfo=UTC)
+# The team whose history is searched. The test cluster, ai-sre, isn't listed, so it is a team of its own.
+TEAM = "ai-sre"
 TRACEBACK = (
     "2026-12-15 16:42:38,666 ERROR shop unhandled error path=/quote"
     " quote_id=3c96a48c970b4e66944d1201970d6bf6\n"
@@ -216,7 +218,7 @@ def test_a_verified_fix_is_remembered_and_found_by_a_similar_incident(connection
     assert detail == "Resolved: the symptom was gone 20 s after the fix, and stayed gone."
 
     embedder = Embedder()
-    same = memory.Memory(embedder, connection)(alert(fingerprint="f9"), [logs((40, TRACEBACK))])
+    same = memory.Memory(embedder, connection, TEAM)(alert(fingerprint="f9"), [logs((40, TRACEBACK))])
     [shown] = same.hints
     assert shown["similarity"] == pytest.approx(1.0)
     assert shown["text"].splitlines() == [
@@ -230,7 +232,7 @@ def test_a_verified_fix_is_remembered_and_found_by_a_similar_incident(connection
     ]
     assert same.symptom == embedder.texts[0] and same.tokens > 0
 
-    different = memory.Memory(embedder, connection)(alert("ContainerOOMKilled"), [pods(OOM)])
+    different = memory.Memory(embedder, connection, TEAM)(alert("ContainerOOMKilled"), [pods(OOM)])
     assert different.hints == []
 
 
@@ -288,14 +290,14 @@ def test_at_most_three_are_shown_most_similar_first_and_never_forgotten_ones(con
     ids = dict(connection.execute("SELECT investigation_id, id FROM memories").fetchall())
 
     def shown() -> list[int]:
-        found = memory.Memory(Embedder(), connection)(alert(fingerprint="new"), [logs((1, TRACEBACK))])
+        found = memory.Memory(Embedder(), connection, TEAM)(alert(fingerprint="new"), [logs((1, TRACEBACK))])
         return [hint["memory"] for hint in found.hints]
 
     newest_first = [ids[i] for i in reversed(exact)]
     assert shown() == newest_first  # all equally similar, so the newest ones
-    assert memory.forget(connection, "sam", ids[exact[2]]) == 1
+    assert memory.forget(connection, "sam", ids[exact[2]], TEAM) == 1
     assert shown() == [*newest_first[1:], ids[close]]  # similarity 0.71, just above the threshold
-    assert memory.forget(connection, "sam") == 3
+    assert memory.forget(connection, "sam", None, TEAM) == 3
     assert shown() == []
     assert connection.execute("SELECT count(*) FROM memories").fetchone()[0] == 4  # kept for the record
 
@@ -431,7 +433,7 @@ def test_the_commands_list_and_forget_memories(connection, monkeypatch, capsys, 
     with pytest.raises(SystemExit, match="Nothing was forgotten"):
         cli.forget(sam, None, without_asking=False)
     cli.forget(sam, memory_id, without_asking=False)  # one memory needs no confirmation
-    assert "Forgot 1 past incident(s), by sam" in capsys.readouterr().out
+    assert "Forgot 1 past incident(s) of team ai-sre, by sam" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="already forgotten"):
         cli.forget(sam, memory_id, without_asking=True)
     cli.show_memories(connection)

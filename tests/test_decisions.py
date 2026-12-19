@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from kubernetes.client import ApiException
 
-from sre_agent import decisions, store
+from sre_agent import clusters, decisions, store
 from sre_agent.agent import Investigation
 from sre_agent.alerts import Alert
 from sre_agent.diagnosis import Diagnosis
@@ -113,17 +113,18 @@ def test_during_a_pause_a_fix_can_be_rejected_but_not_approved(connection, clust
     assert approval(connection, investigation) == ("rejected", "sam")
 
 
-def test_pausing_unpausing_and_forgetting_say_what_they_did(connection, cluster):
+def test_pausing_unpausing_and_forgetting_say_what_they_did(settings, connection, cluster):
+    clusters.register_home(connection, settings)  # ai-sre, run by team payments
     investigation = waiting(connection)
     steps = [
         ("reject", {"investigation": investigation, "reason": "wrong service"}, "Rejected by sam."),
         ("reject", {"investigation": investigation, "reason": "twice"}, "already rejected by sam."),
-        ("pause", {"reason": "database outage"}, "All fixes are paused by sam."),
-        ("pause", {"reason": "again"}, "Fixes were already paused. Fixes are paused by sam since"),
-        ("unpause", {}, "Fixes are allowed again, by sam."),
-        ("unpause", {}, "Fixes weren't paused."),
-        ("forget", {"memory": 999}, "There is no memory 999, or it was already forgotten."),
-        ("forget", {}, "Forgot 0 past incident(s), by sam."),
+        ("pause", {"reason": "database outage"}, "All fixes in ai-sre are paused by sam."),
+        ("pause", {"reason": "again"}, "Fixes in ai-sre were already paused. Fixes are paused by sam since"),
+        ("unpause", {}, "Fixes in ai-sre are allowed again, by sam."),
+        ("unpause", {}, "Fixes in ai-sre weren't paused."),
+        ("forget", {"memory": 999}, "There is no memory 999 in the history of team payments, or it was"),
+        ("forget", {}, "Forgot 0 past incident(s) of team payments, by sam."),
     ]
     for action, fields, expected in steps:
         name = decisions.make(cluster, action, "sam", **fields)
@@ -211,19 +212,46 @@ def deadline_ahead():
         ({"investigation": 8}, False),  # the label says 7, the decision 8
         ({"action": "reject", "proposal": None, "reason": "no"}, False),
         ({"late": True}, False),
+        ({"outcome": None}, False),
+        ({"outcome": "refused"}, False),
     ],
-    ids=["exactly this fix", "someone else", "another fix", "another investigation", "a rejection", "late"],
+    ids=[
+        "exactly this fix",
+        "someone else",
+        "another fix",
+        "another investigation",
+        "a rejection",
+        "late",
+        "not yet recorded by the agent",
+        "refused by the agent",
+    ],
 )
 def test_the_fixer_finds_only_an_approval_of_exactly_this_fix(cluster, made, found):
-    spec = {"action": "approve", "by": "sam", "investigation": 7, "proposal": SHOWN} | made
+    spec = {
+        "action": "approve",
+        "by": "sam",
+        "investigation": 7,
+        "proposal": SHOWN,
+        "outcome": "recorded",
+    } | made
     deadline = deadline_ahead()
     if spec.pop("late", False):
         cluster.clock = deadline + timedelta(seconds=1)
+    outcome = spec.pop("outcome")
     spec = {key: value for key, value in spec.items() if value is not None}
     body = {"metadata": {"generateName": "d-", "labels": {decisions.LABEL: "7"}}, "spec": spec}
     name = cluster.create_namespaced_custom_object(
         decisions.GROUP, decisions.VERSION, decisions.NAMESPACE, "decisions", body
     )["metadata"]["name"]
+    if outcome:  # the agent's answer
+        cluster.patch_namespaced_custom_object_status(
+            decisions.GROUP,
+            decisions.VERSION,
+            decisions.NAMESPACE,
+            "decisions",
+            name,
+            {"status": {"outcome": outcome}},
+        )
 
     if found:
         assert decisions.approval_in_cluster(cluster, 7, "sam", FIX, deadline) == name
@@ -256,9 +284,10 @@ def test_the_watch_answers_decisions_and_logs_each_problem_once(
     cluster.list_namespaced_custom_object = list_after_problems
     investigation = waiting(connection)
     stopping = threading.Event()
-    watching = threading.Thread(
-        target=decisions.watch, args=(settings, stopping, SimpleNamespace(custom=cluster)), daemon=True
+    connections = SimpleNamespace(
+        get=lambda name: SimpleNamespace(kube=SimpleNamespace(custom=cluster)), drop=lambda name: None
     )
+    watching = threading.Thread(target=decisions.watch, args=(settings, stopping, connections), daemon=True)
     with caplog.at_level(logging.WARNING, logger="sre_agent.decisions"):
         watching.start()
         try:
@@ -267,7 +296,26 @@ def test_the_watch_answers_decisions_and_logs_each_problem_once(
             name = decisions.make(cluster, "approve", "sam", investigation, proposal=SHOWN)
             outcome, _ = decisions.wait_for_answer(cluster, name, seconds=10)
             assert outcome == "recorded"
-            assert eventually(lambda: posted not in cluster.objects["proposals"])  # decided, so taken down
+            # Approved, so marked for the fixer, and left up until the fixer's record is read back.
+            assert eventually(lambda: cluster.objects["proposals"][posted]["spec"].get("approvedBy") == "sam")
+            finished = {"state": "refused", "reason": "r", "finishedAt": "2026-01-01T00:00:00Z"}
+            fix = {
+                "investigation": investigation,
+                "service": "shop",
+                "action": "scale",
+                "fixer": "f",
+            } | finished
+            cluster.create_namespaced_custom_object(
+                decisions.GROUP,
+                decisions.VERSION,
+                decisions.NAMESPACE,
+                "fixes",
+                {"metadata": {"name": posted}, "spec": fix},
+            )
+            assert eventually(lambda: posted not in cluster.objects["proposals"])  # read back, so taken down
+            assert connection.execute(
+                "SELECT status FROM fixes WHERE investigation_id = %s", (investigation,)
+            ).fetchone() == ("refused",)
         finally:
             stopping.set()
             watching.join(5)

@@ -9,6 +9,9 @@ Every 15 seconds the agent checks three things. All of them only read:
 The fix is resolved once all three have held at every check for a full minute. If that hasn't happened
 5 minutes after the watch began, a person takes over, with a command that undoes the fix if they decide
 to. No second fix is tried. Either way, the incident is remembered with its outcome, for later ones.
+
+Each fix is checked in the cluster it was applied in, with the agent's read-only account there
+(docs/scale.md, step 10).
 """
 
 import logging
@@ -24,10 +27,10 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from sre_agent import active, db, memory
+from sre_agent import active, clusters, db, memory
 from sre_agent.alerts import service_from
 from sre_agent.settings import Settings
-from sre_agent.tools import Sources, ToolError, open_sources
+from sre_agent.tools import Sources, ToolError
 from sre_agent.tools.metrics import build_query
 from sre_agent.tools.workloads import read_deployment
 
@@ -35,6 +38,7 @@ WATCH_MINUTES = 5
 CHECK_SECONDS = 15
 CLEAR_SECONDS = 60  # how long the symptom must stay gone
 POLL_SECONDS = 2
+INCOMPLETE = "the check couldn't be completed"
 
 log = logging.getLogger("sre_agent.verify")
 
@@ -110,7 +114,7 @@ def look(sources: Sources, alert_names: str | Sequence[str], service: str) -> Ch
             wrong.append("no requests were measured in the last minute")
     except (httpx.HTTPError, ApiException, ToolError, KeyError, ValueError) as error:
         reason = f"{error.status} {error.reason}" if isinstance(error, ApiException) else str(error)
-        wrong.append(f"the check couldn't be completed: {type(error).__name__}: {reason[:200]}")
+        wrong.append(f"{INCOMPLETE}: {type(error).__name__}: {reason[:200]}")
     return Check(not wrong, wrong or fine)
 
 
@@ -131,7 +135,8 @@ def due(connection: Connection) -> dict | None:
     """The watched fix that was checked longest ago, if its next check is due."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT w.investigation_id, f.service, f.action, f.before, f.finished_at AS applied_at,"
+            "SELECT w.investigation_id, i.cluster, f.service, f.action, f.before,"
+            " f.finished_at AS applied_at,"
             # Every kind of alert the incident has had, including any that came after the investigation.
             " ARRAY(SELECT DISTINCT a.labels ->> 'alertname' FROM alerts a WHERE a.incident_id = i.id"
             "   ORDER BY 1) AS alerts"
@@ -224,24 +229,33 @@ def record(connection: Connection, fix: dict, check: Check, namespace: str) -> s
     return status
 
 
-def verify_once(connection: Connection, sources: Sources) -> bool:
-    """Start watching newly applied fixes, then make the next check that is due. Returns False if no
-    check was due."""
+def verify_once(connection: Connection, connections: clusters.Connections, namespace: str) -> bool:
+    """Start watching newly applied fixes, then make the next check that is due, in the fix's cluster.
+    Returns False if no check was due."""
     start(connection)
     fix = due(connection)
     if fix is None:
         return False
-    check = look(sources, fix["alerts"], fix["service"])
-    if status := record(connection, fix, check, sources.namespace):
+    try:
+        sources = connections.get(fix["cluster"]).sources(namespace)
+    except clusters.Unreachable as error:
+        check = Check(False, [f"{INCOMPLETE}: {error}"])
+    else:
+        check = look(sources, fix["alerts"], fix["service"])
+    if any(seen.startswith(INCOMPLETE) for seen in check.seen):
+        connections.drop(fix["cluster"])  # connect afresh next time, in case its token was replaced
+    if status := record(connection, fix, check, namespace):
         level = logging.INFO if status == "resolved" else logging.WARNING
         log.log(level, "investigation=%d %s after the fix", fix["investigation_id"], status)
     return True
 
 
-def watch(settings: Settings, stopping: threading.Event) -> None:
+def watch(
+    settings: Settings, stopping: threading.Event, connections: clusters.Connections | None = None
+) -> None:
     """Once this copy is the active one for the verifier, keep verifying until told to stop, reconnecting
     if the database goes away."""
-    sources = open_sources(settings)
+    connections = connections or clusters.Connections(settings)
     while not stopping.is_set():
         try:
             with db.connect(settings, "verifier") as connection:
@@ -249,7 +263,7 @@ def watch(settings: Settings, stopping: threading.Event) -> None:
                 if not active.take_turn(connection, "verifier", stopping):
                     break
                 while not stopping.is_set():
-                    if not verify_once(connection, sources):
+                    if not verify_once(connection, connections, settings.namespace):
                         stopping.wait(POLL_SECONDS)
         except psycopg.OperationalError:
             log.exception("database connection lost")

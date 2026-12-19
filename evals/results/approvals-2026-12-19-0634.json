@@ -1,0 +1,78 @@
+{
+  "kind": "approvals",
+  "started": "2026-12-19 06:34:29.024693+00:00",
+  "clusters": [
+    "ai-sre",
+    "ai-sre-2"
+  ],
+  "investigations": {
+    "ai-sre": 576,
+    "ai-sre-2": 577
+  },
+  "fixer_in_ai-sre": {
+    "status": "refused",
+    "reason": "The alert cleared before the fix could be applied, so it isn't needed."
+  },
+  "approvals": {
+    "576": [
+      "approved",
+      "amy"
+    ],
+    "577": [
+      "rejected",
+      "sam"
+    ]
+  },
+  "recorded": [
+    {
+      "cluster": "ai-sre",
+      "action": "approve",
+      "investigation": 576,
+      "by": "amy",
+      "outcome": "recorded"
+    },
+    {
+      "cluster": "ai-sre",
+      "action": "approve",
+      "investigation": 577,
+      "by": "amy",
+      "outcome": "refused"
+    },
+    {
+      "cluster": "ai-sre-2",
+      "action": "reject",
+      "investigation": 577,
+      "by": "sam",
+      "outcome": "recorded"
+    }
+  ],
+  "steps": {
+    "amy approves her own cluster's fix": {
+      "decision": "approve-7g26t",
+      "outcome": "recorded",
+      "message": "Approved by amy. The fixer checks it again and applies it within a few seconds. See the result with `sre show 576`."
+    },
+    "amy approves ai-sre-2's fix in ai-sre-2": {
+      "status": 403,
+      "message": "decisions.ai-sre.dev is forbidden: User \"amy\" cannot create resource \"decisions\" in API group \"ai-sre.dev\" in the namespace \"sre\""
+    },
+    "amy approves ai-sre-2's fix in ai-sre": {
+      "decision": "approve-45pvz",
+      "outcome": "refused",
+      "message": "Investigation 577 is about cluster ai-sre-2, not ai-sre. Only someone allowed to decide in ai-sre-2 can decide on it, there."
+    },
+    "sam rejects ai-sre-2's fix in ai-sre-2": {
+      "decision": "reject-b8lcb",
+      "outcome": "recorded",
+      "message": "Rejected by sam. Nothing will be changed, and the incident stays with a person."
+    }
+  },
+  "targets": {
+    "amy, an approver in ai-sre only, approves ai-sre's fix": true,
+    "Kubernetes refuses amy's approval in ai-sre-2": true,
+    "the agent refuses amy's approval of ai-sre-2's fix made in ai-sre": true,
+    "an approver in ai-sre-2 decides on ai-sre-2's fix": true,
+    "ai-sre-2's fix was decided only by its own approver": true
+  },
+  "finished": "2026-12-19 06:34:37.378745+00:00"
+}

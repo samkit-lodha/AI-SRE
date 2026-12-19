@@ -608,6 +608,8 @@ Every cell was checked from a real pod (section 14).
 The Terraform is in `deploy/aws/platform/identities.tf`, and the database users in `deploy/aws/database-users.sql`.
 
 > **Changed in Phase 4, step 3, to be applied and checked on EKS at step 11.** The investigations moved to worker pods of their own, so there is a third identity: `sre/worker`, with the role `ai-sre-worker`. The models, and receiving from the queue, move to it. The agent keeps its database sign-in and may only send to the queue. Both sign in to the database as `sre_agent`. The Bedrock key's Secret goes to the workers alone ([Handling alert storms](scale.md), section 17).
+>
+> **Changed in Phase 4, step 10, to be applied and checked on EKS at step 11.** The fixer no longer uses the database at all: it works from its own cluster, and records each fix as a Fix object there, which the agent copies into `fixes` (decision 45). `deploy/aws/database-users.sql` no longer makes `sre_fixer`, and removes one left from before. The fixer's pod no longer gets the database's address or certificate. Its AWS role, `ai-sre-fixer`, and that role's permission to sign in as `sre_fixer`, are removed from the Terraform at step 11, so the row "Database, as `sre_fixer`" goes. The fixer then needs no AWS identity at all. Its Kubernetes rights gain only the Fix objects ([Handling alert storms](scale.md), section 24).
 
 ### How a pod gets its identity
 

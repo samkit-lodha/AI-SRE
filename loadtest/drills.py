@@ -9,6 +9,9 @@ can't be relied on to report itself (section 15, A4).
     uv run loadtest drill work-stopped       stop the workers, break the relay, then send an alert:
                                              AgentNoWorker, AgentRelayBehind and AgentWorkWaiting
     uv run loadtest drill fixer-stopped      stop the fixer: AgentFixerDown
+    uv run loadtest drill fix-waiting        stop the fixer, then approve a drill's fix that waits for
+                                             it: AgentFixerDown and AgentFixWaiting. Once the fixer
+                                             is back it refuses the fix, as no alert is about it
     uv run loadtest drill agent-stopped      stop the agent: AgentNotReporting
     uv run loadtest drill bedrock-throttled  a worker on this machine investigates three alerts, and a
                                              stand-in for Bedrock turns every request away:
@@ -50,14 +53,16 @@ AGENT_ALERTS = (
     "AgentModelThrottled",
     "AgentRelayBehind",
     "AgentFixerDown",
+    "AgentFixWaiting",
     "AgentNotReporting",
 )
 # Each alert about the agent must reach people within this long (docs/scale.md, section 6)...
 FIRE_WITHIN = 300
 # ...counted from when its condition can first be true. Some conditions take time by their own
 # definition: work waiting more than 5 minutes, work unsent for more than a minute, Bedrock turning
-# requests away for 5 minutes. The others can be true as soon as the fault begins.
-WAITS = {"AgentWorkWaiting": 300, "AgentRelayBehind": 60, "AgentModelThrottled": 300}
+# requests away for 5 minutes, an approved fix waiting more than 2 minutes. The others can be true as soon
+# as the fault begins.
+WAITS = {"AgentWorkWaiting": 300, "AgentRelayBehind": 60, "AgentModelThrottled": 300, "AgentFixWaiting": 120}
 POLL_SECONDS = 5
 SHOW_EVERY = 30
 # The alerts about the shop that a drill sends fire this long at most, unless the drill ends them first.
@@ -66,6 +71,23 @@ FIRE = timedelta(minutes=30)
 # account number used in AWS's own documentation, not a real account.
 UNREACHABLE_QUEUE = "https://sqs.ap-southeast-2.amazonaws.com/111122223333/drill-unreachable"
 LOCAL_WORKER = "drill-local-worker"
+# The fix-waiting drill's own alert and fix. It is about a service that no alert in the cluster is about,
+# in a namespace of its own, so once the fixer runs again it refuses the fix and nothing is changed.
+DRILL_LABELS = {
+    "alertname": "DrillFixWaiting",
+    "namespace": "drill",
+    "service": "drill",
+    "severity": "warning",
+}
+DRILL_FIX = {
+    "action": "scale",
+    "service": "drill",
+    "replicas": 2,
+    "change": "Nothing: a drill's fix, which the fixer refuses",
+    "reason": "A drill of the alert AgentFixWaiting",
+    "expected": "The fixer refuses it once it runs again",
+    "before": {"revision": 1, "replicas": 2, "memory_limit": "64Mi"},
+}
 
 
 @dataclass
@@ -299,6 +321,98 @@ def fixer_stopped(scene: Scene) -> None:
     stop_deployment(scene, "sre-fixer")
 
 
+def plant_fix(connection, cluster: str, what: str):
+    """Record a fix that only a drill proposes, for `cluster`: an incident about a service no alert is
+    about, and a finished investigation whose fix waits for a decision. No model is called. Returns the
+    drill's alert and the investigation's number."""
+    from sre_agent import store
+    from sre_agent.agent import Investigation
+    from sre_agent.alerts import Alert
+    from sre_agent.diagnosis import Diagnosis
+
+    alert = Alert(f"drill-{what}-{now():%Y%m%d%H%M%S}", DRILL_LABELS, {}, now(), cluster)
+    with connection.transaction():
+        incident_id, _ = store.open_incident(connection, alert, by_service=True)
+        investigation_id = store.start_manual(connection, incident_id, "drill")
+    diagnosis = Diagnosis(
+        outcome="diagnosed", root_cause="A drill: nothing is wrong.", confidence="high", evidence=[]
+    )
+    store.finish(
+        connection, investigation_id, Investigation(diagnosis, [], [], 0, 0, 0.0, proposal=DRILL_FIX)
+    )
+    return alert, investigation_id
+
+
+def posted_fix(custom, investigation_id: int) -> str:
+    """Wait until the agent posts the investigation's fix in the cluster. Returns its fingerprint, which a
+    decision on it names."""
+    from sre_agent import decisions
+
+    def posted() -> dict | None:
+        return next((p for p in decisions.proposals(custom) if p["investigation"] == investigation_id), None)
+
+    wait_until(lambda: posted() is not None, 60, f"the agent to post investigation-{investigation_id}")
+    return decisions.fingerprint(json.loads(posted()["proposal"]))
+
+
+def approve_drill_fix(scene: Scene, planted: dict) -> None:
+    """Record a fix that only this drill proposes, wait until the agent posts it, then approve it in the
+    cluster as whoever runs the drill, as `sre approve` would."""
+    from sre_agent import cli, decisions
+
+    settings, connection = scene.settings, scene.connection
+    alert, investigation_id = plant_fix(connection, settings.cluster, "fix-waiting")
+    planted.update(alert=alert, investigation=investigation_id)
+    scene.keys = [
+        connection.execute(
+            "SELECT i.key FROM incidents i JOIN investigations v ON v.incident_id = i.id WHERE v.id = %s",
+            (investigation_id,),
+        ).fetchone()[0]
+    ]
+    person = cli.signed_in(settings)
+    shown = posted_fix(person.custom, investigation_id)
+    made = decisions.make(person.custom, "approve", person.name, investigation_id, proposal=shown)
+    answer = decisions.wait_for_answer(person.custom, made)
+    if answer is None or answer[0] != "recorded":
+        raise RuntimeError(f"the agent didn't record the drill's approval: {answer}")
+    scene.faults["approved"] = now()
+    planted["approved"] = True
+    print(f"  {person.name} approved the drill's fix, investigation {investigation_id}", flush=True)
+
+
+def close_drill_fix(scene: Scene, planted: dict) -> None:
+    """Once the fixer runs again and the agent has read back its refusal, clear the drill's alert, which
+    closes its incident."""
+    from sre_agent import store
+
+    if not planted:
+        return
+    if planted.get("approved"):
+
+        def refused() -> bool:
+            row = scene.connection.execute(
+                "SELECT status FROM fixes WHERE investigation_id = %s", (planted["investigation"],)
+            ).fetchone()
+            return row is not None
+
+        wait_until(refused, 180, "the fixer to refuse the drill's fix")
+        status, reason = scene.connection.execute(
+            "SELECT status, reason FROM fixes WHERE investigation_id = %s", (planted["investigation"],)
+        ).fetchone()
+        print(f"  the fixer's result for the drill's fix: {status}: {reason}", flush=True)
+    store.resolve_alert(scene.connection, planted["alert"].fingerprint, planted["alert"].cluster)
+
+
+def fix_waiting(scene: Scene) -> None:
+    planted: dict = {}
+    # Put back last: the fixer has to be running again first.
+    scene.undo.append(
+        ("close the drill's incident once its fix is refused", lambda: close_drill_fix(scene, planted))
+    )
+    stop_deployment(scene, "sre-fixer")
+    approve_drill_fix(scene, planted)
+
+
 def agent_stopped(scene: Scene) -> None:
     stop_deployment(scene, "sre-agent")
 
@@ -323,6 +437,11 @@ DRILLS = {
         work_stopped,
     ),
     "fixer-stopped": Drill("The fixer isn't running.", {"AgentFixerDown": "stopped"}, fixer_stopped),
+    "fix-waiting": Drill(
+        "The fixer isn't running, and a fix approved meanwhile waits for it.",
+        {"AgentFixerDown": "stopped", "AgentFixWaiting": "approved"},
+        fix_waiting,
+    ),
     "agent-stopped": Drill(
         "The agent isn't running, so nothing receives alerts.",
         {"AgentNotReporting": "stopped"},

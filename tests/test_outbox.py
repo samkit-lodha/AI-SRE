@@ -3,6 +3,7 @@ in a list; the database is real, as in test_queue.py."""
 
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
@@ -300,9 +301,12 @@ def run_worker(monkeypatch, settings):
     def run(agent, *deliveries) -> ScriptedQueue:
         monkeypatch.setattr(worker, "BedrockModel", lambda model_id: agent.model)
         monkeypatch.setattr(worker, "TitanEmbedder", lambda model_id: None)
-        monkeypatch.setattr(worker, "open_sources", lambda settings: None)
+        cluster = SimpleNamespace(sources=lambda namespace: None)
+        monkeypatch.setattr(
+            worker.clusters, "Connections", lambda settings: SimpleNamespace(get=lambda name: cluster)
+        )
         monkeypatch.setattr(worker, "FixProposer", lambda model, sources: None)
-        monkeypatch.setattr(worker, "Memory", lambda embedder, connection: None)
+        monkeypatch.setattr(worker, "Memory", lambda embedder, connection, team: None)
         monkeypatch.setattr(worker, "Agent", lambda *args, **kwargs: agent)
         stopping = threading.Event()
         queue = ScriptedQueue(stopping, *deliveries)

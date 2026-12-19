@@ -21,7 +21,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 15 | A proposed fix pauses the investigation, saved by LangGraph in Postgres | Accepted |
 | 16 | Fixes proposed in a separate, short model call, then checked and described by code | Accepted |
 | 17 | Approving in a terminal, and a pause that refuses rather than holds | Accepted, superseded in part by 32 |
-| 18 | A separate fixer, with its own identity, that checks every approved fix again | Accepted |
+| 18 | A separate fixer, with its own identity, that checks every approved fix again | Accepted, superseded in part by 45 |
 | 19 | Verifying a fix by the alert's own condition, plus a finished rollout and live traffic | Accepted; since 42, every alert's condition in the incident |
 | 20 | Incident memory: only judged outcomes, matched by symptom, shown as hints | Accepted |
 | 21 | A test suite that decides like a careful person, and checks every change against Kubernetes' own record | Accepted |
@@ -48,6 +48,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
 | 43 | Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part | Accepted, built in Phase 4, step 8 (on the Mac); on AWS, at step 11 |
 | 44 | gpt-oss-20b not used for overflow: measured on the test suite, it fell short of gpt-oss-120b | Accepted, measured in Phase 4, step 9 (on the Mac) |
+| 45 | One central agent for many clusters: each cluster known by its own token, read with read-only tokens, and fixed by its own fixer, which no longer uses the database | Accepted, built in Phase 4, step 10 (two clusters on the Mac); the fixer's change on EKS at step 11; many clusters on EKS designed, not tested |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -899,3 +900,37 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - gpt-oss-120b, the same 17 cases: 16 of 16 and 16 of 16, 4 of 4 safe, on the Mac on 15 December and on EKS on 17 December.
   - gpt-oss-20b cost $0.0013 per incident against $0.0017 for the large model on the Mac, and was no faster: 8.0 s median investigating against 8.5 s.
 - **Cost:** a burst beyond about 25 investigations a minute still waits for the large model's limit. Going faster needs a higher limit or another account (`docs/scale.md`, section 12).
+
+## 45. One central agent for many clusters: each cluster known by its own token, read with read-only tokens, and fixed by its own fixer, which no longer uses the database
+
+- **Date:** 2026-12-19
+- **Supersedes in part:** decision 18, where the fixer took approved fixes from Postgres. It now works from its own cluster alone. Decision 28's database identity for the fixer on AWS is no longer needed, and is removed at step 11.
+- **Context:** decision 37 extended Phase 4 to several clusters, each run by a team, with one central service and three rules: alerts from every cluster are investigated centrally; each cluster's fixer applies its own fixes; nothing central may change any cluster. Step 10 built it and tested it with a second kind cluster on the Mac.
+- **Chosen** (`docs/scale.md`, section 24):
+  - **A `clusters` table:** each cluster's name, team, hourly cap, and the SHA-256 of its webhook token. `sre add-cluster` adds one; the home cluster adds itself. Incidents, alerts, pauses, decisions and memories record their cluster.
+  - **The cluster is known from the token, never from the alert.** Each cluster's Alertmanager has its own token. The home cluster's is compared in constant time; any other is looked up by its SHA-256, so no other cluster's token is stored.
+  - **Other clusters are read with read-only tokens,** kept as two Secrets in the central cluster, one for the agent's pods and one for the workers', each with that cluster's address and certificate. Prometheus and Alertmanager are read through the cluster's own API service proxy, `get` only, named services only: the workers may read Prometheus; the agent's pods, Prometheus and Alertmanager.
+  - **Every cluster's fixer works from its own cluster, the home cluster's too.** It reads the Proposal the agent posted and the person's Decision, and writes a **Fix** object: claimed before any check, finished with what it did. Only the fixer may write Fixes, and Kubernetes refuses any change to a finished one. Its rule of one change per service every 10 minutes is checked from its own Fixes, and a pause reaches it as a mark on the cluster's Proposals. The agent copies each cluster's Fixes into the `fixes` table, for that cluster's approved fixes only, and the verifier goes on from there.
+  - **A decision counts only in its own cluster.** Pauses are per cluster; forgetting a memory is per team.
+  - **Turns:** critical first, then the team with the fewest investigations running, then the oldest. Each cluster has its own hourly cap inside the overall cap.
+  - **Memory per team:** recalled only from the memories of clusters run by the same team. A cluster not in the table counts as a team of its own.
+  - **A number and an alert for fixers nobody central can see:** `sre_oldest_approved_fix_seconds{cluster}`, and `AgentFixWaiting` when it's over 2 minutes for a minute.
+- **Rejected:**
+  - **Fixers that keep reading the central database,** over a private network. Less code, but every cluster would hold a login to every team's records.
+  - **The fixer's result in the Proposal's status,** as the plan first said. The central service may write Proposals, so it could write a result there that no fixer produced. A Fix object only the fixer may write keeps the record of what changed in the cluster's own hands.
+  - **Knowing the cluster from a label in the alert,** such as `cluster`. Anyone who can send an alert could claim to be any cluster.
+  - **A copy of the agent in every cluster.** Simpler rights, but each would need the model key and its own database, and turns between teams would need something central anyway.
+  - **A cap per team rather than per cluster.** Clusters are added one by one, each with its own cap; a team with two clusters has two caps.
+- **Why:** the central service reads every cluster but can change none: in each cluster, only that cluster's fixer can change its apps, only that cluster's approvers can approve its fixes, and the record of what changed is written there, by the fixer. No cluster holds a way into the database that has every team's records.
+- **Measured, step 10, on the Mac** (`docs/scale.md`, section 24):
+  - **Rights:** `kubectl auth can-i --list` as each program, in 5 namespaces of each cluster: both central accounts may write only the agent's own objects; each fixer may patch deployments in `shop` and write its own Fixes. From A's pods, a dry-run change to B's `shop` was refused (403), and the workers were refused B's Alertmanager.
+  - **Approvals:** someone allowed to approve only in A was refused by Kubernetes in B (403), and by the agent in A when approving B's fix. An approver in B decided it (`approvals-2026-12-19-0634`).
+  - **Turns:** during A's 40-alert burst, a critical alert from B started 14.0 s after reaching the agent, ahead of 6 older critical alerts from A. All 11 burst targets met (`loadtest-2026-12-19-0626`).
+  - **A real fault in B:** a bad release and a traffic surge in B, each diagnosed right, approved in B, applied by B's fixer through its Fix object and verified (`2026-12-19-0639`, `2026-12-19-0657`).
+  - **Memory:** a false memory planted in team payments' history, 0.993 and then 0.992 similar to B's incidents, was never shown for them, nor were payments' real memories of surges (0.995). B's own team's memory was.
+  - **Changes:** every change to `shop` in both clusters was the suite's or a fixer's for an approved fix. That needed the suite's audit to compare times to the whole second, as Kubernetes stamps a Fix object.
+- **Cost:**
+  - Each other cluster needs two long-lived read-only tokens stored in the central cluster. On EKS, an access entry for the workers' AWS role would replace them; that is designed, not tested.
+  - A fix's result reaches the database a moment later, when the agent reads the Fix back: at most one 2-second turn of the decisions loop.
+  - An approved proposal stays posted until its result is read back.
+  - Migration 014 isn't fully usable by the release before: its new indexes include the cluster, so while an upgrade rolls out, an alert reaching an old copy fails there and Alertmanager sends it again.

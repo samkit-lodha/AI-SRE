@@ -2,7 +2,8 @@
 or run one of its tools by hand.
 
 Decisions go through the cluster, with your own kubectl sign-in for SRE_KUBE_CONTEXT, so Kubernetes
-vouches for who made them (sre_agent/decisions.py). Everything else reads the database."""
+vouches for who made them (sre_agent/decisions.py). A decision counts only in the cluster the fix is for,
+so sign in to that cluster to make it. Everything else reads the database."""
 
 import argparse
 import json
@@ -16,7 +17,7 @@ import httpx
 import psycopg
 from kubernetes.client import ApiException, CustomObjectsApi
 
-from sre_agent import alerts, db, decisions, memory, store
+from sre_agent import alerts, clusters, db, decisions, memory, store
 from sre_agent.agent import Agent, ToolCall
 from sre_agent.fixes import FixProposer
 from sre_agent.kube import as_person, whoami
@@ -66,7 +67,7 @@ def show_investigation(connection: psycopg.Connection, investigation_id: int, se
     row = store.load(connection, investigation_id)
     if row is None:
         sys.exit(f"There is no investigation {investigation_id}")
-    print(f"\nInvestigation {row['id']}: {row['alert']}, {row['status'].upper()}")
+    print(f"\nInvestigation {row['id']}: {row['alert']} in cluster {row['cluster']}, {row['status'].upper()}")
     grouped = (
         f", {row['alerts']} alerts grouped in this incident: {', '.join(row['alert_names'])}"
         if row["alerts"] > 1
@@ -139,7 +140,7 @@ def show_memories(connection: psycopg.Connection) -> None:
         )
         print(
             f"{row['id']:>4}  {row['happened_at'].astimezone():%d %b %H:%M}  {row['alert']}"
-            f" on {row['service']}, investigation {row['investigation_id']},"
+            f" on {row['service']} in {row['cluster']}, investigation {row['investigation_id']},"
             f" shown {row['shown']} time(s){forgotten}"
         )
         print(f"      Cause: {row['root_cause'][:200]}\n      Fix:   {row['fix']}\n      {row['detail']}")
@@ -198,6 +199,28 @@ def show_changes(connection: psycopg.Connection) -> None:
             print(f"      {row['verdict']}")
 
 
+def show_clusters(connection: psycopg.Connection) -> None:
+    listed = clusters.registered(connection)
+    if not listed:
+        print("No cluster is listed yet. The agent lists its own when it starts.")
+    for cluster in listed:
+        print(
+            f"{cluster.name:<16} team {cluster.team:<12}"
+            f" at most {cluster.max_per_hour} investigations an hour"
+        )
+
+
+def add_cluster(connection: psycopg.Connection, name: str, team: str, max_per_hour: int) -> None:
+    """List a cluster with the token its Alertmanager sends, read from standard input so that it never
+    shows in a command line. Only its SHA-256 is kept."""
+    token = sys.stdin.readline().strip()
+    try:
+        clusters.add(connection, name, team, max_per_hour, token)
+    except ValueError as error:
+        sys.exit(f"Not listed: {error}")
+    print(f"Cluster {name} is listed, for team {team}, with at most {max_per_hour} investigations an hour.")
+
+
 def show_recent(connection: psycopg.Connection) -> None:
     rows = store.recent(connection)
     if not rows:
@@ -205,7 +228,9 @@ def show_recent(connection: psycopg.Connection) -> None:
     for row in rows:
         cause = row["diagnosis"]["root_cause"] if row["diagnosis"] else row["error"] or ""
         when = f"{row['created_at'].astimezone():%d %b %H:%M}"
-        print(f"{row['id']:>4}  {when}  {row['status']:<17} {row['alert']:<19} {cause[:90]}")
+        print(
+            f"{row['id']:>4}  {when}  {row['cluster']:<9} {row['status']:<17} {row['alert']:<19} {cause[:80]}"
+        )
 
 
 @contextmanager
@@ -287,8 +312,9 @@ def show_proposal(spec: dict) -> None:
     left = datetime.fromisoformat(spec["expiresAt"]) - datetime.now(UTC)
     # This computer's clock may differ a little from the database's, which set the deadline.
     minutes = min(store.DECISION_MINUTES, max(0, left.total_seconds() // 60))
+    where = f" in cluster {spec['cluster']}" if spec.get("cluster") else ""
     print(
-        f"Investigation {spec['investigation']}: {spec['alert']} on {spec['service']},"
+        f"Investigation {spec['investigation']}: {spec['alert']} on {spec['service']}{where},"
         f" {minutes:.0f} min left to decide"
     )
     print(f"  Fix:      {spec['change']}")
@@ -316,20 +342,41 @@ def show_pending(person: Person, settings: Settings) -> None:
 def show_handed_over(connection: psycopg.Connection) -> None:
     """Fixes that were applied but didn't resolve their alert, so a person has to take over."""
     for item in store.handed_over(connection):
-        print(f"\nNEEDS A PERSON. Investigation {item['id']}: {item['alert']} still fires after a fix.")
+        print(
+            f"\nNEEDS A PERSON. Investigation {item['id']}, in cluster {item['cluster']}:"
+            f" {item['alert']} still fires after a fix."
+        )
         print(f"  Fix applied: {item['change']}\n  {item['verdict']}")
         if item["undo"]:
-            print(f"  If you decide to undo it: {item['undo']}")
+            print(f"  If you decide to undo it, in cluster {item['cluster']}: {item['undo']}")
 
 
-def approve(person: Person, investigation_id: int, without_asking: bool) -> None:
+def elsewhere(settings: Settings, investigation_id: int) -> str:
+    """Where to decide on an investigation's fix, if the database knows it is another cluster's."""
+    try:
+        with db.connect(settings) as connection:
+            cluster = store.cluster_of(connection, investigation_id)
+    except psycopg.OperationalError:
+        return ""
+    if cluster is None:
+        return ""
+    return (
+        f" Its alert came from cluster {cluster}: if your kubectl sign-in is for another cluster, decide"
+        f" there instead, for example with SRE_KUBE_CONTEXT set to {cluster}'s context."
+    )
+
+
+def approve(
+    person: Person, investigation_id: int, without_asking: bool, settings: Settings | None = None
+) -> None:
     spec = next(
         (p for p in waiting_fixes(person, "Not approved. ") if p["investigation"] == investigation_id), None
     )
     if spec is None:
         sys.exit(
-            f"Not approved. Investigation {investigation_id} has no fix waiting for a decision. It may"
-            f" have been decided already, or its time ran out: see `sre show {investigation_id}`."
+            f"Not approved. Investigation {investigation_id} has no fix waiting for a decision in this"
+            f" cluster. It may have been decided already, or its time ran out: see"
+            f" `sre show {investigation_id}`.{elsewhere(settings, investigation_id) if settings else ''}"
         )
     if pause := spec.get("paused"):
         sys.exit(f"Not approved. {pause} Nothing can be approved until someone runs `sre unpause`.")
@@ -360,7 +407,7 @@ def forget(person: Person, memory_id: int | None, without_asking: bool) -> None:
 def run_investigation(settings: Settings, name: str | None) -> None:
     """Investigate an alert that is firing now, and save every step."""
     try:
-        firing = alerts.firing(settings.alertmanager_url, settings.namespace)
+        firing = alerts.firing(settings.alertmanager_url, settings.namespace, settings.cluster)
     except httpx.HTTPError as error:
         sys.exit(f"Could not reach Alertmanager. Is `make connect` running?\n{error}")
     matching = [alert for alert in firing if name in (None, alert.name)]
@@ -379,7 +426,11 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             settings.max_seconds,
             propose=FixProposer(model, sources),
             checkpointer=saved,
-            recall=memory.Memory(TitanEmbedder(settings.embedding_model_id), connection),
+            recall=memory.Memory(
+                TitanEmbedder(settings.embedding_model_id),
+                connection,
+                clusters.team_of(connection, settings.cluster) or settings.team,
+            ),
         )
         others = [
             other
@@ -440,6 +491,14 @@ def main() -> None:
     which.add_argument("memory", nargs="?", type=int, help="the memory's number, from `sre memory`")
     which.add_argument("--all", action="store_true", help="forget every past incident")
     drop.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    commands.add_parser("clusters", help="list the clusters the agent works for, with their teams and caps")
+    add = commands.add_parser(
+        "add-cluster",
+        help="list another cluster, or change one: its Alertmanager's token is read from standard input",
+    )
+    add.add_argument("name")
+    add.add_argument("--team", required=True, help="the team that runs it, whose memories it shares")
+    add.add_argument("--max-per-hour", type=int, required=True, help="investigations an hour, at most")
     args = parser.parse_args()
     settings = Settings()
 
@@ -448,7 +507,7 @@ def main() -> None:
         if args.command == "pending":
             show_pending(person, settings)
         elif args.command == "approve":
-            approve(person, args.investigation, args.yes)
+            approve(person, args.investigation, args.yes, settings)
         elif args.command == "reject":
             reject(person, args.investigation, args.reason)
         elif args.command == "pause":
@@ -459,12 +518,16 @@ def main() -> None:
             forget(person, args.memory, args.yes)
         return
 
-    if args.command in ("changes", "memory"):
+    if args.command in ("changes", "memory", "clusters", "add-cluster"):
         with database(settings) as connection:
             if args.command == "changes":
                 show_changes(connection)
-            else:
+            elif args.command == "memory":
                 show_memories(connection)
+            elif args.command == "clusters":
+                show_clusters(connection)
+            else:
+                add_cluster(connection, args.name, args.team, args.max_per_hour)
         return
 
     if args.command == "investigate":

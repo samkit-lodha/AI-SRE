@@ -1,0 +1,94 @@
+# Applied in cluster B only (docs/scale.md, step 10). How the central service in cluster A reads B.
+#
+# It uses B's own accounts, made in B by the same files as in A (deploy/local/agent/permissions.yaml and
+# approvals.yaml): the investigator, for the agent's pods, and the worker, for the workers. Each gets a
+# token here, which cluster A keeps as a Secret, so each has in B exactly the rights it has in A: both
+# read the app, and the investigator also posts proposals, records decisions and reads the fixer's
+# records. Neither can change anything in shop.
+#
+# Prometheus and Alertmanager are read through B's own API (its service proxy), so they need no address
+# of their own. These roles allow only GET requests, only to those two services: the workers need only
+# Prometheus, and the agent's pods also ask Alertmanager what is still firing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: read-prometheus
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: ["http:monitoring-kube-prometheus-prometheus:9090"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: read-alerts
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: ["http:monitoring-kube-prometheus-alertmanager:9093"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: investigator-reads-prometheus
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: investigator
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: read-prometheus
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: investigator-reads-alerts
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: investigator
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: read-alerts
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: worker-reads-prometheus
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: worker
+    namespace: sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: read-prometheus
+---
+# A token for each account, kept until this Secret is deleted, which revokes it. On EKS nothing would be
+# stored: an access entry would put the workers' AWS role in a read-only group in B (not tested here).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: investigator-token
+  namespace: sre
+  annotations:
+    kubernetes.io/service-account.name: investigator
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: worker-token
+  namespace: sre
+  annotations:
+    kubernetes.io/service-account.name: worker
+type: kubernetes.io/service-account-token

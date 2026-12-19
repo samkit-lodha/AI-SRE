@@ -235,8 +235,10 @@ def test_the_faults_can_go_to_any_three_copies_in_a_row():
 
 def test_an_open_incident_about_a_copy_holds_the_test_back():
     keys = ["shop/shop-01", "HighErrorRate/shop/shop-02", "shop/shop-04", "shop/shop", "other/shop-03"]
-    connection = SimpleNamespace(execute=lambda sql: [(k,) for k in keys])
-    assert open_about(connection, PLAN) == ["HighErrorRate/shop/shop-02", "shop/shop-01"]
+    asked = []
+    connection = SimpleNamespace(execute=lambda sql, values: asked.append(values) or [(k,) for k in keys])
+    assert open_about(connection, PLAN, "ai-sre") == ["HighErrorRate/shop/shop-02", "shop/shop-01"]
+    assert asked == [("ai-sre",)]  # only the cluster under test's incidents
 
 
 TOOK_OVER = "the other copy of the agent took over within 30 s"

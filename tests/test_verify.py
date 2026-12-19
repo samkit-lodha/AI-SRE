@@ -299,8 +299,11 @@ def test_after_5_minutes_a_person_takes_over_with_an_undo_command(connection, ca
 
     cli.show_handed_over(connection)
     out = capsys.readouterr().out
-    assert f"NEEDS A PERSON. Investigation {investigation}: HighErrorRate still fires after a fix." in out
-    assert "If you decide to undo it: kubectl rollout undo" in out
+    assert (
+        f"NEEDS A PERSON. Investigation {investigation}, in cluster ai-sre:"
+        " HighErrorRate still fires after a fix." in out
+    )
+    assert "If you decide to undo it, in cluster ai-sre: kubectl rollout undo" in out
     connection.execute("UPDATE incidents SET resolved_at = now()")  # the alert cleared later
     assert store.handed_over(connection) == []
 
@@ -315,8 +318,16 @@ def test_a_symptom_gone_only_just_before_the_end_is_not_enough(connection):
 
 def test_verify_once_watches_a_new_fix_and_records_what_it_saw(connection, cluster, capsys):
     investigation = applied(connection)
-    assert verify.verify_once(connection, cluster.sources())
-    assert not verify.verify_once(connection, cluster.sources())  # the next check isn't due yet
+    asked, dropped = [], []
+
+    def get(name):
+        asked.append(name)
+        return SimpleNamespace(sources=lambda namespace: cluster.sources())
+
+    connections = SimpleNamespace(get=get, drop=dropped.append)
+    assert verify.verify_once(connection, connections, "shop")
+    assert not verify.verify_once(connection, connections, "shop")  # the next check isn't due yet
+    assert (asked, dropped) == (["ai-sre"], [])  # read in the fix's own cluster, which answered
     [[check]] = connection.execute("SELECT checks FROM verifications").fetchone()
     assert check["clear"] is True and check["seen"][-1] == "serving 20.0 requests per second"
 

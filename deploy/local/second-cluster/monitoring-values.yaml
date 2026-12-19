@@ -1,0 +1,66 @@
+# Values for the kube-prometheus-stack chart in cluster B (docs/scale.md, step 10): as in cluster A
+# (deploy/local/monitoring-values.yaml), but smaller, and with B's alerts sent to the central service
+# in cluster A, with B's own token.
+
+defaultRules:
+  create: false
+
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false
+# Nothing in B's alert rules reads the node's own numbers, and nobody looks at B's dashboards.
+nodeExporter:
+  enabled: false
+grafana:
+  enabled: false
+
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 1d
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+
+alertmanager:
+  alertmanagerSpec:
+    # Mounted at /etc/alertmanager/secrets/sre-webhook: B's own token, which tells the central service
+    # the alerts are B's. `make second-cluster` creates it.
+    secrets: [sre-webhook]
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 4h
+      routes:
+        - matchers: ['namespace = "shop"']
+          receiver: sre-agent
+    receivers:
+      - name: "null"
+      # The central service, in cluster A. Its webhook is on A's node, port 30080, which only the
+      # clusters' own Docker network can reach (deploy/local/second-cluster/webhook-port.yaml).
+      - name: sre-agent
+        webhook_configs:
+          - url: http://ai-sre-control-plane:30080/alerts
+            send_resolved: true
+            http_config:
+              authorization:
+                type: Bearer
+                credentials_file: /etc/alertmanager/secrets/sre-webhook/token

@@ -250,7 +250,7 @@ def test_alerts_about_the_agent_go_to_people_never_to_the_agent():
     found = rules()
     assert {r["alert"] for r in found} == {
         "AgentWorkWaiting", "AgentNoWorker", "AgentModelThrottled", "AgentRelayBehind", "AgentFixerDown",
-        "AgentNotReporting",
+        "AgentFixWaiting", "AgentNotReporting",
     }  # fmt: skip
     for rule in found:
         assert rule["labels"]["namespace"] == "sre", rule["alert"]

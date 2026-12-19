@@ -38,6 +38,6 @@ def connection(settings):
         connection.autocommit = True
         connection.execute(
             "TRUNCATE incidents, alerts, investigations, tool_calls, approvals, pauses, fixes, verifications,"
-            " memories, decisions, checkpoints, checkpoint_blobs, checkpoint_writes"
+            " memories, decisions, clusters, checkpoints, checkpoint_blobs, checkpoint_writes"
         )
         yield connection

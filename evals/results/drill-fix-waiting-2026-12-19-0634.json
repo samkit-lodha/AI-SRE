@@ -1,0 +1,51 @@
+{
+  "kind": "drill",
+  "drill": "fix-waiting",
+  "about": "The fixer isn't running, and a fix approved meanwhile waits for it.",
+  "cluster": "kind-ai-sre",
+  "started": "2026-12-19 06:34:50.258303+00:00",
+  "faults": {
+    "stopped": "2026-12-19 06:34:50.327607+00:00",
+    "approved": "2026-12-19 06:34:55.469098+00:00"
+  },
+  "restored": "2026-12-19 06:38:26.039396+00:00",
+  "finished": "2026-12-19 06:38:51.486380+00:00",
+  "alerts": {
+    "AgentFixerDown": {
+      "summary": "The fixer isn't running, so approved fixes wait",
+      "fault_at": "2026-12-19 06:34:50.327607+00:00",
+      "condition_from": "2026-12-19 06:34:50.327607+00:00",
+      "active_at": "2026-12-19 06:34:58.907256+00:00",
+      "fired_at": "2026-12-19 06:37:08.919729+00:00",
+      "resolved_at": "2026-12-19 06:38:38.928954+00:00",
+      "seconds_after_fault": 138.6,
+      "seconds_after_condition": 138.6,
+      "seconds_to_clear": 12.9
+    },
+    "AgentFixWaiting": {
+      "summary": "An approved fix in ai-sre has waited 3m 8s for that cluster's fixer",
+      "fault_at": "2026-12-19 06:34:55.469098+00:00",
+      "condition_from": "2026-12-19 06:36:55.469098+00:00",
+      "active_at": "2026-12-19 06:37:08.907256+00:00",
+      "fired_at": "2026-12-19 06:38:18.928470+00:00",
+      "resolved_at": "2026-12-19 06:38:48.935528+00:00",
+      "seconds_after_fault": 203.5,
+      "seconds_after_condition": 83.5,
+      "seconds_to_clear": 22.9
+    }
+  },
+  "also_fired": [],
+  "incidents_about_agent": [],
+  "drill_investigations": {
+    "fix_refused": 1
+  },
+  "turned_away_by_stand_in": null,
+  "errors_putting_back": [],
+  "targets": {
+    "AgentFixerDown reached people within 5 minutes of its condition": true,
+    "AgentFixerDown cleared once things were put back": true,
+    "AgentFixWaiting reached people within 5 minutes of its condition": true,
+    "AgentFixWaiting cleared once things were put back": true,
+    "no alert about the agent became an incident": true
+  }
+}

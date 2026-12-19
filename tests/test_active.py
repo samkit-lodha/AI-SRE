@@ -113,23 +113,27 @@ def test_connections_are_named_after_their_pod_and_part_and_kept_alive(settings)
 
 
 def run_housekeeping(settings, monkeypatch, done: list, stopping):
-    monkeypatch.setattr(server, "housekeeping", lambda connection, settings: done.append(1))
+    monkeypatch.setattr(server, "housekeeping", lambda connection, settings, connections: done.append(1))
     server.keep_house(settings, stopping)
 
 
 def run_decisions(settings, monkeypatch, done: list, stopping):
-    monkeypatch.setattr(decisions, "handle_decisions", lambda connection, custom: done.append(1) or 0)
-    monkeypatch.setattr(decisions, "post_proposals", lambda connection, custom: None)
-    monkeypatch.setattr(decisions, "tidy", lambda custom: 0)
+    monkeypatch.setattr(
+        decisions, "serve_cluster", lambda connection, custom, cluster, tidy_now: done.append(cluster) or 0
+    )
     monkeypatch.setattr(decisions, "POLL_SECONDS", 0.05)
-    decisions.watch(settings, stopping, kube=SimpleNamespace(custom=None))
+    connections = SimpleNamespace(
+        get=lambda name: SimpleNamespace(kube=SimpleNamespace(custom=None)), drop=lambda name: None
+    )
+    decisions.watch(settings, stopping, connections)
 
 
 def run_verifier(settings, monkeypatch, done: list, stopping):
-    monkeypatch.setattr(verify, "open_sources", lambda settings: None)
-    monkeypatch.setattr(verify, "verify_once", lambda connection, sources: bool(done.append(1)))
+    monkeypatch.setattr(
+        verify, "verify_once", lambda connection, connections, namespace: bool(done.append(1))
+    )
     monkeypatch.setattr(verify, "POLL_SECONDS", 0.05)
-    verify.watch(settings, stopping)
+    verify.watch(settings, stopping, connections=SimpleNamespace())
 
 
 @pytest.mark.parametrize(

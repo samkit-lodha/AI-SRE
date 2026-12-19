@@ -59,9 +59,10 @@ The same programs run in two places: on **EKS in AWS**, created for a working se
 > **Changing in Phase 4.** This section shows the end of Phase 3, and is redrawn at the end of Phase 4. Since then, on the `phase-4` branch:
 > - the worker runs in pods of its own (`sre-worker`), as many as KEDA decides (steps 3 and 5);
 > - an incident is one service (step 7);
-> - the agent's pod runs as two copies (step 8). The webhook works in both. The decisions thread, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes (decision 43).
+> - the agent's pod runs as two copies (step 8). The webhook works in both. The decisions thread, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes (decision 43);
+> - one central agent looks after more than one cluster (step 10, decision 45). Each cluster has its own webhook token, team and hourly cap, and every record says which cluster it is about. The agent reads each other cluster with that cluster's read-only tokens, and posts its proposals there. **The fixer no longer touches the database:** in every cluster, its own fixer reads the Proposal and the person's Decision from the cluster, and writes what it did as a Fix object, which the agent copies into the `fixes` table. A decision counts only in its own cluster, pauses are per cluster, memories are per team, and the worker takes critical alerts first, then the team with the fewest investigations running.
 >
-> See [Handling alert storms](scale.md), sections 16 to 22.
+> See [Handling alert storms](scale.md), sections 16 to 24.
 
 ### On AWS
 

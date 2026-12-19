@@ -61,6 +61,17 @@ spec:
             # incidents, and the workers investigate whatever incident they are given.
             - name: SRE_GROUP_BY_SERVICE
               value: "true"
+            # This cluster, and the team that runs it. The agent lists it when it starts, with the token
+            # above; other clusters are added with `sre add-cluster` (docs/scale.md, step 10).
+            - name: SRE_CLUSTER
+              value: ai-sre
+            - name: SRE_TEAM
+              value: payments
+          volumeMounts:
+            # How the agent reaches other clusters, if any: a read-only account's token in each.
+            - name: clusters
+              mountPath: /etc/sre/clusters
+              readOnly: true
           ports:
             - name: http
               containerPort: 8000
@@ -86,6 +97,12 @@ spec:
               memory: 192Mi
             limits:
               memory: 512Mi
+      volumes:
+        # Made by `make second-cluster`. Without it, the agent works for its own cluster only.
+        - name: clusters
+          secret:
+            secretName: sre-clusters-investigator
+            optional: true
 ---
 # Emptying nodes for an upgrade may take one copy of the agent away at a time, and the next only once a
 # replacement is running, so at least one copy always runs.

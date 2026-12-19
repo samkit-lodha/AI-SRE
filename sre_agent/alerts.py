@@ -7,6 +7,8 @@ import httpx
 
 # Labels that describe how the alert was collected rather than what is wrong.
 _COLLECTION_LABELS = {"endpoint", "instance", "job", "prometheus", "service", "uid"}
+# The cluster there was before step 10 (docs/scale.md). Records from before it name this one.
+FIRST_CLUSTER = "ai-sre"
 
 
 def service_from(labels: dict[str, str]) -> str:
@@ -20,6 +22,8 @@ class Alert:
     labels: dict[str, str]
     annotations: dict[str, str]
     started_at: datetime
+    # Where it came from, as the token its Alertmanager sent says: never from its own labels.
+    cluster: str = FIRST_CLUSTER
 
     @property
     def name(self) -> str:
@@ -53,18 +57,23 @@ class Alert:
         }
 
 
-def parse(payload: dict) -> Alert:
+def parse(payload: dict, cluster: str = FIRST_CLUSTER) -> Alert:
     return Alert(
         fingerprint=payload["fingerprint"],
         labels=payload["labels"],
         annotations=payload.get("annotations", {}),
         started_at=datetime.fromisoformat(payload["startsAt"]),
+        cluster=cluster,
     )
 
 
-def firing(alertmanager_url: str, namespace: str) -> list[Alert]:
-    response = httpx.get(
-        f"{alertmanager_url}/api/v2/alerts", params={"filter": f'namespace="{namespace}"'}, timeout=10
-    )
+def firing(alertmanager: httpx.Client | str, namespace: str, cluster: str = FIRST_CLUSTER) -> list[Alert]:
+    """The alerts in `namespace` that a cluster's Alertmanager reports now. Given a client, for another
+    cluster's Alertmanager reached through that cluster's API, or the address of one."""
+    query = {"params": {"filter": f'namespace="{namespace}"'}, "timeout": 10}
+    if isinstance(alertmanager, str):
+        response = httpx.get(f"{alertmanager}/api/v2/alerts", **query)
+    else:
+        response = alertmanager.get("/api/v2/alerts", **query)
     response.raise_for_status()
-    return [parse(payload) for payload in response.json()]
+    return [parse(payload, cluster) for payload in response.json()]

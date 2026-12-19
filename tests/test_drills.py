@@ -47,7 +47,13 @@ def test_the_waits_match_the_rules():
     assert found["AgentWorkWaiting"]["expr"].strip().endswith("> 300")
     assert found["AgentRelayBehind"]["expr"].strip().endswith("> 60")
     assert found["AgentModelThrottled"]["for"] == "5m"
-    assert drills.WAITS == {"AgentWorkWaiting": 300, "AgentRelayBehind": 60, "AgentModelThrottled": 300}
+    assert found["AgentFixWaiting"]["expr"].strip().endswith("> 120")
+    assert drills.WAITS == {
+        "AgentWorkWaiting": 300,
+        "AgentRelayBehind": 60,
+        "AgentModelThrottled": 300,
+        "AgentFixWaiting": 120,
+    }
 
 
 def test_arrivals_takes_the_first_firing_and_the_resolved_after_it():

@@ -58,6 +58,17 @@ spec:
           annotations:
             summary: "The fixer isn't running, so approved fixes wait"
 
+        # Each cluster's fixer works from its own cluster (docs/scale.md, step 10). This one notices any of
+        # them not working, wherever it runs: the agent counts the approved fixes it has no result for.
+        - alert: AgentFixWaiting
+          expr: max by (cluster) (sre_oldest_approved_fix_seconds) > 120
+          for: 1m
+          labels:
+            severity: warning
+            namespace: sre
+          annotations:
+            summary: "An approved fix in {{ $labels.cluster }} has waited {{ $value | humanizeDuration }} for that cluster's fixer"
+
         # The others depend on the agent's numbers, so without them they would stay silent.
         - alert: AgentNotReporting
           expr: absent(up{namespace="sre", job="sre-agent"} == 1)

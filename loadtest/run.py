@@ -13,6 +13,12 @@ firing and clears the rest, so an alert sent straight to the agent would be clea
 Locally this needs `make connect`. On EKS, as for the test suite: SRE_KUBE_CONTEXT=eks-ai-sre, with
 `make aws-connect` running and `source .eks/env` (docs/aws.md).
 
+With two clusters (docs/scale.md, step 10), a burst can also send one critical alert from the other
+cluster, which must start within 30 s however many of this cluster's alerts wait:
+    --other-cluster ai-sre-2     through that cluster's Alertmanager, at --other-alertmanager
+                                 (http://localhost:29093, from `make connect-b`), --other-alert-at
+                                 seconds into the burst (10)
+
 A burst can also stop a worker while it runs an investigation, to show that nothing is lost:
     --crash-worker-at 30    kill it at once, as a crash would (kind only)
     --stop-worker-at 50     ask it to stop, as Kubernetes does when it scales down or replaces a pod
@@ -22,6 +28,8 @@ A burst can also stop a worker while it runs an investigation, to show that noth
     uv run loadtest panels  check that every query of the dashboard has data
     uv run loadtest faults  break three copies at once, each in its own way, and follow each one to a
                             verified fix (real_faults.py)
+    uv run loadtest approvals  with two clusters, check that someone allowed to approve only in one
+                            can't approve the other's fix (approvals.py)
 """
 
 import argparse
@@ -222,7 +230,7 @@ ROWS = (
     " v.id AS investigation, v.status, v.worker, v.created_at, v.started_at, v.finished_at, v.error,"
     " v.model, v.model_requests, v.throttled_requests, v.input_tokens, v.output_tokens, v.embedding_tokens"
     " FROM incidents i LEFT JOIN investigations v ON v.incident_id = i.id AND v.triggered_by = 'alert'"
-    " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY i.id, v.id"
+    " WHERE i.id > %s AND i.key = ANY(%s) AND i.cluster = %s ORDER BY i.id, v.id"
 )
 
 
@@ -230,20 +238,21 @@ ROWS = (
 ARRIVED = (
     "SELECT a.incident_id AS incident, a.labels, a.received_at"
     " FROM alerts a JOIN incidents i ON i.id = a.incident_id"
-    " WHERE i.id > %s AND i.key = ANY(%s) ORDER BY a.id"
+    " WHERE i.id > %s AND i.key = ANY(%s) AND i.cluster = %s ORDER BY a.id"
 )
 
 
-def read(connection, after_incident: int, keys: list[str]) -> list[dict]:
-    """The incidents with these keys, one row for each of their investigations."""
+def read(connection, after_incident: int, keys: list[str], cluster: str) -> list[dict]:
+    """The cluster's incidents with these keys, one row for each of their investigations. Another
+    cluster's incidents may have the same keys."""
     with connection.cursor(row_factory=dict_row) as cursor:
-        return cursor.execute(ROWS, (after_incident, keys)).fetchall()
+        return cursor.execute(ROWS, (after_incident, keys, cluster)).fetchall()
 
 
-def read_arrived(connection, after_incident: int, keys: list[str]) -> list[dict]:
+def read_arrived(connection, after_incident: int, keys: list[str], cluster: str) -> list[dict]:
     """The alerts in those incidents, each named by its own problem, as the burst planned it."""
     with connection.cursor(row_factory=dict_row) as cursor:
-        found = cursor.execute(ARRIVED, (after_incident, keys)).fetchall()
+        found = cursor.execute(ARRIVED, (after_incident, keys, cluster)).fetchall()
     return [
         {
             "key": f"{a['labels']['alertname']}/{a['labels']['namespace']}/{service_from(a['labels'])}",
@@ -913,6 +922,87 @@ def described(done: dict) -> str:
     return f"{done['kind']}: {done['worker']}, busy with investigation {done['investigation']}"
 
 
+# One critical alert from another cluster during the burst. It must start this soon after it reaches the
+# agent (docs/scale.md, section 6, Part 3), however many of this cluster's alerts wait.
+OTHER_WITHIN = 30
+OTHER_COPY = "shop-01"
+
+
+class OtherCluster:
+    """Sends one critical alert through another cluster's Alertmanager, as a fault there would, and finds
+    what the agent made of it."""
+
+    def __init__(self, name: str, alertmanager: str, at: float, fire: timedelta):
+        self.name, self.alertmanager, self.at, self.fire = name, alertmanager, at, fire
+        self.labels = {
+            "alertname": "HighErrorRate",
+            "namespace": "shop",
+            "service": OTHER_COPY,
+            "severity": "critical",
+            "prometheus": PROMETHEUS_NAME,
+        }
+        self.annotations = {"summary": f"{OTHER_COPY} is failing 30% of requests"}
+        self.sent: datetime | None = None
+        self.error: Exception | None = None
+
+    def check(self) -> None:
+        try:
+            httpx.get(f"{self.alertmanager}/api/v2/status", timeout=10).raise_for_status()
+        except httpx.HTTPError as error:
+            sys.exit(
+                f"{self.name}'s Alertmanager can't be reached at {self.alertmanager}:"
+                f" run `make connect-b`. {error}"
+            )
+
+    def _post(self, ends: datetime) -> None:
+        body = [
+            {
+                "labels": self.labels,
+                "annotations": self.annotations,
+                "startsAt": self.sent.isoformat(),
+                "endsAt": ends.isoformat(),
+            }
+        ]
+        httpx.post(f"{self.alertmanager}/api/v2/alerts", json=body, timeout=10).raise_for_status()
+
+    def start(self) -> None:
+        def send() -> None:
+            try:
+                self.sent = now()
+                self._post(self.sent + self.fire)
+            except Exception as error:  # reported with the results
+                self.error = error
+
+        self.timer = threading.Timer(self.at, send)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def end(self) -> None:
+        self.timer.cancel()
+        if self.sent is not None:
+            self._post(now() - ENDED_AGO)
+
+    def outcome(self, connection, after_incident: int) -> dict:
+        with connection.cursor(row_factory=dict_row) as cursor:
+            row = cursor.execute(
+                "SELECT i.id AS incident, i.received_at, v.id AS investigation, v.status, v.started_at"
+                " FROM incidents i LEFT JOIN investigations v"
+                "   ON v.incident_id = i.id AND v.triggered_by = 'alert'"
+                " WHERE i.cluster = %s AND i.id > %s AND i.labels ->> 'service' = %s"
+                " ORDER BY i.id, v.id LIMIT 1",
+                (self.name, after_incident, OTHER_COPY),
+            ).fetchone()
+        row = row or {}
+        return {
+            "cluster": self.name,
+            "sent_at": self.sent,
+            "error": None if self.error is None else str(self.error),
+            **row,
+            "seconds_to_start": seconds(row.get("started_at"), row.get("received_at")),
+            "seconds_from_sent": seconds(row.get("started_at"), self.sent),
+        }
+
+
 def burst(args: argparse.Namespace) -> None:
     settings = Settings()
     fire = timedelta(minutes=args.fire_minutes)
@@ -952,6 +1042,11 @@ def burst(args: argparse.Namespace) -> None:
             "scaling": scaled,
         },
     }
+    other = None
+    if args.other_cluster:
+        other = OtherCluster(args.other_cluster, args.other_alertmanager, args.other_alert_at, fire)
+        other.check()
+        report["plan"]["other_cluster"] = {"cluster": other.name, "alert_at": other.at, "copy": OTHER_COPY}
     connection = db.connect(settings)
     try:
         connection.autocommit = True
@@ -969,6 +1064,8 @@ def burst(args: argparse.Namespace) -> None:
         )
         sender = Sender(settings, planned, fire)
         sender.start()
+        if other:
+            other.start()
         timeline, shown = [], 0.0
         due = {
             kind: at
@@ -993,8 +1090,8 @@ def burst(args: argparse.Namespace) -> None:
                     raise psycopg.OperationalError("the database is away")
                 for stopped in (d for d in disruptions if d["kind"] == "database"):
                     database_back(connection, stopped)
-                rows = read(connection, after, incident_keys)
-                arrived = read_arrived(connection, after, incident_keys)
+                rows = read(connection, after, incident_keys, settings.cluster)
+                arrived = read_arrived(connection, after, incident_keys, settings.cluster)
             except psycopg.OperationalError:
                 if connection is not None:
                     connection.close()
@@ -1051,6 +1148,8 @@ def burst(args: argparse.Namespace) -> None:
         sender.join()
         sent = sender.sent
         end(settings, planned, sent)
+        if other:
+            other.end()
         if sender.error:
             raise sender.error
         if scaled and not unfinished(rows, keys, arrived):
@@ -1073,6 +1172,13 @@ def burst(args: argparse.Namespace) -> None:
         summary["webhook_notifications"] = (
             later - notified if later is not None and notified is not None else None
         )
+        if other:
+            connection = reconnect(settings, connection)
+            summary["other_cluster"] = found = other.outcome(connection, after)
+            took = found["seconds_to_start"]
+            summary["targets"][
+                f"a critical alert from {other.name} started within {OTHER_WITHIN} s of reaching the agent"
+            ] = took is not None and took <= OTHER_WITHIN
         report |= {
             "finished": now(),
             # The models the investigations used, as the workers recorded them: not this machine's setting.
@@ -1169,6 +1275,22 @@ def main() -> None:
         help="stop the database once an investigation runs, and start it again (step 8)",
     )
     sent.add_argument(
+        "--other-cluster", metavar="NAME", help="also send one critical alert from this cluster"
+    )
+    sent.add_argument(
+        "--other-alertmanager",
+        default="http://localhost:29093",
+        metavar="URL",
+        help="with --other-cluster: its Alertmanager, as `make connect-b` forwards it",
+    )
+    sent.add_argument(
+        "--other-alert-at",
+        type=float,
+        default=10,
+        metavar="SECONDS",
+        help="with --other-cluster: when to send its alert",
+    )
+    sent.add_argument(
         "--database-down-seconds",
         type=float,
         default=60,
@@ -1177,10 +1299,11 @@ def main() -> None:
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")
     gone.set_defaults(run=clean)
-    from loadtest import drills, real_faults  # here, as both use this module
+    from loadtest import approvals, drills, real_faults  # here, as they use this module
 
     drills.add_commands(commands)
     real_faults.add_commands(commands)
+    approvals.add_commands(commands)
     args = parser.parse_args()
     args.run(args)
 

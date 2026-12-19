@@ -96,6 +96,19 @@ def render(connection: Connection, settings: Settings) -> str:
     decisions_waiting = connection.execute(
         "SELECT count(*) FROM approvals WHERE decision IS NOT NULL AND resumed_at IS NULL"
     ).fetchone()[0]
+    # Each cluster's fixer works from its own cluster (step 10), so the agent learns what it did only once
+    # it reads the fixer's record back. A fix waiting long means that cluster's fixer isn't working.
+    # Every cluster listed, and this one even before it is.
+    fixes_waiting = connection.execute(
+        "SELECT c.name, coalesce(extract(epoch FROM now() - min(a.decided_at)), 0)"
+        " FROM (SELECT name FROM clusters UNION SELECT %s) c"
+        " LEFT JOIN incidents i ON i.cluster = c.name"
+        " LEFT JOIN investigations v ON v.incident_id = i.id"
+        " LEFT JOIN approvals a ON a.investigation_id = v.id AND a.decision = 'approved'"
+        "   AND NOT EXISTS (SELECT 1 FROM fixes f WHERE f.investigation_id = a.investigation_id)"
+        " GROUP BY c.name ORDER BY c.name",
+        (settings.cluster,),
+    ).fetchall()
     # By model, as each is costed at its own prices.
     by_model = connection.execute(
         "SELECT model, coalesce(sum(model_requests), 0), coalesce(sum(throttled_requests), 0),"
@@ -155,6 +168,13 @@ def render(connection: Connection, settings: Settings) -> str:
             "gauge",
             "People's decisions on proposed fixes that no worker has carried on yet",
             ("", decisions_waiting),
+        ),
+        *_metric(
+            "sre_oldest_approved_fix_seconds",
+            "gauge",
+            "How long the oldest approved fix in each cluster has waited for that cluster's fixer to record"
+            " what it did. 0 if none. A fixer handles one within seconds",
+            *((f'{{cluster="{name}"}}', f"{float(seconds):.1f}") for name, seconds in fixes_waiting),
         ),
         *_metric(
             "sre_investigations_finished_total",

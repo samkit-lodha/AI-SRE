@@ -16,7 +16,7 @@ class Kube:
     custom: client.CustomObjectsApi
 
 
-def _clients(api: client.ApiClient) -> Kube:
+def from_api(api: client.ApiClient) -> Kube:
     return Kube(
         client.CoreV1Api(api),
         client.AppsV1Api(api),
@@ -36,7 +36,7 @@ def connect(settings: Settings, account: str | None = None) -> Kube:
     else:
         api = config.new_client_from_config(context=settings.kube_context)
         api.set_default_header("Impersonate-User", account or settings.service_account)
-    return _clients(api)
+    return from_api(api)
 
 
 def as_person(settings: Settings, user: str | None = None, group: str | None = None) -> Kube:
@@ -48,7 +48,7 @@ def as_person(settings: Settings, user: str | None = None, group: str | None = N
         api.set_default_header("Impersonate-User", user)
     if group:
         api.set_default_header("Impersonate-Group", group)
-    return _clients(api)
+    return from_api(api)
 
 
 def whoami(kube: Kube) -> str:

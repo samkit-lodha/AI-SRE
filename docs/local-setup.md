@@ -274,9 +274,78 @@ kubectl --context kind-ai-sre -n sre set env deployment/sre-worker SRE_MODEL_ID-
 
 Each investigation records the model it used, and every cost is worked out at that model's prices, from `TOKEN_PRICES` in `sre_agent/settings.py`, whatever this machine's settings say. A model not in that table needs `SRE_INPUT_PRICE` and `SRE_OUTPUT_PRICE` set too, in dollars per million tokens, or the worker won't start. The report lists the models used under `"models"`.
 
+## A second cluster
+
+Since Phase 4, step 10, the agent can look after more than one cluster. `make second-cluster` makes a second kind cluster on the Mac, `ai-sre-2`, as if another team, *search*, ran it. Its alerts go to the agent in `ai-sre`, which investigates them with read-only access, and its own fixer applies the fixes its own approvers approve. How it works, and what was measured, is in [Handling alert storms](scale.md#24-step-10-two-clusters-on-the-mac).
+
+```mermaid
+flowchart LR
+    subgraph A["Cluster ai-sre: team payments, and the central service"]
+        agent["sre-agent and sre-worker"]
+        db[("Postgres")]
+        fixA["sre-fixer of ai-sre"]
+        shopA["shop ..."]
+    end
+    subgraph B["Cluster ai-sre-2: team search"]
+        amB["Alertmanager"]
+        fixB["sre-fixer of ai-sre-2"]
+        shopB["shop, shop-01, shop-02"]
+        objB["Proposals, Decisions, Fixes"]
+    end
+    amB -->|"alerts, with B's own token"| agent
+    agent -->|"reads, with B's read-only tokens"| shopB
+    agent -->|"posts proposals"| objB
+    fixB -->|"reads approvals, applies"| objB
+    fixB --> shopB
+    agent --- db
+    fixA --> shopA
+```
+
+**It needs more memory.** Run it on a Colima machine with 10 GiB (`make up` makes one that size; an older one needs `colima stop`, then `colima start --memory 10`). Two kind nodes on one Docker machine can also run out of file watchers: if the second node never finishes starting, run this, then `make second-cluster` again. It lasts until Colima restarts.
+
+```sh
+colima ssh -- sudo sysctl -w fs.inotify.max_user_instances=512
+```
+
+With `make connect` running:
+
+```sh
+make second-cluster     # about 10 minutes the first time; safe to run again
+make connect-b          # in another terminal: B's Prometheus on 29090, its Alertmanager on 29093
+uv run sre clusters     # the clusters the agent looks after, their teams and hourly caps
+```
+
+`make second-cluster` makes B's own webhook token, gives it to B's Alertmanager and keeps only its SHA-256 in the agent's database (`sre add-cluster`). It also copies B's address, certificate and the tokens of B's two read-only accounts into two Secrets in `ai-sre`, one for the agent's pods and one for the workers', and restarts them. No token is printed.
+
+**Deciding on B's fixes.** A decision counts only in the cluster it is made in, so point the commands at B's kubectl context:
+
+```sh
+SRE_KUBE_CONTEXT=kind-ai-sre-2 uv run sre pending
+SRE_KUBE_CONTEXT=kind-ai-sre-2 uv run sre approve 42
+SRE_KUBE_CONTEXT=kind-ai-sre-2 uv run sre pause "search's release freeze"   # pauses B's fixes only
+```
+
+An approval of B's fix made in `ai-sre` is refused by the agent, even from someone allowed to approve there, and the refusal says which cluster to decide in. `sre pause` pauses only the cluster it is run in, and `sre forget` forgets a memory only for that cluster's team. "NEEDS A PERSON" in `sre pending` lists every cluster's fixes that didn't work, each with the cluster to act in.
+
+**Checks you can run:**
+
+```sh
+uv run loadtest approvals                    # an approver in ai-sre only can't approve ai-sre-2's fix; free
+uv run loadtest burst --other-cluster ai-sre-2   # A's burst, with a critical alert from B 10 s in
+uv run loadtest drill fix-waiting            # an approved fix nobody applies sets off AgentFixWaiting; free
+SRE_KUBE_CONTEXT=kind-ai-sre-2 SRE_CLUSTER=ai-sre-2 \
+  SRE_PROMETHEUS_URL=http://localhost:29090 SRE_ALERTMANAGER_URL=http://localhost:29093 \
+  uv run evals bad-deploy misleading-memory --runs 1 --plant-in ai-sre   # B's faults, with A's memory planted
+```
+
+To see what each cluster's accounts may do, use `kubectl auth can-i --list` in either cluster, for example `--as=system:serviceaccount:sre:investigator` in `ai-sre-2`.
+
+`make second-cluster-down` deletes cluster B, the two Secrets and the webhook port. B stays listed in `sre clusters`, with its records.
+
 ## Stop
 
 ```sh
-make down     # delete the cluster
-colima stop   # stop the container runtime and free its memory
+make second-cluster-down   # if you made cluster B
+make down                  # delete the cluster
+colima stop                # stop the container runtime and free its memory
 ```

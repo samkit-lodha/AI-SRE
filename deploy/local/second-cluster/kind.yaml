@@ -1,0 +1,12 @@
+# Cluster B of docs/scale.md, step 10: a second cluster, run by another team, whose alerts the central
+# service in cluster A (ai-sre) investigates. `make second-cluster` creates it.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ai-sre-2
+nodes:
+  - role: control-plane
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    serializeImagePulls: false
+    maxParallelImagePulls: 5

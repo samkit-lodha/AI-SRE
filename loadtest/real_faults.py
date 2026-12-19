@@ -30,6 +30,7 @@ from psycopg.rows import dict_row
 
 from evals.cases import CASES
 from evals.run import (
+    FIXES,
     QUIET,
     Changes,
     about,
@@ -107,10 +108,15 @@ def firing_about(services) -> list[str]:
     return sorted(found)
 
 
-def open_about(connection, services) -> list[str]:
+def open_about(connection, services, cluster: str) -> list[str]:
     """The keys of the open incidents about these services in `shop`, grouped by service or not. The
     agent closes an incident within a minute of its last alert clearing."""
-    keys = [k for (k,) in connection.execute("SELECT key FROM incidents WHERE resolved_at IS NULL")]
+    keys = [
+        k
+        for (k,) in connection.execute(
+            "SELECT key FROM incidents WHERE resolved_at IS NULL AND cluster = %s", (cluster,)
+        )
+    ]
     return sorted(k for k in keys if k.split("/")[-2] == "shop" and k.rsplit("/", 1)[-1] in services)
 
 
@@ -119,11 +125,11 @@ def check_ready(connection, settings: Settings, plan: dict[str, str]) -> None:
     is older than the 30 minutes the agent looks back, so an earlier fault and its fix aren't in view."""
     if missing := sorted(set(plan) - set(copies.existing())):
         sys.exit(f"Missing copies: {', '.join(missing)}. Run `uv run loadtest setup` first.")
-    if pause := store.current_pause(connection):
-        sys.exit(f"Fixes are paused by {pause.by}: {pause.reason}. Run `sre unpause` first.")
+    if pause := store.current_pause(connection, settings.cluster):
+        sys.exit(f"Fixes in {settings.cluster} are paused by {pause.by}: {pause.reason}. Run `sre unpause`.")
     if firing := firing_about(plan):
         sys.exit(f"Alerts about the copies are firing: {', '.join(firing)}. Wait until they clear.")
-    if still_open := open_about(connection, plan):
+    if still_open := open_about(connection, plan, settings.cluster):
         # Grouped by service, a fault's alert would join such an incident instead of opening its own.
         sys.exit(f"Incidents about the copies are still open: {', '.join(still_open)}. Wait a minute.")
     if busy := connection.execute(
@@ -247,7 +253,10 @@ def follow(
     base = {"copy": copy, "case": fault, "fault": fault, "alert": case.alert}
     with db.connect(settings) as connection:
         connection.autocommit = True
-        found = poll(lambda: own(investigations_since(connection, newest), copy, case.alert), ANSWER_WITHIN)
+        found = poll(
+            lambda: own(investigations_since(connection, newest, settings.cluster), copy, case.alert),
+            ANSWER_WITHIN,
+        )
         if found is None:
             say(copy, f"no answer about {case.alert} within {ANSWER_WITHIN // 60} min")
             return base | unanswered(case)
@@ -259,7 +268,11 @@ def follow(
         if decide_after and found["status"] == "awaiting_approval":
             say(copy, f"waiting {decide_after:.0f} s before deciding, as a person would")
             threading.Event().wait(decide_after)
-            [found] = [r for r in investigations_since(connection, newest) if r["id"] == found["id"]]
+            [found] = [
+                r
+                for r in investigations_since(connection, newest, settings.cluster)
+                if r["id"] == found["id"]
+            ]
             say(copy, f"its incident's alerts now: {', '.join(sorted(found['alert_names']))}")
         if stop is not None and found["status"] == "awaiting_approval":
             stop.before_deciding(connection, copy, found["id"])
@@ -267,7 +280,9 @@ def follow(
         if decided["decision"]:
             why = decided["decision_reason"]
             say(copy, f"{decided['decision']}{': ' + why if why else ''}")
-        [found] = [r for r in investigations_since(connection, newest) if r["id"] == found["id"]]
+        [found] = [
+            r for r in investigations_since(connection, newest, settings.cluster) if r["id"] == found["id"]
+        ]
         result = (
             base
             | graded(case, found, connection, settings)
@@ -448,13 +463,13 @@ def real_faults(args: argparse.Namespace) -> None:
         def about_the_copies() -> list[dict]:
             return [
                 r
-                for r in investigations_since(connection, newest)
+                for r in investigations_since(connection, newest, settings.cluster)
                 if r["incident_key"].rsplit("/", 1)[-1] in plan
             ]
 
         wait_until(lambda: all(r["status"] not in NOT_YET for r in about_the_copies()), KNOCK_ON_WITHIN)
         rows = about_the_copies()
-        others = len(investigations_since(connection, newest)) - len(rows)
+        others = len(investigations_since(connection, newest, settings.cluster)) - len(rows)
         for result in ordered:
             # Every kind of alert that joined the copy's incident by now, such as a crash loop after kills.
             names = {
@@ -484,11 +499,7 @@ def real_faults(args: argparse.Namespace) -> None:
         changes.stopping.set()
 
         with connection.cursor(row_factory=dict_row) as cursor:
-            fixes = cursor.execute(
-                "SELECT f.*, p.decision, p.decided_by, p.decided_at FROM fixes f"
-                " JOIN approvals p USING (investigation_id) WHERE f.started_at >= %s",
-                (began,),
-            ).fetchall()
+            fixes = cursor.execute(FIXES + " AND f.started_at >= %s", (settings.cluster, began)).fetchall()
         changed = audit(changes.seen, actions, fixes)
         stopped = stop.outcome(connection) if stop else None
         summary = summarize(

@@ -1,6 +1,7 @@
 """Inject known failures into the project's cluster, and check that each one raises its alert.
 
-The local cluster by default. With SRE_KUBE_CONTEXT=eks-ai-sre, the one on EKS (docs/aws.md)."""
+The local cluster by default. With SRE_KUBE_CONTEXT=eks-ai-sre, the one on EKS (docs/aws.md); with
+SRE_KUBE_CONTEXT=kind-ai-sre-2, the second cluster on the Mac (docs/scale.md, step 10)."""
 
 import argparse
 import json
@@ -14,8 +15,8 @@ from pathlib import Path
 
 from faults.catalog import FAULTS, RED_HERRING_FLAG, SHOP, Fault
 
-# Every command names one of the project's two clusters, so nothing here can touch another.
-CLUSTERS = ("kind-ai-sre", "eks-ai-sre")
+# Every command names one of the project's clusters, so nothing here can touch another.
+CLUSTERS = ("kind-ai-sre", "eks-ai-sre", "kind-ai-sre-2")
 CONTEXT = os.environ.get("SRE_KUBE_CONTEXT", CLUSTERS[0])
 MANIFESTS = Path(__file__).resolve().parent.parent / "deploy" / "local" / "shop"
 # A release of the shop's image as the catalog and the local files name it, such as shop:1.1.0. Not one

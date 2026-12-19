@@ -1,16 +1,26 @@
 """The fixer: applies fixes that a person approved, and nothing else.
 
-It is a program of its own, with its own Kubernetes identity (sre/fixer). That identity can change
-deployments in the shop namespace and read their ReplicaSets, which a rollback needs, and nothing more.
-The agent that investigates can only read, and never holds this identity.
+It is a program of its own, with its own Kubernetes identity (sre/fixer), and one runs in each cluster.
+That identity can change deployments in the shop namespace and read their ReplicaSets, which a rollback
+needs, and nothing more. The agent that investigates can only read, and never holds this identity.
 
-The fixer trusts neither the agent nor the database. For each approved fix it checks again, in order:
-1. A person approved it before its 30 minutes to decide ran out, and they haven't run out since.
-   That person's approval of exactly this fix is in the cluster as a Decision object, which only a
-   person can make, and which carries the name Kubernetes knows them by (sre_agent/decisions.py).
-2. Fixes aren't paused.
-3. The alert is still firing.
-4. The fix is for the alert's own service, and the fixer hasn't changed that service in 10 minutes.
+It works from its own cluster alone (docs/scale.md, step 10). It has no way into the database, which
+holds every team's records, and the central service has no way to change the cluster's apps. In the
+cluster it reads three kinds of object:
+- Proposals, which the agent posts. One the agent recorded as approved names who approved it.
+- Decisions, which people make with their own sign-in (sre_agent/decisions.py).
+- Fixes, its own record of each fix: made before anything is checked, so that no fix is taken twice, and
+  finished with what was done. Only the fixer can write them, and a finished one can't be changed. The
+  agent reads them back into the database, and the verifier takes over from there.
+
+The fixer trusts neither the agent nor the Proposal. For each approved fix it checks again, in order:
+1. A person approved it before its 30 minutes to decide ran out, and they haven't run out since. That
+   person's approval of exactly this fix is in the cluster as a Decision object, which only a person can
+   make, which carries the name Kubernetes knows them by, and which the agent recorded.
+2. Fixes in this cluster aren't paused.
+3. An alert about the service is still firing, as this cluster's own Alertmanager reports.
+4. The fix is for the alert's own service, and the fixer hasn't changed that service in 10 minutes, as
+   its own records in the cluster show.
 5. The action is one of the three allowed, and the proposal is complete.
 6. The service is as it was when the fix was proposed: same revision, pods and memory limit.
 7. The fix is within the same limits the proposal had to meet.
@@ -26,16 +36,15 @@ import logging
 import signal
 import threading
 import time
-from datetime import UTC
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
-import psycopg
-from kubernetes.client import ApiClient, ApiException
-from psycopg import Connection
-from psycopg.types.json import Jsonb
+import httpx
+from kubernetes.client import ApiClient, ApiException, CustomObjectsApi
 from pydantic import ValidationError
 
-from sre_agent import db, decisions, fixes, store
-from sre_agent.alerts import Alert
+from sre_agent import alerts, decisions, fixes, store
+from sre_agent.decisions import GROUP, LABEL, NAMESPACE, VERSION
 from sre_agent.kube import connect, whoami
 from sre_agent.settings import Settings
 from sre_agent.tools import Sources, ToolError
@@ -46,17 +55,16 @@ MINUTES_BETWEEN_CHANGES = 10  # to the same service
 POLL_SECONDS = 2
 SETTLE_SECONDS = 10  # how long to wait for Kubernetes to take a change in, before recording it
 TIMEOUT_SECONDS = 10  # for each change sent to Kubernetes
+# Its finished records are deleted after this long, once the agent has read them back.
+KEEP = timedelta(days=1)
+TIDY_SECONDS = 600
 # Kubernetes adds this label to each ReplicaSet's copy of the template. It isn't part of the deployment.
 HASH_LABEL = "pod-template-hash"
 # Kubernetes records this name against every field the fixer changes, so its changes can be told
 # apart from anyone else's in the deployment's own record.
 FIELD_MANAGER = "sre-fixer"
 WHAT_A_FIX_CHANGES = {"revision": "revision", "replicas": "pods", "memory_limit": "memory limit"}
-NOT_APPROVED = {
-    "rejected": "It was rejected.",
-    "expired": "Nobody decided on it in time.",
-    "cancelled": "It was cancelled, because the alert cleared before anyone decided.",
-}
+STOPPED = "The fixer stopped while handling this fix, so it may or may not have been made."
 
 log = logging.getLogger("sre_agent.fixer")
 
@@ -65,87 +73,167 @@ class Refused(Exception):
     """Why a fix was not applied. Nothing was changed."""
 
 
-def take(connection: Connection, fixer: str) -> int | None:
-    """Claim the oldest approved fix not yet handled, by starting its audit record. Returns its
-    investigation, or None if there is nothing to do. A fix with a record is never taken again."""
-    row = connection.execute(
-        "INSERT INTO fixes (investigation_id, service, action, fixer)"
-        " SELECT investigation_id, proposal ->> 'service', proposal ->> 'action', %s FROM approvals a"
-        " WHERE decision = 'approved'"
-        "   AND NOT EXISTS (SELECT 1 FROM fixes f WHERE f.investigation_id = a.investigation_id)"
-        " ORDER BY decided_at, investigation_id LIMIT 1"
-        " ON CONFLICT DO NOTHING RETURNING investigation_id",
-        (fixer,),
-    ).fetchone()
-    return row[0] if row else None
+@dataclass(frozen=True)
+class World:
+    """All the fixer reads and changes, in its own cluster."""
+
+    sources: Sources  # the deployments, as the fixer's own identity
+    alertmanager: httpx.Client  # this cluster's own
+    fixer: str  # the identity Kubernetes knows the fixer by
+
+    @property
+    def custom(self) -> CustomObjectsApi:
+        return self.sources.kube.custom
 
 
-def approved(connection: Connection, sources: Sources, investigation_id: int) -> tuple[dict, Alert]:
-    """The proposal and its alert, if a person approved it in time and it is still wanted."""
-    row = connection.execute(
-        "SELECT a.proposal, a.decision, a.decided_by, a.expires_at, a.decided_at > a.expires_at,"
-        " a.expires_at <= now(), i.fingerprint, i.labels, i.annotations, i.started_at,"
-        " i.resolved_at IS NOT NULL"
-        " FROM approvals a JOIN investigations v ON v.id = a.investigation_id"
-        " JOIN incidents i ON i.id = v.incident_id WHERE a.investigation_id = %s",
-        (investigation_id,),
-    ).fetchone()
-    if row is None:
-        raise Refused(f"Investigation {investigation_id} has no proposed fix.")
-    proposal, decision, by, expires_at, decided_late, ran_out, *alert, cleared = row
-    if decision != "approved" or not by:
-        raise Refused(NOT_APPROVED.get(decision, "Nobody approved it."))
-    minutes = store.DECISION_MINUTES
-    if decided_late:
-        raise Refused(f"It was approved after its {minutes} minutes to decide had run out.")
-    if ran_out:
-        raise Refused(f"Its {minutes} minutes ran out before it could be applied, so it may no longer fit.")
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _list(custom: CustomObjectsApi, plural: str) -> list[dict]:
+    return custom.list_namespaced_custom_object(GROUP, VERSION, NAMESPACE, plural)["items"]
+
+
+def created(item: dict) -> datetime:
+    return datetime.fromisoformat(item["metadata"]["creationTimestamp"])
+
+
+def waiting(custom: CustomObjectsApi) -> list[dict]:
+    """The proposals the agent recorded as approved that have no record of the fixer's yet, oldest
+    approval first."""
+    taken = {item["metadata"]["name"] for item in _list(custom, "fixes")}
+    approved = [
+        item
+        for item in _list(custom, "proposals")
+        if item["spec"].get("approvedBy") and item["metadata"]["name"] not in taken
+    ]
+    return sorted(
+        approved, key=lambda item: (item["spec"].get("approvedAt", ""), item["spec"]["investigation"])
+    )
+
+
+def take(world: World, proposal: dict) -> bool:
+    """Claim a fix by starting its record, named after its proposal. Returns False if it has one
+    already: a fix with a record is never taken again."""
+    spec = proposal["spec"]
     try:
-        decisions.approval_in_cluster(sources.kube.custom, investigation_id, by, proposal, expires_at)
+        fix = json.loads(spec["proposal"])
+    except (KeyError, TypeError, ValueError):
+        fix = {}
+    if not isinstance(fix, dict):
+        fix = {}
+    body = {
+        "apiVersion": f"{GROUP}/{VERSION}",
+        "kind": "Fix",
+        "metadata": {"name": proposal["metadata"]["name"], "labels": {LABEL: str(spec["investigation"])}},
+        "spec": {
+            "investigation": spec["investigation"],
+            # As the proposal names them, before any check.
+            "service": str(fix.get("service", "")),
+            "action": str(fix.get("action", "")),
+            "fixer": world.fixer,
+            "state": "applying",
+        },
+    }
+    try:
+        world.custom.create_namespaced_custom_object(GROUP, VERSION, NAMESPACE, "fixes", body)
+    except ApiException as error:
+        if error.status == 409:
+            return False
+        raise
+    return True
+
+
+def approved(world: World, proposal: dict, at: datetime) -> tuple[dict, str]:
+    """The fix and the service its alert is about, if a person approved it in time, the agent recorded
+    their approval, and it is still wanted."""
+    spec = proposal["spec"]
+    investigation_id = spec["investigation"]
+    try:
+        fix = json.loads(spec["proposal"])
+        deadline = datetime.fromisoformat(spec["expiresAt"])
+    except (KeyError, TypeError, ValueError):
+        raise Refused("The proposal can't be read.") from None
+    by = spec.get("approvedBy")
+    if not by:
+        raise Refused("Nobody approved it.")
+    try:
+        decisions.approval_in_cluster(world.custom, investigation_id, by, fix, deadline)
     except decisions.Refused as refusal:
         raise Refused(str(refusal)) from None
-    refuse_if_paused(connection)
-    if cleared:
+    if at >= deadline:
+        raise Refused(
+            f"Its {store.DECISION_MINUTES} minutes ran out before it could be applied,"
+            " so it may no longer fit."
+        )
+    refuse_if_paused(spec)
+    service = spec.get("alertService", "")
+    refuse_if_cleared(world, service)
+    return fix, service
+
+
+def refuse_if_paused(spec: dict) -> None:
+    """The agent marks every proposal in a paused cluster, saying by whom, since when and why."""
+    if pause := spec.get("paused"):
+        raise Refused(pause)
+
+
+def refuse_if_cleared(world: World, service: str) -> None:
+    """A fix is applied only while an alert about its service still fires, as this cluster's own
+    Alertmanager reports."""
+    try:
+        firing = alerts.firing(world.alertmanager, world.sources.namespace)
+    except httpx.HTTPError as error:
+        raise Refused(
+            f"Alertmanager could not be asked whether the alert still fires: {type(error).__name__}"
+        ) from None
+
+    def about(alert: alerts.Alert) -> bool:
+        try:
+            return alert.service == service
+        except KeyError:
+            return False
+
+    if not any(about(alert) for alert in firing):
         raise Refused("The alert cleared before the fix could be applied, so it isn't needed.")
-    return proposal, Alert(*alert)
 
 
-def refuse_if_paused(connection: Connection) -> None:
-    if pause := store.current_pause(connection):
-        # Stored with the record, so the time names its zone.
-        at = pause.at.astimezone(UTC)
-        raise Refused(f"Fixes are paused by {pause.by} since {at:%H:%M} UTC: {pause.reason}.")
-
-
-def refuse_if_changed_recently(connection: Connection, service: str) -> None:
-    """At most one change to a service every 10 minutes. A failed change counts, as it may have been made."""
-    row = connection.execute(
-        "SELECT investigation_id, now() - started_at FROM fixes"
-        " WHERE service = %s AND status IN ('applied', 'failed')"
-        "   AND started_at > now() - make_interval(mins => %s)"
-        " ORDER BY started_at DESC LIMIT 1",
-        (service, MINUTES_BETWEEN_CHANGES),
-    ).fetchone()
-    if row:
-        minutes = int(row[1].total_seconds() // 60)
+def refuse_if_changed_recently(records: list[dict], service: str, at: datetime) -> None:
+    """At most one change to a service every 10 minutes, as the fixer's own records show. A failed
+    change counts, as it may have been made."""
+    recent = [
+        record
+        for record in records
+        if record["spec"].get("service") == service
+        and record["spec"].get("state") in ("applied", "failed")
+        and at - created(record) < timedelta(minutes=MINUTES_BETWEEN_CHANGES)
+    ]
+    if recent:
+        latest = max(recent, key=created)
+        minutes = int((at - created(latest)).total_seconds() // 60)
         ago = f"{minutes} min ago" if minutes else "less than a minute ago"
         raise Refused(
-            f"The fixer changed {service} {ago}, for investigation {row[0]}."
+            f"The fixer changed {service} {ago}, for investigation {latest['spec']['investigation']}."
             f" At most one change per service every {MINUTES_BETWEEN_CHANGES} minutes."
         )
 
 
 def plan(
-    connection: Connection, sources: Sources, proposal: dict, alert: Alert
+    world: World, proposal: dict, alert_service: str, records: list[dict], at: datetime
 ) -> tuple[list, fixes.Service]:
     """Check the fix against the rules and the service as it is now, then have Kubernetes check the
     change in a dry run. Returns the change to make and the service it was checked against."""
+    sources = world.sources
     if not isinstance(proposal, dict):
         raise Refused("The proposal can't be read.")
     name = proposal.get("service")
-    if name != alert.service:
-        raise Refused(f"The fix is for the service {name!r}, but the alert is about {alert.service!r}.")
-    refuse_if_changed_recently(connection, name)
+    if name != alert_service:
+        raise Refused(f"The fix is for the service {name!r}, but the alert is about {alert_service!r}.")
+    refuse_if_changed_recently(records, name, at)
 
     if proposal.get("action") not in ACTIONS:
         raise Refused(f"{proposal.get('action')!r} is not an action the fixer applies: {', '.join(ACTIONS)}.")
@@ -166,11 +254,11 @@ def plan(
     before = proposal.get("before")
     if not isinstance(before, dict):
         raise Refused("The proposal doesn't record how the service was, so changes since can't be ruled out.")
-    now = service.snapshot()
+    current = service.snapshot()
     if changed := [
-        f"{label} {before.get(key)} -> {now[key]}"
+        f"{label} {before.get(key)} -> {current[key]}"
         for key, label in WHAT_A_FIX_CHANGES.items()
-        if before.get(key) != now[key]
+        if before.get(key) != current[key]
     ]:
         raise Refused(f"{name} has changed since the fix was proposed: {'; '.join(changed)}.")
     if problems := fixes.check(form, service):
@@ -247,118 +335,159 @@ def settled(sources: Sources, name: str) -> dict | None:
         return None
 
 
-def handle(connection: Connection, sources: Sources, investigation_id: int) -> tuple[str, str | None]:
-    """Apply a claimed fix, or refuse it, and complete its audit record. Returns the status and reason."""
+def still_unpaused(world: World, name: str) -> None:
+    """Read the proposal again, in case a pause began during the checks."""
+    try:
+        proposal = world.custom.get_namespaced_custom_object(GROUP, VERSION, NAMESPACE, "proposals", name)
+    except ApiException as error:
+        raise Refused(f"The proposal could not be read again before the change: {explain(error)}") from None
+    refuse_if_paused(proposal["spec"])
+
+
+def handle(world: World, proposal: dict) -> tuple[str, str | None]:
+    """Apply a claimed fix, or refuse it, and finish its record. Returns the status and reason."""
+    name = proposal["metadata"]["name"]
     patch = before = None
     try:
-        proposal, alert = approved(connection, sources, investigation_id)
-        patch, service = plan(connection, sources, proposal, alert)
+        fix, alert_service = approved(world, proposal, now())
+        patch, service = plan(world, fix, alert_service, _list(world.custom, "fixes"), now())
         before = service.snapshot()
-        refuse_if_paused(connection)  # once more, in case a pause began during the checks
+        still_unpaused(world, name)  # once more, in case a pause began during the checks
     except Refused as refusal:
-        return finish(connection, investigation_id, "refused", str(refusal), patch, before)
+        return finish(world, name, "refused", str(refusal), patch, before)
     except Exception as error:  # nothing has been sent for real yet
-        log.exception("investigation=%d could not be checked", investigation_id)
+        log.exception("%s could not be checked", name)
         reason = f"The checks could not be completed: {type(error).__name__}: {error}"
-        return finish(connection, investigation_id, "refused", reason[:1000], patch, before)
+        return finish(world, name, "refused", reason[:1000], patch, before)
 
     try:
-        send(sources, service.name, patch, dry_run=False)
+        send(world.sources, service.name, patch, dry_run=False)
     except ApiException as error:
         unchanged = " Nothing was changed." if error.status and error.status < 500 else ""
         reason = f"Kubernetes refused the change: {explain(error)}.{unchanged}"
-        return finish(connection, investigation_id, "failed", reason, patch, before)
+        return finish(world, name, "failed", reason, patch, before)
     except Exception as error:
         reason = f"No answer came back, so the change may or may not have been made: {error}"
-        return finish(connection, investigation_id, "failed", reason[:1000], patch, before)
-    return finish(
-        connection, investigation_id, "applied", None, patch, before, settled(sources, service.name)
-    )
+        return finish(world, name, "failed", reason[:1000], patch, before)
+    return finish(world, name, "applied", None, patch, before, settled(world.sources, service.name))
 
 
 def finish(
-    connection: Connection,
-    investigation_id: int,
+    world: World,
+    name: str,
     status: str,
     reason: str | None,
     patch: list | None = None,
     before: dict | None = None,
     after: dict | None = None,
 ) -> tuple[str, str | None]:
-    def json_or_null(value):
-        return None if value is None else Jsonb(value)
+    """Finish the fix's record. Once finished, the record can't be changed."""
 
-    with connection.transaction():
-        connection.execute(
-            "UPDATE fixes SET status = %s, reason = %s, patch = %s, before = %s, after = %s,"
-            " finished_at = now() WHERE investigation_id = %s",
-            (
-                status,
-                reason,
-                json_or_null(patch),
-                json_or_null(before),
-                json_or_null(after),
-                investigation_id,
-            ),
-        )
-        connection.execute(
-            "UPDATE investigations SET status = %s WHERE id = %s", (f"fix_{status}", investigation_id)
-        )
+    def text(value) -> str | None:
+        return None if value is None else json.dumps(value, separators=(",", ":"))
+
+    spec = {
+        "state": status,
+        "reason": reason,
+        "patch": text(patch),
+        "before": text(before),
+        "after": text(after),
+        "finishedAt": stamp(now()),
+    }
+    world.custom.patch_namespaced_custom_object(
+        GROUP, VERSION, NAMESPACE, "fixes", name, {"spec": {k: v for k, v in spec.items() if v is not None}}
+    )
     return status, reason
 
 
-def recover(connection: Connection) -> int:
-    """Mark fixes that a stopped fixer left half-done as failed, for a person to check."""
-    with connection.transaction():
-        stopped = [
-            investigation_id
-            for (investigation_id,) in connection.execute(
-                "UPDATE fixes SET status = 'failed', finished_at = now(), reason = %s"
-                " WHERE status = 'applying' RETURNING investigation_id",
-                ("The fixer stopped while handling this fix, so it may or may not have been made.",),
-            )
-        ]
-        connection.execute("UPDATE investigations SET status = 'fix_failed' WHERE id = ANY(%s)", (stopped,))
+def recover(world: World) -> int:
+    """Mark fixes that a stopped fixer left half-done as failed, for a person to check. Only one fixer
+    runs in a cluster, so any record still being applied when it starts was left by one that stopped."""
+    stopped = [item for item in _list(world.custom, "fixes") if item["spec"].get("state") == "applying"]
+    for item in stopped:
+        finish(world, item["metadata"]["name"], "failed", STOPPED)
     return len(stopped)
 
 
-def fix_once(connection: Connection, sources: Sources, fixer: str) -> bool:
+def tidy(world: World, at: datetime | None = None) -> int:
+    """Delete finished records older than KEEP that the agent has read back: their proposal is gone.
+    Returns how many were deleted."""
+    at = at or now()
+    posted = {item["metadata"]["name"] for item in _list(world.custom, "proposals")}
+    old = [
+        item
+        for item in _list(world.custom, "fixes")
+        if item["spec"].get("state") in decisions.FIX_RESULTS
+        and item["metadata"]["name"] not in posted
+        and at
+        - datetime.fromisoformat(item["spec"].get("finishedAt") or item["metadata"]["creationTimestamp"])
+        > KEEP
+    ]
+    for item in old:
+        world.custom.delete_namespaced_custom_object(
+            GROUP, VERSION, NAMESPACE, "fixes", item["metadata"]["name"]
+        )
+    return len(old)
+
+
+def fix_once(world: World) -> bool:
     """Handle the next approved fix. Returns False if there is nothing to do."""
-    investigation_id = take(connection, fixer)
-    if investigation_id is None:
-        return False
-    status, reason = handle(connection, sources, investigation_id)
-    log.info("investigation=%d fix %s%s", investigation_id, status, f": {reason}" if reason else "")
-    return True
+    for proposal in waiting(world.custom):
+        if not take(world, proposal):
+            continue
+        status, reason = handle(world, proposal)
+        log.info(
+            "investigation=%d fix %s%s",
+            proposal["spec"]["investigation"],
+            status,
+            f": {reason}" if reason else "",
+        )
+        return True
+    return False
 
 
-def run(settings: Settings, stopping: threading.Event) -> None:
+def connect_world(settings: Settings) -> World:
     kube = connect(settings, settings.fixer_account)
-    sources = Sources(settings.namespace, kube, prometheus=None)
-    fixer = whoami(kube)
-    log.info("fixer started as %s, for deployments in %s", fixer, settings.namespace)
+    return World(
+        Sources(settings.namespace, kube, prometheus=None),
+        httpx.Client(base_url=settings.alertmanager_url, timeout=TIMEOUT_SECONDS),
+        whoami(kube),
+    )
+
+
+def run(settings: Settings, stopping: threading.Event, world: World | None = None) -> None:
+    """Keep applying approved fixes until told to stop. After any failure, such as the cluster's API
+    being out of reach, it starts again by marking what it left half-done."""
+    world = world or connect_world(settings)
+    log.info("fixer started as %s, for deployments in %s", world.fixer, settings.namespace)
+    starting, tidied, last_error = True, 0.0, None
     while not stopping.is_set():
         try:
-            with db.connect(settings) as connection:
-                connection.autocommit = True
-                if stopped := recover(connection):
+            if starting:
+                if stopped := recover(world):
                     log.warning("%d fix(es) were left half-done by an earlier run", stopped)
-                while not stopping.is_set():
-                    if not fix_once(connection, sources, fixer):
-                        stopping.wait(POLL_SECONDS)
-        except psycopg.OperationalError:
-            log.exception("database connection lost")
+                starting = False
+            if time.monotonic() - tidied >= TIDY_SECONDS:
+                tidy(world)
+                tidied = time.monotonic()
+            last_error = None
+            if not fix_once(world):
+                stopping.wait(POLL_SECONDS)
+        except Exception as error:
+            if (problem := f"{type(error).__name__}: {error}") != last_error:
+                log.warning("could not handle fixes: %s", problem[:500])
+                last_error = problem
+            starting = True
             stopping.wait(POLL_SECONDS)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings()
     stopping = threading.Event()
     # Kubernetes asks a pod to stop with SIGTERM. Finish the fix in hand first.
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
-    if settings.migrate_on_start:
-        db.migrate(settings)
     run(settings, stopping)
 
 

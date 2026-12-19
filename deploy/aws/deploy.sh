@@ -43,7 +43,6 @@ curl -fsS --max-time 30 "https://truststore.pki.rds.amazonaws.com/$region/$regio
 tls="sslmode=verify-full&sslrootcert=/etc/rds/rds-ca.pem"
 k -n sre create configmap aws-platform \
   --from-literal=agent_database_url="postgresql://sre_agent@$address:5432/sre?$tls" \
-  --from-literal=fixer_database_url="postgresql://sre_fixer@$address:5432/sre?$tls" \
   --from-literal=queue_url="$queue_url" \
   --dry-run=client -o yaml | k apply -f -
 

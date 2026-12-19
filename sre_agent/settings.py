@@ -14,8 +14,20 @@ TOKEN_PRICES = {
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="SRE_", extra="ignore")
 
-    # The only namespace the agent can investigate.
+    # The only namespace the agent can investigate, in every cluster.
     namespace: str = "shop"
+
+    # The cluster this program runs in, or for the commands and the test tools, the cluster they act on
+    # (docs/scale.md, step 10). The agent registers it, with the team that runs it, when it starts.
+    cluster: str = "ai-sre"
+    team: str = "payments"
+    # How the agent reaches other clusters: for each, files <name>.server, <name>.ca.crt and <name>.token
+    # mounted from a Secret, with the token of a read-only account in that cluster (sre_agent/clusters.py).
+    clusters_dir: str = "/etc/sre/clusters"
+    # Prometheus and Alertmanager in other clusters, read through each cluster's own API (its service
+    # proxy), as namespace/name:port. The same chart runs in every cluster.
+    remote_prometheus: str = "monitoring/monitoring-kube-prometheus-prometheus:9090"
+    remote_alertmanager: str = "monitoring/monitoring-kube-prometheus-alertmanager:9093"
 
     # `make connect` forwards these ports to the cluster.
     prometheus_url: str = "http://localhost:19090"
@@ -54,7 +66,8 @@ class Settings(BaseSettings):
     max_tool_calls: int = 12
     max_seconds: int = 180
     # Caps model spending if alerts come in a flood. The rest wait in the queue. At about 0.2 US cents an
-    # investigation, 100 an hour costs at most about 20 cents an hour (decision 35).
+    # investigation, 100 an hour costs at most about 20 cents an hour (decision 35). Each cluster also has
+    # a cap of its own, inside this one, in the clusters table.
     max_investigations_per_hour: int = 100
     # One incident, and one investigation, per broken service, whatever kinds of alert it sets off
     # (docs/scale.md, step 7). Off, each kind of alert on a service is an incident of its own, as before

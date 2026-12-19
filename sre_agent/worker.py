@@ -8,24 +8,27 @@ work, and each decision, under a lock, so no two take the same; each holds a loc
 runs, which is how the agent's housekeeping tells its work from abandoned work; and told to stop, each
 finishes the investigation it has before it goes.
 
+With many clusters (docs/scale.md, step 10), a worker investigates each alert in the cluster it came from,
+with the worker's read-only account there, and is shown only memories of the team that runs it.
+
 Run with `uvicorn --factory sre_agent.worker:create_app`. Its only page is /healthz, for Kubernetes."""
 
 import asyncio
 import logging
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import FastAPI, HTTPException
 
-from sre_agent import db, outbox, store
+from sre_agent import clusters, db, outbox, store
 from sre_agent.agent import Agent
 from sre_agent.fixes import FixProposer
 from sre_agent.memory import Memory
 from sre_agent.model import BedrockModel, ModelBusy, TitanEmbedder
 from sre_agent.settings import Settings
-from sre_agent.tools import open_sources
 
 POLL_SECONDS = 2
 # After Bedrock turns work away for being over the account's limit, the worker waits this long before
@@ -40,9 +43,28 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("sre_agent")
 
 
+class Agents:
+    """An agent for each cluster and team, made when first needed: it reads that cluster, with the worker's
+    account there, and recalls that team's memories. They share one model, one database connection and
+    one store of paused investigations."""
+
+    def __init__(self, make: Callable[[str, str], Agent], home: str):
+        self.make, self.home = make, home
+        self.made: dict[tuple[str, str], Agent] = {}
+
+    def __call__(self, cluster: str, team: str) -> Agent:
+        if (cluster, team) not in self.made:
+            self.made[(cluster, team)] = self.make(cluster, team)
+        return self.made[(cluster, team)]
+
+    def any(self) -> Agent:
+        """One to carry on a paused investigation with: carrying on reads nothing from any cluster."""
+        return next(iter(self.made.values()), None) or self(self.home, self.home)
+
+
 def work_once(
     connection: psycopg.Connection,
-    agent: Agent,
+    agent: Agent | Agents,
     settings: Settings,
     queue: outbox.NoQueue | outbox.SqsQueue | None = None,
     message: outbox.Message | None = None,
@@ -54,20 +76,27 @@ def work_once(
 
     If Bedrock turns the work away for being over the account's limit, it goes back in the queue
     without using up an attempt, and the worker waits BUSY_SECONDS before it takes more."""
-    job = store.take_job(
-        connection, agent.model.model_id, settings.max_investigations_per_hour, settings.worker_name
-    )
+    model_id = (agent.any() if isinstance(agent, Agents) else agent).model.model_id
+    job = store.take_job(connection, model_id, settings.max_investigations_per_hour, settings.worker_name)
     if message is not None:
         queue.done(message)
     if job is None:
         return False
     log.info(
-        "investigation=%d started alert=%s%s",
+        "investigation=%d started cluster=%s alert=%s%s",
         job.investigation_id,
+        job.cluster,
         job.alert.name,
         f" with {len(job.others)} more" if job.others else "",
     )
     try:
+        if isinstance(agent, Agents):
+            try:
+                agent = agent(job.cluster, job.team or job.cluster)
+            except clusters.Unreachable as error:
+                log.warning("investigation=%d can't be run: %s", job.investigation_id, error)
+                store.fail(connection, job.investigation_id, f"{type(error).__name__}: {error}")
+                return True
         busy = _investigate(connection, agent, job)
     finally:
         # If the connection broke, Postgres let go of the lock with it, and the agent's housekeeping
@@ -116,7 +145,7 @@ def _investigate(connection: psycopg.Connection, agent: Agent, job: store.Job) -
     return False
 
 
-def carry_on_once(connection: psycopg.Connection, agent: Agent) -> bool:
+def carry_on_once(connection: psycopg.Connection, agent: Agent | Agents) -> bool:
     """Resume the next paused investigation whose proposal has been decided on, from its saved state.
     Returns False if there is nothing to do.
 
@@ -126,6 +155,8 @@ def carry_on_once(connection: psycopg.Connection, agent: Agent) -> bool:
         decided = store.next_decision(connection)
         if decided is None:
             return False
+        if isinstance(agent, Agents):
+            agent = agent.any()
         try:
             agent.resume(store.thread(decided.investigation_id), decided.as_resume_value())
         except psycopg.OperationalError:
@@ -141,7 +172,7 @@ def carry_on_once(connection: psycopg.Connection, agent: Agent) -> bool:
 
 def serve(
     connection: psycopg.Connection,
-    agent: Agent,
+    agent: Agent | Agents,
     settings: Settings,
     queue: outbox.NoQueue | outbox.SqsQueue,
     stopping: threading.Event,
@@ -171,21 +202,25 @@ def work(settings: Settings, stopping: threading.Event, queue: outbox.NoQueue | 
     """Keep investigating until told to stop, reconnecting if the database goes away."""
     model = BedrockModel(settings.model_id)
     embedder = TitanEmbedder(settings.embedding_model_id)
-    sources = open_sources(settings)
+    connections = clusters.Connections(settings)
     while not stopping.is_set():
         try:
             with db.connect(settings) as connection, db.checkpoints(settings) as saved:
                 connection.autocommit = True
-                agent = Agent(
-                    model,
-                    sources,
-                    settings.max_tool_calls,
-                    settings.max_seconds,
-                    propose=FixProposer(model, sources),
-                    checkpointer=saved,
-                    recall=Memory(embedder, connection),
-                )
-                serve(connection, agent, settings, queue, stopping)
+
+                def make(cluster: str, team: str) -> Agent:
+                    sources = connections.get(cluster).sources(settings.namespace)
+                    return Agent(
+                        model,
+                        sources,
+                        settings.max_tool_calls,
+                        settings.max_seconds,
+                        propose=FixProposer(model, sources),
+                        checkpointer=saved,
+                        recall=Memory(embedder, connection, team),
+                    )
+
+                serve(connection, Agents(make, settings.cluster), settings, queue, stopping)
         except psycopg.OperationalError:
             log.exception("database connection lost")
             stopping.wait(POLL_SECONDS)

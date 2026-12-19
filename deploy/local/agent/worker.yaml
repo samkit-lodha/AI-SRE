@@ -42,9 +42,17 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: SRE_CLUSTER
+              value: ai-sre
           envFrom:
             - secretRef:
                 name: bedrock
+          volumeMounts:
+            # How the workers read other clusters, if any: a read-only account's token in each, not the
+            # agent's pod's own.
+            - name: clusters
+              mountPath: /etc/sre/clusters
+              readOnly: true
           # Only for Kubernetes' checks: there is no Service, so nothing else calls the worker.
           ports:
             - name: http
@@ -71,3 +79,9 @@ spec:
               memory: 192Mi
             limits:
               memory: 512Mi
+      volumes:
+        # Made by `make second-cluster`. Without it, the workers investigate their own cluster only.
+        - name: clusters
+          secret:
+            secretName: sre-clusters-worker
+            optional: true

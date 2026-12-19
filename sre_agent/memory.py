@@ -13,6 +13,11 @@ Postgres finds the closest ones with pgvector. Recent changes are left out of th
 change is a suspect, not a symptom, and an old change would make unrelated incidents look alike.
 
 Hints are never evidence. They carry no tool result ID, so the evidence check can't accept a quote from them.
+
+Each team's memories are its own (docs/scale.md, step 10). A memory belongs to the cluster its incident came
+from, and an investigation is shown only memories from clusters run by the same team. So one team's records,
+or a memory planted in them, can't steer another team's investigations, and a person can make the agent
+forget only memories of the team whose cluster they decide in.
 """
 
 import json
@@ -116,15 +121,23 @@ def vector(values: list[float]) -> str:
     return "[" + ",".join(repr(float(value)) for value in values) + "]"
 
 
-def recall(connection: Connection, embedding: list[float], limit: int = MAX_HINTS) -> list[dict]:
-    """The remembered incidents most like this one, most similar first. Similarity is the cosine of the
-    angle between two embeddings: 1 for the same meaning, around 0 for unrelated texts."""
+# The clusters a team runs. A cluster not listed counts as a team of its own, named after it.
+TEAMS_CLUSTERS = (
+    "(SELECT name FROM clusters WHERE team = %(team)s"
+    " UNION SELECT %(team)s WHERE NOT EXISTS (SELECT 1 FROM clusters WHERE name = %(team)s))"
+)
+
+
+def recall(connection: Connection, embedding: list[float], team: str, limit: int = MAX_HINTS) -> list[dict]:
+    """The team's remembered incidents most like this one, most similar first. Similarity is the cosine of
+    the angle between two embeddings: 1 for the same meaning, around 0 for unrelated texts."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
             "SELECT *, 1 - (embedding <=> %(v)s::vector) AS similarity FROM memories"
-            " WHERE forgotten_at IS NULL AND 1 - (embedding <=> %(v)s::vector) >= %(least)s"
+            f" WHERE forgotten_at IS NULL AND cluster IN {TEAMS_CLUSTERS}"
+            " AND 1 - (embedding <=> %(v)s::vector) >= %(least)s"
             " ORDER BY embedding <=> %(v)s::vector, id DESC LIMIT %(limit)s",
-            {"v": vector(embedding), "least": MIN_SIMILARITY, "limit": limit},
+            {"v": vector(embedding), "team": team, "least": MIN_SIMILARITY, "limit": limit},
         ).fetchall()
 
 
@@ -141,18 +154,19 @@ def hint(memory: dict) -> str:
 
 
 class Memory:
-    """Finds the past incidents most like the one being investigated."""
+    """Finds the team's past incidents most like the one being investigated."""
 
-    def __init__(self, embedder: Embedder, connection: Connection):
+    def __init__(self, embedder: Embedder, connection: Connection, team: str):
         self.embedder = embedder
         self.connection = connection
+        self.team = team
 
     def __call__(self, alert: Alert, calls: list[ToolCall]) -> Recollection:
         text = symptom(alert, calls)
         embedding = self.embedder.embed(text)
         hints = [
             {"memory": m["id"], "similarity": round(m["similarity"], 3), "text": hint(m)}
-            for m in recall(self.connection, embedding.vector)
+            for m in recall(self.connection, embedding.vector, self.team)
         ]
         return Recollection(text, embedding.vector, embedding.tokens, hints)
 
@@ -162,10 +176,10 @@ def remember(connection: Connection, investigation_id: int, outcome: str, detail
     investigation has no symptom saved, for example when the embedding model couldn't be reached."""
     return bool(
         connection.execute(
-            "INSERT INTO memories (investigation_id, alert, service, symptom, root_cause, fix, outcome,"
-            " detail, embedding, happened_at)"
-            " SELECT v.id, i.alert, p.proposal ->> 'service', v.symptom, v.diagnosis ->> 'root_cause',"
-            "   p.proposal ->> 'change', %s, %s, v.embedding, i.started_at"
+            "INSERT INTO memories (investigation_id, cluster, alert, service, symptom, root_cause, fix,"
+            " outcome, detail, embedding, happened_at)"
+            " SELECT v.id, i.cluster, i.alert, p.proposal ->> 'service', v.symptom,"
+            "   v.diagnosis ->> 'root_cause', p.proposal ->> 'change', %s, %s, v.embedding, i.started_at"
             " FROM investigations v JOIN incidents i ON i.id = v.incident_id"
             " JOIN approvals p ON p.investigation_id = v.id"
             " WHERE v.id = %s AND v.embedding IS NOT NULL"
@@ -175,13 +189,14 @@ def remember(connection: Connection, investigation_id: int, outcome: str, detail
     )
 
 
-def forget(connection: Connection, by: str, memory_id: int | None = None) -> int:
-    """Stop showing a memory, or all of them if none is named. They are kept for the record.
-    Returns how many were forgotten."""
+def forget(connection: Connection, by: str, memory_id: int | None, team: str) -> int:
+    """Stop showing one of the team's memories, or all of them if none is named. They are kept for the
+    record. Returns how many were forgotten."""
     return connection.execute(
-        "UPDATE memories SET forgotten_by = %s, forgotten_at = now()"
-        " WHERE forgotten_at IS NULL AND (%s::bigint IS NULL OR id = %s)",
-        (by, memory_id, memory_id),
+        "UPDATE memories SET forgotten_by = %(by)s, forgotten_at = now()"
+        f" WHERE forgotten_at IS NULL AND cluster IN {TEAMS_CLUSTERS}"
+        " AND (%(id)s::bigint IS NULL OR id = %(id)s)",
+        {"by": by, "id": memory_id, "team": team},
     ).rowcount
 
 
@@ -189,7 +204,8 @@ def memories(connection: Connection, limit: int = 20) -> list[dict]:
     """Remembered incidents, newest first, with how often each has been shown since."""
     with connection.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
-            "SELECT m.id, m.investigation_id, m.alert, m.service, m.root_cause, m.fix, m.outcome, m.detail,"
+            "SELECT m.id, m.investigation_id, m.cluster, m.alert, m.service, m.root_cause, m.fix, m.outcome,"
+            " m.detail,"
             " m.happened_at, m.remembered_at, m.forgotten_by, m.forgotten_at,"
             " (SELECT count(*) FROM investigations v"
             "  WHERE v.recalled @> jsonb_build_array(jsonb_build_object('memory', m.id))) AS shown"

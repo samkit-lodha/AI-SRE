@@ -7,6 +7,7 @@ KEDA_VERSION  := 2.21.2
 
 .DEFAULT_GOAL := help
 .PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
+	second-cluster connect-b second-cluster-down \
 	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-connect aws-down
 
 help: ## Show the available commands
@@ -14,8 +15,9 @@ help: ## Show the available commands
 
 up: runtime cluster images monitoring keda shop agent ## Create the whole local environment
 
+# 10 GiB, so that a second cluster fits too (docs/scale.md, step 10).
 runtime: ## Start the Colima container runtime if Docker isn't running
-	@docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 6 --disk 40
+	@docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 10 --disk 40
 
 cluster: ## Create the kind cluster if it doesn't exist
 	@kind get clusters 2>/dev/null | grep -qx $(CLUSTER) || kind create cluster --config deploy/local/kind.yaml --wait 120s
@@ -118,6 +120,24 @@ alertmanager: ## Open Alertmanager on localhost:9093
 
 down: ## Delete the cluster (Colima keeps running; stop it with `colima stop`)
 	kind delete cluster --name $(CLUSTER)
+
+# A second cluster, run by another team, whose alerts the central service investigates (docs/scale.md,
+# step 10). It needs `make up` first, and `make connect` running to list it in the database.
+second-cluster: agent-image ## Create cluster B (ai-sre-2): 3 copies of the app, monitoring and its own fixer
+	CHART_VERSION=$(CHART_VERSION) deploy/local/second-cluster.sh
+
+connect-b: ## Forward cluster B's Prometheus and Alertmanager to 29090 and 29093, until Ctrl+C
+	@echo "Cluster B's Prometheus on localhost:29090, Alertmanager on 29093. Press Ctrl+C to stop."
+	@trap 'kill 0' INT TERM EXIT; \
+	forward() { while true; do kubectl --context kind-ai-sre-2 port-forward -n $$1 svc/$$2 $$3; sleep 1; done; }; \
+	forward monitoring monitoring-kube-prometheus-prometheus 29090:9090 & \
+	forward monitoring monitoring-kube-prometheus-alertmanager 29093:9093 & \
+	wait
+
+second-cluster-down: ## Delete cluster B, and the Secrets and port in cluster A that reach it
+	kind delete cluster --name ai-sre-2
+	$(KUBECTL) delete secret -n sre sre-clusters-investigator sre-clusters-worker --ignore-not-found
+	$(KUBECTL) delete -f deploy/local/second-cluster/webhook-port.yaml --ignore-not-found
 
 # AWS. Sign in first with `aws login --profile ai-sre`.
 AWS_PROFILE_NAME := ai-sre
