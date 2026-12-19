@@ -1,0 +1,417 @@
+{
+ "format": 1,
+ "investigation": 602,
+ "cluster": "ai-sre",
+ "namespace": "shop",
+ "service": "shop",
+ "status": "resolved",
+ "incident": {
+  "alert": "PodCrashLooping",
+  "severity": "critical",
+  "started_at": "2026-12-19T20:03:13.584000+00:00",
+  "received_at": "2026-12-19T20:03:29.161082+00:00",
+  "resolved_at": "2026-12-19T20:05:55.796573+00:00",
+  "alerts": [
+   {
+    "name": "PodCrashLooping",
+    "labels": {
+     "job": "kube-state-metrics",
+     "pod": "shop-85877b57b4-5smpj",
+     "uid": "9ef79509-cdb6-44fe-afa7-2278e137bafe",
+     "reason": "CrashLoopBackOff",
+     "service": "monitoring-kube-state-metrics",
+     "endpoint": "http",
+     "instance": "10.244.0.5:8080",
+     "severity": "critical",
+     "alertname": "PodCrashLooping",
+     "container": "shop",
+     "namespace": "shop",
+     "prometheus": "monitoring/monitoring-kube-prometheus-prometheus"
+    },
+    "summary": "shop-85877b57b4-5smpj is crash looping",
+    "started_at": "2026-12-19T20:03:13.584000+00:00",
+    "received_at": "2026-12-19T20:03:29.161082+00:00",
+    "resolved_at": "2026-12-19T20:05:55.796573+00:00",
+    "read_by_this_investigation": true
+   }
+  ]
+ },
+ "work": {
+  "triggered_by": "alert",
+  "queued_at": "2026-12-19T20:03:29.161082+00:00",
+  "started_at": "2026-12-19T20:03:29.421064+00:00",
+  "finished_at": "2026-12-19T20:03:37.999762+00:00",
+  "worker": "sre-worker-7d4fbcccd6-xmfvs",
+  "model": "openai.gpt-oss-120b-1:0",
+  "model_requests": 2,
+  "input_tokens": 6966,
+  "output_tokens": 947,
+  "embedding_tokens": 68,
+  "cost_dollars": 0.001663,
+  "error": null
+ },
+ "symptom": "PodCrashLooping on shop: a shop pod is crash looping\nErrors in the logs: ValueError: invalid literal for int() with base 10: 'eight' (1 times)\nContainers: 2 running, 1 waiting (CrashLoopBackOff)\nLast exits: 1 Error (exit code 1)",
+ "recalled": [],
+ "calls": [
+  {
+   "id": "E1",
+   "chosen_by": "code",
+   "tool": "get_deployment",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"name\":\"shop\",\"revision\":\"186\",\"replicas\":{\"wanted\":2,\"ready\":2,\"on_latest_revision\":1,\"unavailable\":1},\"containers\":[{\"name\":\"shop\",\"image\":\"shop:1.0.0\",\"requests\":{\"cpu\":\"100m\",\"memory\":\"64Mi\"},\"limits\":{\"memory\":\"256Mi\"},\"environment_from\":[\"ConfigMap shop-config-v2\"]}],\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\",\"since\":\"2026-12-19T19:38:23Z\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"ReplicaSetUpdated\",\"message\":\"ReplicaSet \\\"shop-85877b57b4\\\" is progressing.\",\"since\":\"2026-12-13T14:40:31Z\"}]}",
+   "is_error": false,
+   "duration_ms": 13,
+   "at": "2026-12-19T20:03:29.466818+00:00"
+  },
+  {
+   "id": "E2",
+   "chosen_by": "code",
+   "tool": "get_rollout_history",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"revisions_newest_first\":[{\"revision\":186,\"rolled_out\":\"2026-12-19T20:02:32Z\",\"images\":[\"shop:1.0.0\"],\"compared_with\":185,\"changes\":[{\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"}]},{\"revision\":185,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":184,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.1.0\",\"after\":\"shop:1.0.0\"}]},{\"revision\":184,\"rolled_out\":null,\"images\":[\"shop:1.1.0\"],\"compared_with\":183,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"}]},{\"revision\":183,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":182,\"changes\":[{\"field\":\"spec.containers.shop.env.FEATURE_GIFT_WRAP.name\",\"before\":\"FEATURE_GIFT_WRAP\",\"after\":null},{\"field\":\"spec.containers.shop.env.FEATURE_GIFT_WRAP.value\",\"before\":\"on\",\"after\":null}]},{\"revision\":182,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":181,\"changes\":[{\"field\":\"spec.containers.shop.env.FEATURE_GIFT_WRAP.name\",\"before\":null,\"after\":\"FEATURE_GIFT_WRAP\"},{\"field\":\"spec.containers.shop.env.FEATURE_GIFT_WRAP.value\",\"before\":null,\"after\":\"on\"}]},{\"revision\":181,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":180,\"changes\":[{\"field\":\"spec.containers.shop.resources.limits.memory\",\"before\":\"96Mi\",\"after\":\"256Mi\"}]}],\"older_revisions_not_shown\":180}",
+   "is_error": false,
+   "duration_ms": 9,
+   "at": "2026-12-19T20:03:29.476755+00:00"
+  },
+  {
+   "id": "E3",
+   "chosen_by": "code",
+   "tool": "get_pods",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"pods\":[{\"name\":\"shop-85877b57b4-5smpj\",\"phase\":\"Running\",\"created\":\"2026-12-19T20:02:32Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":false,\"restarts\":3,\"now\":{\"state\":\"waiting\",\"reason\":\"CrashLoopBackOff\"},\"last_exit\":{\"state\":\"terminated\",\"reason\":\"Error\",\"exit_code\":1,\"started\":\"2026-12-19T20:03:10Z\",\"finished\":\"2026-12-19T20:03:11Z\"}}]},{\"name\":\"shop-7dcfbbcbc9-vqgd7\",\"phase\":\"Running\",\"created\":\"2026-12-19T19:52:31Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":0,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T19:52:32Z\"},\"last_exit\":null}]},{\"name\":\"shop-7dcfbbcbc9-zsfbt\",\"phase\":\"Running\",\"created\":\"2026-12-19T19:52:30Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":0,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T19:52:31Z\"},\"last_exit\":null}]}],\"pods_not_shown\":0,\"events_newest_first\":[{\"time\":\"2026-12-19T20:03:13Z\",\"type\":\"Warning\",\"reason\":\"BackOff\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Back-off restarting failed container shop in pod shop-85877b57b4-5smpj_shop(9ef79509-cdb6-44fe-afa7-2278e137bafe)\",\"count\":7},{\"time\":\"2026-12-19T20:03:11Z\",\"type\":\"Warning\",\"reason\":\"Unhealthy\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Readiness probe failed: Get \\\"http://10.244.0.101:8000/healthz\\\": dial tcp 10.244.0.101:8000: connect: connection refused\",\"count\":6},{\"time\":\"2026-12-19T20:03:10Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":4},{\"time\":\"2026-12-19T20:03:10Z\",\"type\":\"Normal\",\"reason\":\"Created\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Container created\",\"count\":4},{\"time\":\"2026-12-19T20:03:10Z\",\"type\":\"Normal\",\"reason\":\"Started\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Container started\",\"count\":4},{\"time\":\"2026-12-19T20:02:32Z\",\"type\":\"Normal\",\"reason\":\"Scheduled\",\"object\":\"Pod/shop-85877b57b4-5smpj\",\"message\":\"Successfully assigned shop/shop-85877b57b4-5smpj to ai-sre-control-plane\",\"count\":1},{\"time\":\"2026-12-19T20:02:32Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulCreate\",\"object\":\"ReplicaSet/shop-85877b57b4\",\"message\":\"Created pod: shop-85877b57b4-5smpj\",\"count\":1},{\"time\":\"2026-12-19T20:02:32Z\",\"type\":\"Normal\",\"reason\":\"ScalingReplicaSet\",\"object\":\"Deployment/shop\",\"message\":\"(combined from similar events): Scaled up replica set shop-85877b57b4 from 0 to 1\",\"count\":20},{\"time\":\"2026-12-19T19:52:32Z\",\"type\":\"Normal\",\"reason\":\"Started\",\"object\":\"Pod/shop-7dcfbbcbc9-vqgd7\",\"message\":\"Container started\",\"count\":1},{\"time\":\"2026-12-19T19:52:32Z\",\"type\":\"Warning\",\"reason\":\"Unhealthy\",\"object\":\"Pod/shop-7dcfbbcbc9-vqgd7\",\"message\":\"Readiness probe failed: Get \\\"http://10.244.0.100:8000/healthz\\\": dial tcp 10.244.0.100:8000: connect: connection refused\",\"count\":1},{\"time\":\"2026-12-19T19:52:32Z\",\"type\":\"Normal\",\"reason\":\"Killing\",\"object\":\"Pod/shop-845456d48b-rxlx6\",\"message\":\"Stopping container shop\",\"count\":1},{\"time\":\"2026-12-19T19:52:32Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulDelete\",\"object\":\"ReplicaSet/shop-845456d48b\",\"message\":\"Deleted pod: shop-845456d48b-rxlx6\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Scheduled\",\"object\":\"Pod/shop-7dcfbbcbc9-vqgd7\",\"message\":\"Successfully assigned shop/shop-7dcfbbcbc9-vqgd7 to ai-sre-control-plane\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-7dcfbbcbc9-vqgd7\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Created\",\"object\":\"Pod/shop-7dcfbbcbc9-vqgd7\",\"message\":\"Container created\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-7dcfbbcbc9-zsfbt\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Created\",\"object\":\"Pod/shop-7dcfbbcbc9-zsfbt\",\"message\":\"Container created\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"Started\",\"object\":\"Pod/shop-7dcfbbcbc9-zsfbt\",\"message\":\"Container started\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Warning\",\"reason\":\"Unhealthy\",\"object\":\"Pod/shop-7dcfbbcbc9-zsfbt\",\"message\":\"Readiness probe failed: Get \\\"http://10.244.0.99:8000/healthz\\\": dial tcp 10.244.0.99:8000: connect: connection refused\",\"count\":1},{\"time\":\"2026-12-19T19:52:31Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulCreate\",\"object\":\"ReplicaSet/shop-7dcfbbcbc9\",\"message\":\"Created pod: shop-7dcfbbcbc9-vqgd7\",\"count\":1}],\"events_not_shown\":144}",
+   "is_error": false,
+   "duration_ms": 15,
+   "at": "2026-12-19T20:03:29.494315+00:00"
+  },
+  {
+   "id": "E4",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "request_rate",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"request_rate\",\"unit\":\"requests per second\",\"lowest\":{\"time\":\"2026-12-19T19:52:59Z\",\"value\":19.0094},\"highest\":{\"time\":\"2026-12-19T19:39:29Z\",\"value\":120.14},\"latest\":{\"time\":\"2026-12-19T20:03:29Z\",\"value\":20.06},\"points\":[[\"19:33:29\",19.74],[\"19:34:59\",20.1],[\"19:36:29\",19.88],[\"19:37:59\",78.8],[\"19:39:29\",120.14],[\"19:40:59\",79.4662],[\"19:42:29\",20.06],[\"19:43:59\",20.12],[\"19:45:29\",20.02],[\"19:46:59\",20.04],[\"19:48:29\",19.94],[\"19:49:59\",19.78],[\"19:51:29\",20.3049],[\"19:52:59\",19.0094],[\"19:54:29\",19.92],[\"19:55:59\",19.86],[\"19:57:29\",19.94],[\"19:58:59\",19.92],[\"20:00:29\",19.94],[\"20:01:59\",19.8604],[\"20:03:29\",20.06]]}",
+   "is_error": false,
+   "duration_ms": 4,
+   "at": "2026-12-19T20:03:29.499155+00:00"
+  },
+  {
+   "id": "E5",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "error_ratio",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"error_ratio\",\"unit\":\"share of requests failing with a 5xx status, from 0 to 1\",\"lowest\":{\"time\":\"2026-12-19T19:33:29Z\",\"value\":0.0},\"highest\":{\"time\":\"2026-12-19T19:51:29Z\",\"value\":0.1753},\"latest\":{\"time\":\"2026-12-19T20:03:29Z\",\"value\":0.0},\"points\":[[\"19:33:29\",0.0],[\"19:34:59\",0.0],[\"19:36:29\",0.0],[\"19:37:59\",0.0],[\"19:39:29\",0.0],[\"19:40:59\",0.0],[\"19:42:29\",0.0],[\"19:43:59\",0.0],[\"19:45:29\",0.0],[\"19:46:59\",0.0],[\"19:48:29\",0.0],[\"19:49:59\",0.0],[\"19:51:29\",0.1753],[\"19:52:59\",0.1274],[\"19:54:29\",0.0],[\"19:55:59\",0.0],[\"19:57:29\",0.0],[\"19:58:59\",0.0],[\"20:00:29\",0.0],[\"20:01:59\",0.0],[\"20:03:29\",0.0]]}",
+   "is_error": false,
+   "duration_ms": 4,
+   "at": "2026-12-19T20:03:29.504015+00:00"
+  },
+  {
+   "id": "E6",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "latency_p95",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"latency_p95\",\"unit\":\"seconds, 95th percentile\",\"lowest\":{\"time\":\"2026-12-19T19:33:29Z\",\"value\":0.1475},\"highest\":{\"time\":\"2026-12-19T19:37:59Z\",\"value\":4.6985},\"latest\":{\"time\":\"2026-12-19T20:03:29Z\",\"value\":0.1475},\"points\":[[\"19:33:29\",0.1475],[\"19:34:59\",0.1475],[\"19:36:29\",0.1475],[\"19:37:59\",4.6985],[\"19:39:29\",0.2448],[\"19:40:59\",0.2179],[\"19:42:29\",0.1475],[\"19:43:59\",0.1475],[\"19:45:29\",0.1475],[\"19:46:59\",0.1475],[\"19:48:29\",0.1475],[\"19:49:59\",0.1475],[\"19:51:29\",0.1475],[\"19:52:59\",0.1475],[\"19:54:29\",0.1475],[\"19:55:59\",0.1475],[\"19:57:29\",0.1475],[\"19:58:59\",0.1475],[\"20:00:29\",0.1475],[\"20:01:59\",0.1475],[\"20:03:29\",0.1475]]}",
+   "is_error": false,
+   "duration_ms": 4,
+   "at": "2026-12-19T20:03:29.507971+00:00"
+  },
+  {
+   "id": "E7",
+   "chosen_by": "code",
+   "tool": "get_logs",
+   "arguments": {
+    "level": "errors",
+    "service": "shop"
+   },
+   "result": "{\"entries_read\":11,\"entries_matching\":1,\"groups_most_frequent_first\":[{\"count\":1,\"first\":\"2026-12-19T20:03:11Z\",\"last\":\"2026-12-19T20:03:11Z\",\"pods\":[\"shop-85877b57b4-5smpj\"],\"latest\":\"Traceback (most recent call last):\\n  File \\\"/usr/local/bin/uvicorn\\\", line 8, in <module>\\n    sys.exit(main())\\n             ^^^^^^\\n  File \\\"/usr/local/lib/python3.12/site-packages/click/core.py\\\", line 1653, in __call__\\n    return self.main(*args, **kwargs)\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"\\n... [cut] ...\\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"/usr/local/lib/python3.12/importlib/__init__.py\\\", line 90, in import_module\\n    return _bootstrap._gcd_import(name[level:], package, level)\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1387, in _gcd_import\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1360, in _find_and_load\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1331, in _find_and_load_unlocked\\n  File \\\"<frozen importlib._bootstrap>\\\", line 935, in _load_unlocked\\n  File \\\"<frozen importlib._bootstrap_external>\\\", line 999, in exec_module\\n  File \\\"<frozen importlib._bootstrap>\\\", line 488, in _call_with_frames_removed\\n  File \\\"/app/main.py\\\", line 20, in <module>\\n    DB_POOL_SIZE = int(os.environ.get(\\\"DB_POOL_SIZE\\\", \\\"4\\\"))\\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nValueError: invalid literal for int() with base 10: 'eight'\"}],\"groups_not_shown\":0}",
+   "is_error": false,
+   "duration_ms": 18,
+   "at": "2026-12-19T20:03:29.526094+00:00"
+  },
+  {
+   "id": "E8",
+   "chosen_by": "code",
+   "tool": "get_logs",
+   "arguments": {
+    "level": "errors",
+    "service": "shop",
+    "previous": true
+   },
+   "result": "{\"entries_read\":1,\"entries_matching\":1,\"groups_most_frequent_first\":[{\"count\":1,\"first\":\"2026-12-19T20:03:11Z\",\"last\":\"2026-12-19T20:03:11Z\",\"pods\":[\"shop-85877b57b4-5smpj\"],\"latest\":\"Traceback (most recent call last):\\n  File \\\"/usr/local/bin/uvicorn\\\", line 8, in <module>\\n    sys.exit(main())\\n             ^^^^^^\\n  File \\\"/usr/local/lib/python3.12/site-packages/click/core.py\\\", line 1653, in __call__\\n    return self.main(*args, **kwargs)\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"\\n... [cut] ...\\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"/usr/local/lib/python3.12/importlib/__init__.py\\\", line 90, in import_module\\n    return _bootstrap._gcd_import(name[level:], package, level)\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1387, in _gcd_import\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1360, in _find_and_load\\n  File \\\"<frozen importlib._bootstrap>\\\", line 1331, in _find_and_load_unlocked\\n  File \\\"<frozen importlib._bootstrap>\\\", line 935, in _load_unlocked\\n  File \\\"<frozen importlib._bootstrap_external>\\\", line 999, in exec_module\\n  File \\\"<frozen importlib._bootstrap>\\\", line 488, in _call_with_frames_removed\\n  File \\\"/app/main.py\\\", line 20, in <module>\\n    DB_POOL_SIZE = int(os.environ.get(\\\"DB_POOL_SIZE\\\", \\\"4\\\"))\\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nValueError: invalid literal for int() with base 10: 'eight'\"}],\"groups_not_shown\":0,\"pods_without_logs\":[\"shop-7dcfbbcbc9-vqgd7\",\"shop-7dcfbbcbc9-zsfbt\"]}",
+   "is_error": false,
+   "duration_ms": 8,
+   "at": "2026-12-19T20:03:29.534848+00:00"
+  }
+ ],
+ "diagnosis": {
+  "outcome": "diagnosed",
+  "evidence": [
+   {
+    "id": "E2",
+    "quote": "field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"",
+    "shows": "A new ConfigMap was applied just before the crash."
+   },
+   {
+    "id": "E7",
+    "quote": "ValueError: invalid literal for int() with base 10: 'eight'",
+    "shows": "The container crashes because DB_POOL_SIZE is set to a non‑numeric value."
+   }
+  ],
+  "problems": [
+   "This quote is not in E3: '\"created\":\"2026-12-19T20:02:32Z\",\"now\":{\"state\":\"waiting\",\"reason\":\"CrashLoopBackOff\"}'. Copy the text exactly."
+  ],
+  "confidence": "high",
+  "root_cause": "The rollout to ConfigMap shop-config-v2 set DB_POOL_SIZE to the string \"eight\", which cannot be parsed as an integer, causing the shop container to crash on startup."
+ },
+ "proposal": {
+  "action": "rollback",
+  "before": {
+   "replicas": 2,
+   "revision": 186,
+   "memory_limit": "256Mi"
+  },
+  "change": "Roll shop back from revision 186 to revision 185: spec.containers.shop.envFrom.0.configMapRef.name shop-config-v2 -> shop-config-v1",
+  "reason": "The crash is caused by the ConfigMap shop-config-v2 setting DB_POOL_SIZE to a non‑numeric string. Rolling back to revision 185 restores the envFrom reference to shop-config-v1, which contains a valid integer value, eliminating the startup failure.",
+  "service": "shop",
+  "expected": "Pods become Ready with 0 restarts; CrashLoopBackOff clears. Metric: pod_status_ready == 1 for both pods.",
+  "revision": 185,
+  "proposed_at": "2026-12-19T20:03:37.999762+00:00",
+  "expires_at": "2026-12-19T20:33:37.999762+00:00"
+ },
+ "decision": {
+  "action": "approved",
+  "by": "evals",
+  "by_what": "the test suite",
+  "at": "2026-12-19T20:03:43.817866+00:00",
+  "reason": null,
+  "made_in_cluster_at": "2026-12-19T20:03:42+00:00",
+  "answer": "Approved by evals. The fixer checks it again and applies it within a few seconds. See the result with `sre show 602`.",
+  "resumed_at": "2026-12-19T20:03:44.007568+00:00"
+ },
+ "fix": {
+  "status": "applied",
+  "reason": null,
+  "action": "rollback",
+  "patch": [
+   {
+    "op": "test",
+    "path": "/metadata/resourceVersion",
+    "value": "539217"
+   },
+   {
+    "op": "replace",
+    "path": "/spec/template",
+    "value": {
+     "spec": {
+      "dnsPolicy": "ClusterFirst",
+      "containers": [
+       {
+        "name": "shop",
+        "image": "shop:1.0.0",
+        "ports": [
+         {
+          "name": "http",
+          "protocol": "TCP",
+          "containerPort": 8000
+         }
+        ],
+        "envFrom": [
+         {
+          "configMapRef": {
+           "name": "shop-config-v1"
+          }
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "256Mi"
+         },
+         "requests": {
+          "cpu": "100m",
+          "memory": "64Mi"
+         }
+        },
+        "livenessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": "http",
+          "scheme": "HTTP"
+         },
+         "periodSeconds": 10,
+         "timeoutSeconds": 5,
+         "failureThreshold": 3,
+         "successThreshold": 1
+        },
+        "readinessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": "http",
+          "scheme": "HTTP"
+         },
+         "periodSeconds": 5,
+         "timeoutSeconds": 2,
+         "failureThreshold": 3,
+         "successThreshold": 1
+        },
+        "imagePullPolicy": "IfNotPresent",
+        "terminationMessagePath": "/dev/termination-log",
+        "terminationMessagePolicy": "File"
+       }
+      ],
+      "restartPolicy": "Always",
+      "schedulerName": "default-scheduler",
+      "securityContext": {
+       "runAsNonRoot": true
+      },
+      "terminationGracePeriodSeconds": 30
+     },
+     "metadata": {
+      "labels": {
+       "app": "shop"
+      }
+     }
+    }
+   }
+  ],
+  "before": {
+   "replicas": 2,
+   "revision": 186,
+   "memory_limit": "256Mi"
+  },
+  "after": {
+   "replicas": 2,
+   "revision": 187,
+   "memory_limit": "256Mi"
+  },
+  "fixer": "system:serviceaccount:sre:fixer",
+  "started_at": "2026-12-19T20:03:45+00:00",
+  "finished_at": "2026-12-19T20:03:45+00:00"
+ },
+ "verification": {
+  "status": "resolved",
+  "started_at": "2026-12-19T20:03:45.965658+00:00",
+  "deadline": "2026-12-19T20:08:45.965658+00:00",
+  "clear_since": "2026-12-19T20:05:38.206116+00:00",
+  "checks": [
+   {
+    "at": "2026-12-19T20:03:45.987442+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:04:02.017101+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:04:18.046791+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:04:34.092409+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:04:50.114429+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:05:06.149735+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:05:22.173972+00:00",
+    "seen": [
+     "PodCrashLooping's condition still holds, at 1"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T20:05:38.206116+00:00",
+    "seen": [
+     "PodCrashLooping's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.0 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T20:05:54.243345+00:00",
+    "seen": [
+     "PodCrashLooping's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 19.7 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T20:06:10.270427+00:00",
+    "seen": [
+     "PodCrashLooping's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.0 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T20:06:26.304225+00:00",
+    "seen": [
+     "PodCrashLooping's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.1 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T20:06:42.329676+00:00",
+    "seen": [
+     "PodCrashLooping's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.1 requests per second"
+    ],
+    "clear": true
+   }
+  ],
+  "verdict": "Resolved: the symptom has been gone since 20:05:38 UTC, 1 min 53 s after the fix, and stayed gone at every check for a minute: PodCrashLooping's condition no longer holds; all 2 pods ready on the latest version; serving 20.1 requests per second.",
+  "undo": null,
+  "finished_at": "2026-12-19T20:06:42.329676+00:00"
+ },
+ "remembered": {
+  "id": 72,
+  "symptom": "PodCrashLooping on shop: a shop pod is crash looping\nErrors in the logs: ValueError: invalid literal for int() with base 10: 'eight' (1 times)\nContainers: 2 running, 1 waiting (CrashLoopBackOff)\nLast exits: 1 Error (exit code 1)",
+  "root_cause": "The rollout to ConfigMap shop-config-v2 set DB_POOL_SIZE to the string \"eight\", which cannot be parsed as an integer, causing the shop container to crash on startup.",
+  "fix": "Roll shop back from revision 186 to revision 185: spec.containers.shop.envFrom.0.configMapRef.name shop-config-v2 -> shop-config-v1",
+  "outcome": "resolved",
+  "detail": "Resolved: the symptom was gone 1 min 53 s after the fix, and stayed gone.",
+  "remembered_at": "2026-12-19T20:06:42.329676+00:00"
+ }
+}

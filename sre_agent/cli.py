@@ -1,5 +1,5 @@
 """Investigate an alert, decide on proposed fixes, see what the agent remembers, check its connections,
-or run one of its tools by hand.
+run one of its tools by hand, or export investigations' whole records.
 
 Decisions go through the cluster, with your own kubectl sign-in for SRE_KUBE_CONTEXT, so Kubernetes
 vouches for who made them (sre_agent/decisions.py). A decision counts only in the cluster the fix is for,
@@ -12,18 +12,22 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import psycopg
 from kubernetes.client import ApiException, CustomObjectsApi
 
-from sre_agent import alerts, clusters, db, decisions, memory, store
+from sre_agent import alerts, clusters, db, decisions, export, memory, store
 from sre_agent.agent import Agent, ToolCall
 from sre_agent.fixes import FixProposer
 from sre_agent.kube import as_person, whoami
 from sre_agent.model import BedrockModel, ModelError, TitanEmbedder
 from sre_agent.settings import Settings
 from sre_agent.tools import TOOLS, ToolError, open_sources
+
+# Where `sre export` writes, for the replay site (docs/release.md).
+REPLAY = Path("replay/incidents")
 
 
 def check(settings: Settings) -> bool:
@@ -197,6 +201,18 @@ def show_changes(connection: psycopg.Connection) -> None:
             print("      Watching the symptom now.")
         elif row["verification"]:
             print(f"      {row['verdict']}")
+
+
+def export_records(
+    connection: psycopg.Connection, investigations: list[int], folder: Path, settings: Settings
+) -> None:
+    """Write each investigation's whole record to <folder>/<investigation>.json (sre_agent.export)."""
+    for investigation_id in investigations:
+        record = export.investigation(connection, investigation_id, settings)
+        if record is None:
+            sys.exit(f"There is no investigation {investigation_id}")
+        path = export.write(record, folder)
+        print(f"{path}: {record['incident']['alert']} on {record['service']}, {record['status']}")
 
 
 def show_clusters(connection: psycopg.Connection) -> None:
@@ -501,6 +517,11 @@ def main() -> None:
     add.add_argument("name")
     add.add_argument("--team", required=True, help="the team that runs it, whose memories it shares")
     add.add_argument("--max-per-hour", type=int, required=True, help="investigations an hour, at most")
+    out = commands.add_parser(
+        "export", help="write investigations' whole records as JSON, for an audit or the replay site"
+    )
+    out.add_argument("investigation", type=int, nargs="+")
+    out.add_argument("--to", type=Path, default=REPLAY, help=f"the folder to write to (default: {REPLAY})")
     args = parser.parse_args()
     settings = Settings()
 
@@ -520,9 +541,11 @@ def main() -> None:
             forget(person, args.memory, args.yes)
         return
 
-    if args.command in ("changes", "memory", "clusters", "add-cluster"):
+    if args.command in ("changes", "memory", "clusters", "add-cluster", "export"):
         with database(settings) as connection:
-            if args.command == "changes":
+            if args.command == "export":
+                export_records(connection, args.investigation, args.to, settings)
+            elif args.command == "changes":
                 show_changes(connection)
             elif args.command == "memory":
                 show_memories(connection)

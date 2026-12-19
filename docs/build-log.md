@@ -2,6 +2,33 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 2: the incidents exported
+
+A new command, `sre export`, writes one investigation's whole record to a JSON file: the alerts, every tool call and its answer, the past incidents the agent was shown, the diagnosis, the proposal, the decision, the fixer's change, the verifier's checks, and what was remembered. The eight incidents the owner chose are exported to `replay/incidents/` for step 3's replay site ([Releasing it](release.md#8-step-2-the-incidents-exported)).
+
+**The eight:** 595 a false alarm; 598 a poisoned log; 599 out of memory; 601 a bad release, shown 598's memory; 602 a bad setting; 603 a traffic surge; 604 a fix rejected; and 614, the burst's false alarm whose two proposals were refused. About 156 KB in all.
+
+**What changed**
+
+- **`sre_agent/export.py`:** builds the record from the database. Each call says whether code or the model chose it, worked out exactly from the calls code makes first. Each hint is rebuilt word for word by the code that wrote it. Older records are handled too: before 18 December no alerts read were recorded, so the incident's own alert is used.
+- **`sre_agent/privacy.py`:** the masking, moved out of `evals/report.py`, plus who decided. A program, such as the test suite (`evals`), keeps its name; anyone else becomes "a person". One `save` function writes every report and every export.
+- **`sre_agent/cli.py`:** `sre export N… [--to folder]`. `make replay-incidents` exports the eight.
+
+**Found along the way**
+
+- The first test run named the service `HighErrorRate/shop/shop`: the incident's key, which also names the alert when incidents are kept per kind. The service and its namespace now come from the first alert.
+- The guard test for the masking caught the export writing JSON itself. Both now go through `privacy.save`.
+- The first version showed every call as the model's in the 443 investigations from before 18 December. It now matches them against the incident's alert, and against code's earlier first calls.
+- None of the eight shows the model choosing a call: code's first calls were enough. 36 investigations in the database show it. Whether to add one is the owner's choice.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 735 pass, 29 new in `tests/test_export.py`. Records built the way the agent, a person, the fixer and the verifier make them: the record follows the incident to its memory; the hint reads as the agent saw it; the approver `jdoe7` and a made-up account number appear nowhere; code's calls are told from the model's in each version's format; every exported file is whole, every quote has its call, and no account number is left |
+| Planted mistakes | 19 deliberate mistakes in the export and the masking, one at a time; each made a test fail |
+| The exported files | The step 1 test passes with them present. The step 1 scan found no private value; its only hits were pod addresses inside the local cluster, `10.244.0.x`. Exporting them again gave the same bytes |
+
 ## 2026-12-20: Phase 5, step 1: the release check
 
 Phase 5, the release, has a plan of eight steps, in [Releasing it](release.md). Step 1 searched the whole history for anything private before anything goes public.

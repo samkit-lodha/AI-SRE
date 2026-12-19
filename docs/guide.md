@@ -1553,6 +1553,7 @@ uv run sre changes                # what the fixer did
 uv run sre show 1                 # the diagnosis, the fix and the verdict
 uv run sre show 1 --steps         # everything the agent saw, and every check after the fix
 uv run sre memory                 # what the agent remembers
+uv run sre export 1               # the whole record of investigation 1, as a file to share
 uv run sre pause "reason"         # stop all fixes (uv run sre unpause to allow them again)
 uv run faults reset               # put it back
 uv run evals bad-deploy --runs 1  # run one graded test (costs about a fifth of a cent)

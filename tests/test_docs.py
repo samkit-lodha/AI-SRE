@@ -15,7 +15,7 @@ CURRENT = [d for d in DOCS if d.name != "build-log.md"]
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 CODE = re.compile(r"`([^`\n]+)`")
-TOP = ("deploy/", "sre_agent/", "evals/", "loadtest/", "tests/", "docs/", "faults/")
+TOP = ("deploy/", "sre_agent/", "evals/", "loadtest/", "tests/", "docs/", "faults/", "replay/")
 RESULTS = re.compile(r"\b((?:loadtest|faults|approvals|drill-[a-z-]+)-20\d\d-\d\d-\d\d-\d{4})\b")
 
 

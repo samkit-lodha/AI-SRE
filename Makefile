@@ -6,12 +6,12 @@ CHART_VERSION := 96.2.1
 KEDA_VERSION  := 2.21.2
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down \
+.PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down replay-incidents \
 	second-cluster connect-b second-cluster-down \
 	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-connect aws-down
 
 help: ## Show the available commands
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-20s %s\n", $$1, $$2}'
 
 up: runtime cluster images monitoring keda shop agent ## Create the whole local environment
 
@@ -120,6 +120,13 @@ alertmanager: ## Open Alertmanager on localhost:9093
 
 down: ## Delete the cluster (Colima keeps running; stop it with `colima stop`)
 	kind delete cluster --name $(CLUSTER)
+
+# The incidents the replay site shows (docs/release.md, step 2): one of each kind of failure, the rejected
+# fix and the burst's false alarm. Each is read from the database `make connect` reaches.
+REPLAY_INCIDENTS := 595 598 599 601 602 603 604 614
+
+replay-incidents: ## Export the replay site's incidents from the database to replay/incidents (needs `make connect`)
+	uv run sre export $(REPLAY_INCIDENTS)
 
 # A second cluster, run by another team, whose alerts the central service investigates (docs/scale.md,
 # step 10). It needs `make up` first, and `make connect` running to list it in the database.

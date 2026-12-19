@@ -73,12 +73,13 @@ def test_masking_twice_changes_nothing():
 
 
 def test_every_report_is_saved_through_save():
-    """A writer of its own would skip the masking: every JSON report goes through evals.report.save."""
+    """A writer of its own would skip the masking: every JSON report and export goes through
+    sre_agent.privacy.save."""
     writers = [
         f"{path.relative_to(ROOT)}:{number}"
         for folder in ("evals", "loadtest", "faults", "sre_agent")
         for path in sorted((ROOT / folder).rglob("*.py"))
-        if path.name != "report.py"
+        if path.relative_to(ROOT) != Path("sre_agent/privacy.py")
         for number, line in enumerate(path.read_text().splitlines(), 1)
         if re.search(r"\.write_text\(.*json\.dumps", line)
     ]

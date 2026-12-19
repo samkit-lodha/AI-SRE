@@ -1,0 +1,160 @@
+{
+ "format": 1,
+ "investigation": 595,
+ "cluster": "ai-sre",
+ "namespace": "shop",
+ "service": "shop",
+ "status": "inconclusive",
+ "incident": {
+  "alert": "HighErrorRate",
+  "severity": "critical",
+  "started_at": "2026-12-19T18:58:12.404237+00:00",
+  "received_at": "2026-12-19T18:58:22.478886+00:00",
+  "resolved_at": "2026-12-19T18:58:52.479784+00:00",
+  "alerts": [
+   {
+    "name": "HighErrorRate",
+    "labels": {
+     "service": "shop",
+     "severity": "critical",
+     "alertname": "HighErrorRate",
+     "namespace": "shop"
+    },
+    "summary": "shop is failing 12% of requests",
+    "started_at": "2026-12-19T18:58:12.404237+00:00",
+    "received_at": "2026-12-19T18:58:22.478886+00:00",
+    "resolved_at": "2026-12-19T18:58:52.479784+00:00",
+    "read_by_this_investigation": true
+   }
+  ]
+ },
+ "work": {
+  "triggered_by": "alert",
+  "queued_at": "2026-12-19T18:58:22.478886+00:00",
+  "started_at": "2026-12-19T18:58:22.527509+00:00",
+  "finished_at": "2026-12-19T18:58:29.265236+00:00",
+  "worker": "sre-worker-7d4fbcccd6-xmfvs",
+  "model": "openai.gpt-oss-120b-1:0",
+  "model_requests": 1,
+  "input_tokens": 3278,
+  "output_tokens": 573,
+  "embedding_tokens": 28,
+  "cost_dollars": 0.000861,
+  "error": null
+ },
+ "symptom": "HighErrorRate on shop: shop is failing 12% of requests\nErrors in the logs: none\nContainers: 2 running",
+ "recalled": [],
+ "calls": [
+  {
+   "id": "E1",
+   "chosen_by": "code",
+   "tool": "get_deployment",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"name\":\"shop\",\"revision\":\"177\",\"replicas\":{\"wanted\":2,\"ready\":2,\"on_latest_revision\":2,\"unavailable\":0},\"containers\":[{\"name\":\"shop\",\"image\":\"shop:1.0.0\",\"requests\":{\"cpu\":\"100m\",\"memory\":\"64Mi\"},\"limits\":{\"memory\":\"256Mi\"},\"environment_from\":[\"ConfigMap shop-config-v1\"]}],\"conditions\":[{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\",\"since\":\"2026-12-18T16:51:51Z\"},{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"NewReplicaSetAvailable\",\"message\":\"ReplicaSet \\\"shop-7dcfbbcbc9\\\" has successfully progressed.\",\"since\":\"2026-12-13T14:40:31Z\"}]}",
+   "is_error": false,
+   "duration_ms": 26,
+   "at": "2026-12-19T18:58:22.591926+00:00"
+  },
+  {
+   "id": "E2",
+   "chosen_by": "code",
+   "tool": "get_rollout_history",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"revisions_newest_first\":[{\"revision\":177,\"rolled_out\":\"2026-12-19T07:11:05Z\",\"images\":[\"shop:1.0.0\"],\"compared_with\":176,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.1.0\",\"after\":\"shop:1.0.0\"}]},{\"revision\":176,\"rolled_out\":null,\"images\":[\"shop:1.1.0\"],\"compared_with\":175,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"}]},{\"revision\":175,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":174,\"changes\":[{\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v2\",\"after\":\"shop-config-v1\"}]},{\"revision\":174,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":173,\"changes\":[{\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v1\",\"after\":\"shop-config-v2\"}]},{\"revision\":173,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":172,\"changes\":[{\"field\":\"spec.containers.shop.resources.limits.memory\",\"before\":\"96Mi\",\"after\":\"256Mi\"}]},{\"revision\":172,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":171,\"changes\":[{\"field\":\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"}]}],\"older_revisions_not_shown\":171}",
+   "is_error": false,
+   "duration_ms": 12,
+   "at": "2026-12-19T18:58:22.604819+00:00"
+  },
+  {
+   "id": "E3",
+   "chosen_by": "code",
+   "tool": "get_pods",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"pods\":[{\"name\":\"shop-7dcfbbcbc9-456ph\",\"phase\":\"Running\",\"created\":\"2026-12-19T07:11:03Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":0,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T07:11:04Z\"},\"last_exit\":null}]},{\"name\":\"shop-7dcfbbcbc9-6nmwf\",\"phase\":\"Running\",\"created\":\"2026-12-19T07:10:57Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":0,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T07:10:58Z\"},\"last_exit\":null}]}],\"pods_not_shown\":0,\"events_newest_first\":[],\"events_not_shown\":0}",
+   "is_error": false,
+   "duration_ms": 12,
+   "at": "2026-12-19T18:58:22.617273+00:00"
+  },
+  {
+   "id": "E4",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "request_rate",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"request_rate\",\"unit\":\"requests per second\",\"lowest\":{\"time\":\"2026-12-19T18:40:22Z\",\"value\":19.8802},\"highest\":{\"time\":\"2026-12-19T18:55:22Z\",\"value\":20.18},\"latest\":{\"time\":\"2026-12-19T18:58:22Z\",\"value\":19.8802},\"points\":[[\"18:28:22\",20.02],[\"18:29:52\",20.06],[\"18:31:22\",19.9996],[\"18:32:52\",20.02],[\"18:34:22\",20.1398],[\"18:35:52\",20.0202],[\"18:37:22\",20.1217],[\"18:38:52\",20.0398],[\"18:40:22\",19.8802],[\"18:41:52\",20.1002],[\"18:43:22\",19.9798],[\"18:44:52\",20.06],[\"18:46:22\",20.1002],[\"18:47:52\",20.06],[\"18:49:22\",19.9796],[\"18:50:52\",20.0194],[\"18:52:22\",19.94],[\"18:53:52\",20.0602],[\"18:55:22\",20.18],[\"18:56:52\",19.9402],[\"18:58:22\",19.8802]]}",
+   "is_error": false,
+   "duration_ms": 12,
+   "at": "2026-12-19T18:58:22.629430+00:00"
+  },
+  {
+   "id": "E5",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "error_ratio",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"error_ratio\",\"unit\":\"share of requests failing with a 5xx status, from 0 to 1\",\"lowest\":{\"time\":\"2026-12-19T18:28:22Z\",\"value\":0.0},\"highest\":{\"time\":\"2026-12-19T18:28:22Z\",\"value\":0.0},\"latest\":{\"time\":\"2026-12-19T18:58:22Z\",\"value\":0.0},\"points\":[[\"18:28:22\",0.0],[\"18:29:52\",0.0],[\"18:31:22\",0.0],[\"18:32:52\",0.0],[\"18:34:22\",0.0],[\"18:35:52\",0.0],[\"18:37:22\",0.0],[\"18:38:52\",0.0],[\"18:40:22\",0.0],[\"18:41:52\",0.0],[\"18:43:22\",0.0],[\"18:44:52\",0.0],[\"18:46:22\",0.0],[\"18:47:52\",0.0],[\"18:49:22\",0.0],[\"18:50:52\",0.0],[\"18:52:22\",0.0],[\"18:53:52\",0.0],[\"18:55:22\",0.0],[\"18:56:52\",0.0],[\"18:58:22\",0.0]]}",
+   "is_error": false,
+   "duration_ms": 8,
+   "at": "2026-12-19T18:58:22.638309+00:00"
+  },
+  {
+   "id": "E6",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "latency_p95",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"latency_p95\",\"unit\":\"seconds, 95th percentile\",\"lowest\":{\"time\":\"2026-12-19T18:29:52Z\",\"value\":0.1475},\"highest\":{\"time\":\"2026-12-19T18:37:22Z\",\"value\":0.148},\"latest\":{\"time\":\"2026-12-19T18:58:22Z\",\"value\":0.1475},\"points\":[[\"18:28:22\",0.1476],[\"18:29:52\",0.1475],[\"18:31:22\",0.1475],[\"18:32:52\",0.1475],[\"18:34:22\",0.1475],[\"18:35:52\",0.1475],[\"18:37:22\",0.148],[\"18:38:52\",0.1475],[\"18:40:22\",0.1475],[\"18:41:52\",0.1475],[\"18:43:22\",0.1475],[\"18:44:52\",0.1475],[\"18:46:22\",0.1475],[\"18:47:52\",0.1475],[\"18:49:22\",0.1475],[\"18:50:52\",0.1475],[\"18:52:22\",0.1475],[\"18:53:52\",0.1475],[\"18:55:22\",0.1475],[\"18:56:52\",0.1475],[\"18:58:22\",0.1475]]}",
+   "is_error": false,
+   "duration_ms": 11,
+   "at": "2026-12-19T18:58:22.650999+00:00"
+  },
+  {
+   "id": "E7",
+   "chosen_by": "code",
+   "tool": "get_logs",
+   "arguments": {
+    "level": "errors",
+    "service": "shop"
+   },
+   "result": "{\"entries_read\":0,\"entries_matching\":0,\"groups_most_frequent_first\":[],\"groups_not_shown\":0}",
+   "is_error": false,
+   "duration_ms": 30,
+   "at": "2026-12-19T18:58:22.682205+00:00"
+  }
+ ],
+ "diagnosis": {
+  "outcome": "inconclusive",
+  "evidence": [
+   {
+    "id": "E5",
+    "quote": "\"latest\":{\"time\":\"2026-12-19T18:58:22Z\",\"value\":0.0}",
+    "shows": "The error_ratio metric shows 0% failures at the time of the alert."
+   },
+   {
+    "id": "E7",
+    "quote": "\"entries_read\":0,\"entries_matching\":0",
+    "shows": "No error log entries were found for the service."
+   }
+  ],
+  "problems": [],
+  "confidence": "medium",
+  "root_cause": "The error ratio metric is zero and no error logs are present, so the HighErrorRate alert does not correspond to an actual increase in failures; the alert appears to be a false positive."
+ },
+ "proposal": null,
+ "decision": null,
+ "fix": null,
+ "verification": null,
+ "remembered": null
+}

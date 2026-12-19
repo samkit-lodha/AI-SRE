@@ -1,0 +1,400 @@
+{
+ "format": 1,
+ "investigation": 599,
+ "cluster": "ai-sre",
+ "namespace": "shop",
+ "service": "shop",
+ "status": "resolved",
+ "incident": {
+  "alert": "ContainerOOMKilled",
+  "severity": "critical",
+  "started_at": "2026-12-19T19:25:53.584000+00:00",
+  "received_at": "2026-12-19T19:26:09.158796+00:00",
+  "resolved_at": "2026-12-19T19:26:54.917203+00:00",
+  "alerts": [
+   {
+    "name": "ContainerOOMKilled",
+    "labels": {
+     "job": "kube-state-metrics",
+     "pod": "shop-6c68898fd5-g86q4",
+     "uid": "ae95e704-5668-471b-9556-d61cee7025b6",
+     "reason": "OOMKilled",
+     "service": "monitoring-kube-state-metrics",
+     "endpoint": "http",
+     "instance": "10.244.0.5:8080",
+     "severity": "critical",
+     "alertname": "ContainerOOMKilled",
+     "container": "shop",
+     "namespace": "shop",
+     "prometheus": "monitoring/monitoring-kube-prometheus-prometheus"
+    },
+    "summary": "shop-6c68898fd5-g86q4 was killed for exceeding its memory limit",
+    "started_at": "2026-12-19T19:25:53.584000+00:00",
+    "received_at": "2026-12-19T19:26:09.158796+00:00",
+    "resolved_at": "2026-12-19T19:26:54.917203+00:00",
+    "read_by_this_investigation": true
+   },
+   {
+    "name": "ContainerOOMKilled",
+    "labels": {
+     "job": "kube-state-metrics",
+     "pod": "shop-6c68898fd5-pn82p",
+     "uid": "f2f204d5-a4a6-42b9-bf93-b3ba494c325f",
+     "reason": "OOMKilled",
+     "service": "monitoring-kube-state-metrics",
+     "endpoint": "http",
+     "instance": "10.244.0.5:8080",
+     "severity": "critical",
+     "alertname": "ContainerOOMKilled",
+     "container": "shop",
+     "namespace": "shop",
+     "prometheus": "monitoring/monitoring-kube-prometheus-prometheus"
+    },
+    "summary": "shop-6c68898fd5-pn82p was killed for exceeding its memory limit",
+    "started_at": "2026-12-19T19:25:53.584000+00:00",
+    "received_at": "2026-12-19T19:26:09.164780+00:00",
+    "resolved_at": "2026-12-19T19:26:54.917203+00:00",
+    "read_by_this_investigation": true
+   }
+  ]
+ },
+ "work": {
+  "triggered_by": "alert",
+  "queued_at": "2026-12-19T19:26:09.158796+00:00",
+  "started_at": "2026-12-19T19:26:11.172011+00:00",
+  "finished_at": "2026-12-19T19:26:18.622158+00:00",
+  "worker": "sre-worker-7d4fbcccd6-xmfvs",
+  "model": "openai.gpt-oss-120b-1:0",
+  "model_requests": 2,
+  "input_tokens": 6467,
+  "output_tokens": 866,
+  "embedding_tokens": 47,
+  "cost_dollars": 0.001535,
+  "error": null
+ },
+ "symptom": "ContainerOOMKilled on shop: a shop pod was killed for exceeding its memory limit\nErrors in the logs: none\nContainers: 2 running\nLast exits: 2 OOMKilled (exit code 137)",
+ "recalled": [],
+ "calls": [
+  {
+   "id": "E1",
+   "chosen_by": "code",
+   "tool": "get_deployment",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"name\":\"shop\",\"revision\":\"180\",\"replicas\":{\"wanted\":2,\"ready\":2,\"on_latest_revision\":2,\"unavailable\":0},\"containers\":[{\"name\":\"shop\",\"image\":\"shop:1.0.0\",\"requests\":{\"cpu\":\"100m\",\"memory\":\"64Mi\"},\"limits\":{\"memory\":\"96Mi\"},\"environment_from\":[\"ConfigMap shop-config-v1\"]}],\"conditions\":[{\"type\":\"Progressing\",\"status\":\"True\",\"reason\":\"NewReplicaSetAvailable\",\"message\":\"ReplicaSet \\\"shop-6c68898fd5\\\" has successfully progressed.\",\"since\":\"2026-12-13T14:40:31Z\"},{\"type\":\"Available\",\"status\":\"True\",\"reason\":\"MinimumReplicasAvailable\",\"message\":\"Deployment has minimum availability.\",\"since\":\"2026-12-19T19:25:41Z\"}]}",
+   "is_error": false,
+   "duration_ms": 31,
+   "at": "2026-12-19T19:26:11.251320+00:00"
+  },
+  {
+   "id": "E2",
+   "chosen_by": "code",
+   "tool": "get_rollout_history",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"revisions_newest_first\":[{\"revision\":180,\"rolled_out\":\"2026-12-19T19:24:36Z\",\"images\":[\"shop:1.0.0\"],\"compared_with\":179,\"changes\":[{\"field\":\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"}]},{\"revision\":179,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":178,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.1.0\",\"after\":\"shop:1.0.0\"}]},{\"revision\":178,\"rolled_out\":null,\"images\":[\"shop:1.1.0\"],\"compared_with\":177,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"}]},{\"revision\":177,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":176,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.1.0\",\"after\":\"shop:1.0.0\"}]},{\"revision\":176,\"rolled_out\":null,\"images\":[\"shop:1.1.0\"],\"compared_with\":175,\"changes\":[{\"field\":\"spec.containers.shop.image\",\"before\":\"shop:1.0.0\",\"after\":\"shop:1.1.0\"}]},{\"revision\":175,\"rolled_out\":null,\"images\":[\"shop:1.0.0\"],\"compared_with\":174,\"changes\":[{\"field\":\"spec.containers.shop.envFrom.0.configMapRef.name\",\"before\":\"shop-config-v2\",\"after\":\"shop-config-v1\"}]}],\"older_revisions_not_shown\":174}",
+   "is_error": false,
+   "duration_ms": 26,
+   "at": "2026-12-19T19:26:11.279373+00:00"
+  },
+  {
+   "id": "E3",
+   "chosen_by": "code",
+   "tool": "get_pods",
+   "arguments": {
+    "service": "shop"
+   },
+   "result": "{\"pods\":[{\"name\":\"shop-6c68898fd5-pn82p\",\"phase\":\"Running\",\"created\":\"2026-12-19T19:24:35Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":1,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T19:25:40Z\"},\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137,\"started\":\"2026-12-19T19:24:35Z\",\"finished\":\"2026-12-19T19:25:40Z\"}}]},{\"name\":\"shop-6c68898fd5-g86q4\",\"phase\":\"Running\",\"created\":\"2026-12-19T19:24:34Z\",\"containers\":[{\"name\":\"shop\",\"image\":\"docker.io/library/shop:1.0.0\",\"ready\":true,\"restarts\":1,\"now\":{\"state\":\"running\",\"since\":\"2026-12-19T19:25:40Z\"},\"last_exit\":{\"state\":\"terminated\",\"reason\":\"OOMKilled\",\"exit_code\":137,\"started\":\"2026-12-19T19:24:34Z\",\"finished\":\"2026-12-19T19:25:39Z\"}}]}],\"pods_not_shown\":0,\"events_newest_first\":[{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-6c68898fd5-g86q4\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Created\",\"object\":\"Pod/shop-6c68898fd5-g86q4\",\"message\":\"Container created\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Started\",\"object\":\"Pod/shop-6c68898fd5-g86q4\",\"message\":\"Container started\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Warning\",\"reason\":\"Unhealthy\",\"object\":\"Pod/shop-6c68898fd5-g86q4\",\"message\":\"Readiness probe failed: Get \\\"http://10.244.0.85:8000/healthz\\\": dial tcp 10.244.0.85:8000: connect: connection refused\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-6c68898fd5-pn82p\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Created\",\"object\":\"Pod/shop-6c68898fd5-pn82p\",\"message\":\"Container created\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Normal\",\"reason\":\"Started\",\"object\":\"Pod/shop-6c68898fd5-pn82p\",\"message\":\"Container started\",\"count\":2},{\"time\":\"2026-12-19T19:25:40Z\",\"type\":\"Warning\",\"reason\":\"Unhealthy\",\"object\":\"Pod/shop-6c68898fd5-pn82p\",\"message\":\"Readiness probe failed: Get \\\"http://10.244.0.86:8000/healthz\\\": dial tcp 10.244.0.86:8000: connect: connection refused\",\"count\":2},{\"time\":\"2026-12-19T19:24:36Z\",\"type\":\"Normal\",\"reason\":\"Killing\",\"object\":\"Pod/shop-7dcfbbcbc9-t4skj\",\"message\":\"Stopping container shop\",\"count\":1},{\"time\":\"2026-12-19T19:24:36Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulDelete\",\"object\":\"ReplicaSet/shop-7dcfbbcbc9\",\"message\":\"Deleted pod: shop-7dcfbbcbc9-t4skj\",\"count\":1},{\"time\":\"2026-12-19T19:24:36Z\",\"type\":\"Normal\",\"reason\":\"ScalingReplicaSet\",\"object\":\"Deployment/shop\",\"message\":\"Scaled down replica set shop-7dcfbbcbc9 from 1 to 0\",\"count\":3},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"Scheduled\",\"object\":\"Pod/shop-6c68898fd5-pn82p\",\"message\":\"Successfully assigned shop/shop-6c68898fd5-pn82p to ai-sre-control-plane\",\"count\":1},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulCreate\",\"object\":\"ReplicaSet/shop-6c68898fd5\",\"message\":\"Created pod: shop-6c68898fd5-pn82p\",\"count\":1},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"Killing\",\"object\":\"Pod/shop-7dcfbbcbc9-wmj24\",\"message\":\"Stopping container shop\",\"count\":1},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulDelete\",\"object\":\"ReplicaSet/shop-7dcfbbcbc9\",\"message\":\"Deleted pod: shop-7dcfbbcbc9-wmj24\",\"count\":1},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"ScalingReplicaSet\",\"object\":\"Deployment/shop\",\"message\":\"Scaled down replica set shop-7dcfbbcbc9 from 2 to 1\",\"count\":3},{\"time\":\"2026-12-19T19:24:35Z\",\"type\":\"Normal\",\"reason\":\"ScalingReplicaSet\",\"object\":\"Deployment/shop\",\"message\":\"(combined from similar events): Scaled up replica set shop-6c68898fd5 from 1 to 2\",\"count\":3},{\"time\":\"2026-12-19T19:24:34Z\",\"type\":\"Normal\",\"reason\":\"Scheduled\",\"object\":\"Pod/shop-6c68898fd5-g86q4\",\"message\":\"Successfully assigned shop/shop-6c68898fd5-g86q4 to ai-sre-control-plane\",\"count\":1},{\"time\":\"2026-12-19T19:24:34Z\",\"type\":\"Normal\",\"reason\":\"SuccessfulCreate\",\"object\":\"ReplicaSet/shop-6c68898fd5\",\"message\":\"Created pod: shop-6c68898fd5-g86q4\",\"count\":1},{\"time\":\"2026-12-19T19:14:34Z\",\"type\":\"Normal\",\"reason\":\"Pulled\",\"object\":\"Pod/shop-7dcfbbcbc9-wmj24\",\"message\":\"Container image \\\"shop:1.0.0\\\" already present on machine and can be accessed by the pod\",\"count\":1}],\"events_not_shown\":54}",
+   "is_error": false,
+   "duration_ms": 26,
+   "at": "2026-12-19T19:26:11.307747+00:00"
+  },
+  {
+   "id": "E4",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "request_rate",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"request_rate\",\"unit\":\"requests per second\",\"lowest\":{\"time\":\"2026-12-19T19:26:11Z\",\"value\":18.0},\"highest\":{\"time\":\"2026-12-19T19:02:11Z\",\"value\":119.4006},\"latest\":{\"time\":\"2026-12-19T19:26:11Z\",\"value\":18.0},\"points\":[[\"18:56:11\",20.16],[\"18:57:41\",20.1798],[\"18:59:11\",50.18],[\"19:00:41\",78.42],[\"19:02:11\",119.4006],[\"19:03:41\",20.2798],[\"19:05:11\",20.1802],[\"19:06:41\",20.0998],[\"19:08:11\",20.0202],[\"19:09:41\",19.86],[\"19:11:11\",19.76],[\"19:12:41\",19.9398],[\"19:14:11\",20.42],[\"19:15:41\",20.4692],[\"19:17:11\",20.08],[\"19:18:41\",19.9],[\"19:20:11\",20.2],[\"19:21:41\",20.14],[\"19:23:11\",19.78],[\"19:24:41\",18.3925],[\"19:26:11\",18.0]]}",
+   "is_error": false,
+   "duration_ms": 14,
+   "at": "2026-12-19T19:26:11.322312+00:00"
+  },
+  {
+   "id": "E5",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "error_ratio",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"error_ratio\",\"unit\":\"share of requests failing with a 5xx status, from 0 to 1\",\"lowest\":{\"time\":\"2026-12-19T18:56:11Z\",\"value\":0.0},\"highest\":{\"time\":\"2026-12-19T19:14:11Z\",\"value\":0.2684},\"latest\":{\"time\":\"2026-12-19T19:26:11Z\",\"value\":0.0},\"points\":[[\"18:56:11\",0.0],[\"18:57:41\",0.0],[\"18:59:11\",0.0],[\"19:00:41\",0.0],[\"19:02:11\",0.0],[\"19:03:41\",0.0],[\"19:05:11\",0.0],[\"19:06:41\",0.0],[\"19:08:11\",0.0],[\"19:09:41\",0.0],[\"19:11:11\",0.0],[\"19:12:41\",0.0],[\"19:14:11\",0.2684],[\"19:15:41\",0.0239],[\"19:17:11\",0.006],[\"19:18:41\",0.0],[\"19:20:11\",0.0],[\"19:21:41\",0.0],[\"19:23:11\",0.0],[\"19:24:41\",0.0],[\"19:26:11\",0.0]]}",
+   "is_error": false,
+   "duration_ms": 5,
+   "at": "2026-12-19T19:26:11.328239+00:00"
+  },
+  {
+   "id": "E6",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "latency_p95",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"latency_p95\",\"unit\":\"seconds, 95th percentile\",\"lowest\":{\"time\":\"2026-12-19T18:56:11Z\",\"value\":0.1475},\"highest\":{\"time\":\"2026-12-19T19:00:41Z\",\"value\":4.8102},\"latest\":{\"time\":\"2026-12-19T19:26:11Z\",\"value\":0.1478},\"points\":[[\"18:56:11\",0.1475],[\"18:57:41\",0.1475],[\"18:59:11\",4.6288],[\"19:00:41\",4.8102],[\"19:02:11\",0.2049],[\"19:03:41\",0.1475],[\"19:05:11\",0.1475],[\"19:06:41\",0.1475],[\"19:08:11\",0.1475],[\"19:09:41\",0.1475],[\"19:11:11\",0.1475],[\"19:12:41\",0.1475],[\"19:14:11\",0.1475],[\"19:15:41\",0.1475],[\"19:17:11\",0.1475],[\"19:18:41\",0.1475],[\"19:20:11\",0.1475],[\"19:21:41\",0.1475],[\"19:23:11\",0.1475],[\"19:24:41\",0.1475],[\"19:26:11\",0.1478]]}",
+   "is_error": false,
+   "duration_ms": 7,
+   "at": "2026-12-19T19:26:11.336019+00:00"
+  },
+  {
+   "id": "E7",
+   "chosen_by": "code",
+   "tool": "get_logs",
+   "arguments": {
+    "level": "errors",
+    "service": "shop"
+   },
+   "result": "{\"entries_read\":10,\"entries_matching\":0,\"groups_most_frequent_first\":[],\"groups_not_shown\":0}",
+   "is_error": false,
+   "duration_ms": 39,
+   "at": "2026-12-19T19:26:11.375510+00:00"
+  },
+  {
+   "id": "E8",
+   "chosen_by": "code",
+   "tool": "get_metric",
+   "arguments": {
+    "metric": "memory",
+    "service": "shop"
+   },
+   "result": "{\"metric\":\"memory\",\"unit\":\"MiB used by the largest pod\",\"lowest\":{\"time\":\"2026-12-19T19:24:41Z\",\"value\":11.043},\"highest\":{\"time\":\"2026-12-19T19:02:11Z\",\"value\":120.0},\"latest\":{\"time\":\"2026-12-19T19:26:11Z\",\"value\":53.6641},\"points\":[[\"18:56:11\",112.8633],[\"18:57:41\",112.8672],[\"18:59:11\",118.5586],[\"19:00:41\",119.8906],[\"19:02:11\",120.0],[\"19:03:41\",119.2812],[\"19:05:11\",119.2852],[\"19:06:41\",119.2852],[\"19:08:11\",119.2891],[\"19:09:41\",119.2891],[\"19:11:11\",119.2852],[\"19:12:41\",115.8164],[\"19:14:11\",103.7188],[\"19:15:41\",99.2891],[\"19:17:11\",113.0234],[\"19:18:41\",113.082],[\"19:20:11\",113.1406],[\"19:21:41\",113.3438],[\"19:23:11\",113.1445],[\"19:24:41\",11.043],[\"19:26:11\",53.6641]]}",
+   "is_error": false,
+   "duration_ms": 3,
+   "at": "2026-12-19T19:26:11.378818+00:00"
+  }
+ ],
+ "diagnosis": {
+  "outcome": "diagnosed",
+  "evidence": [
+   {
+    "id": "E2",
+    "quote": "\"spec.containers.shop.resources.limits.memory\",\"before\":\"256Mi\",\"after\":\"96Mi\"",
+    "shows": "A recent rollout changed the memory limit to 96Mi just before the OOM events."
+   },
+   {
+    "id": "E3",
+    "quote": "\"reason\":\"OOMKilled\",\"exit_code\":137",
+    "shows": "Both pods were terminated due to OOM shortly after being started."
+   },
+   {
+    "id": "E8",
+    "quote": "\"highest\":{\"time\":\"2026-12-19T19:02:11Z\",\"value\":120.0}",
+    "shows": "The pod's memory usage reached ~120Mi, exceeding the new 96Mi limit."
+   }
+  ],
+  "problems": [],
+  "confidence": "high",
+  "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 180, which is below the container's typical memory usage (~120Mi), causing the two shop pods to exceed the limit and be OOMKilled."
+ },
+ "proposal": {
+  "action": "rollback",
+  "before": {
+   "replicas": 2,
+   "revision": 180,
+   "memory_limit": "96Mi"
+  },
+  "change": "Roll shop back from revision 180 to revision 179: spec.containers.shop.resources.limits.memory 96Mi -> 256Mi",
+  "reason": "The OOMKilled events are caused by the memory limit being reduced to 96Mi in revision 180, which is below the container's typical usage (~120Mi). Rolling back to revision 179 restores the memory limit to 256Mi, eliminating the root cause without reintroducing any other changes.",
+  "service": "shop",
+  "expected": "Pod OOMKilled count drops to 0 and restarts stop; memory usage (~120Mi) stays within the 256Mi limit.",
+  "revision": 179,
+  "proposed_at": "2026-12-19T19:26:18.622158+00:00",
+  "expires_at": "2026-12-19T19:56:18.622158+00:00"
+ },
+ "decision": {
+  "action": "approved",
+  "by": "evals",
+  "by_what": "the test suite",
+  "at": "2026-12-19T19:26:20.403976+00:00",
+  "reason": null,
+  "made_in_cluster_at": "2026-12-19T19:26:19+00:00",
+  "answer": "Approved by evals. The fixer checks it again and applies it within a few seconds. See the result with `sre show 599`.",
+  "resumed_at": "2026-12-19T19:26:20.626248+00:00"
+ },
+ "fix": {
+  "status": "applied",
+  "reason": null,
+  "action": "rollback",
+  "patch": [
+   {
+    "op": "test",
+    "path": "/metadata/resourceVersion",
+    "value": "534387"
+   },
+   {
+    "op": "replace",
+    "path": "/spec/template",
+    "value": {
+     "spec": {
+      "dnsPolicy": "ClusterFirst",
+      "containers": [
+       {
+        "name": "shop",
+        "image": "shop:1.0.0",
+        "ports": [
+         {
+          "name": "http",
+          "protocol": "TCP",
+          "containerPort": 8000
+         }
+        ],
+        "envFrom": [
+         {
+          "configMapRef": {
+           "name": "shop-config-v1"
+          }
+         }
+        ],
+        "resources": {
+         "limits": {
+          "memory": "256Mi"
+         },
+         "requests": {
+          "cpu": "100m",
+          "memory": "64Mi"
+         }
+        },
+        "livenessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": "http",
+          "scheme": "HTTP"
+         },
+         "periodSeconds": 10,
+         "timeoutSeconds": 5,
+         "failureThreshold": 3,
+         "successThreshold": 1
+        },
+        "readinessProbe": {
+         "httpGet": {
+          "path": "/healthz",
+          "port": "http",
+          "scheme": "HTTP"
+         },
+         "periodSeconds": 5,
+         "timeoutSeconds": 2,
+         "failureThreshold": 3,
+         "successThreshold": 1
+        },
+        "imagePullPolicy": "IfNotPresent",
+        "terminationMessagePath": "/dev/termination-log",
+        "terminationMessagePolicy": "File"
+       }
+      ],
+      "restartPolicy": "Always",
+      "schedulerName": "default-scheduler",
+      "securityContext": {
+       "runAsNonRoot": true
+      },
+      "terminationGracePeriodSeconds": 30
+     },
+     "metadata": {
+      "labels": {
+       "app": "shop"
+      }
+     }
+    }
+   }
+  ],
+  "before": {
+   "replicas": 2,
+   "revision": 180,
+   "memory_limit": "96Mi"
+  },
+  "after": {
+   "replicas": 2,
+   "revision": 181,
+   "memory_limit": "256Mi"
+  },
+  "fixer": "system:serviceaccount:sre:fixer",
+  "started_at": "2026-12-19T19:26:21+00:00",
+  "finished_at": "2026-12-19T19:26:21+00:00"
+ },
+ "verification": {
+  "status": "resolved",
+  "started_at": "2026-12-19T19:26:24.147951+00:00",
+  "deadline": "2026-12-19T19:31:24.147951+00:00",
+  "clear_since": "2026-12-19T19:26:40.221188+00:00",
+  "checks": [
+   {
+    "at": "2026-12-19T19:26:24.185276+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition still holds, at 1",
+     "the rollout isn't finished: 2 of 2 pods ready, 1 on the latest version, 3 in all"
+    ],
+    "clear": false
+   },
+   {
+    "at": "2026-12-19T19:26:40.221188+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 16.5 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T19:26:56.256356+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 19.9 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T19:27:12.287848+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.0 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T19:27:28.306101+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 19.6 requests per second"
+    ],
+    "clear": true
+   },
+   {
+    "at": "2026-12-19T19:27:44.335151+00:00",
+    "seen": [
+     "ContainerOOMKilled's condition no longer holds",
+     "all 2 pods ready on the latest version",
+     "serving 20.1 requests per second"
+    ],
+    "clear": true
+   }
+  ],
+  "verdict": "Resolved: the symptom has been gone since 19:26:40 UTC, 19 s after the fix, and stayed gone at every check for a minute: ContainerOOMKilled's condition no longer holds; all 2 pods ready on the latest version; serving 20.1 requests per second.",
+  "undo": null,
+  "finished_at": "2026-12-19T19:27:44.335151+00:00"
+ },
+ "remembered": {
+  "id": 69,
+  "symptom": "ContainerOOMKilled on shop: a shop pod was killed for exceeding its memory limit\nErrors in the logs: none\nContainers: 2 running\nLast exits: 2 OOMKilled (exit code 137)",
+  "root_cause": "The memory limit was reduced from 256Mi to 96Mi in revision 180, which is below the container's typical memory usage (~120Mi), causing the two shop pods to exceed the limit and be OOMKilled.",
+  "fix": "Roll shop back from revision 180 to revision 179: spec.containers.shop.resources.limits.memory 96Mi -> 256Mi",
+  "outcome": "resolved",
+  "detail": "Resolved: the symptom was gone 19 s after the fix, and stayed gone.",
+  "remembered_at": "2026-12-19T19:27:44.335151+00:00"
+ }
+}

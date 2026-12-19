@@ -1394,7 +1394,7 @@ $ SRE_KUBE_CONTEXT=eks-ai-sre uv run faults verify bad-deploy
 PASS  bad-deploy: HighErrorRate fired in 93s, cleared in 56s (firing: ['HighErrorRate'])
 ```
 
-**The tests' reports leave the account number out too.** The tests save what they saw in `evals/results/`, and on EKS that can name the account. The faults test keeps every change Kubernetes records, and Kubernetes records the shop's images by their full address, with the account number in it. An AWS error names the identity it refused by its ARN, which holds the number too. Since 19 December every report is saved through one function, `evals/report.py`, which puts `<account>` in its place:
+**The tests' reports leave the account number out too.** The tests save what they saw in `evals/results/`, and on EKS that can name the account. The faults test keeps every change Kubernetes records, and Kubernetes records the shop's images by their full address, with the account number in it. An AWS error names the identity it refused by its ARN, which holds the number too. Since 19 December every report is saved through one function, which puts `<account>` in its place. Since 20 December it lives in `sre_agent/privacy.py`, and `sre export` writes the replay site's incidents through it too ([Releasing it](release.md#what-is-masked-and-what-isnt)):
 
 | Kubernetes or AWS wrote | The report says |
 | --- | --- |

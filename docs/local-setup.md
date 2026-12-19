@@ -233,6 +233,18 @@ kubectl --context kind-ai-sre auth can-i --list -n shop --as=system:serviceaccou
 
 After changing the agent's code, run `make agent` to deploy it and the fixer.
 
+## Export an investigation
+
+`sre export` writes one investigation's whole record to a JSON file, for an audit or for the replay site: the alerts, every tool call and its answer, the past incidents the agent was shown, the diagnosis, the proposal, the decision, the fixer's change, the verifier's checks, and what was remembered. People's names are written as "a person" and the AWS account's number as `<account>`, so the file can be shared. Nothing is run again and no model is called.
+
+```sh
+uv run sre export 601                     # into replay/incidents/601.json
+uv run sre export 601 614 --to exported   # several, into another folder
+make replay-incidents                     # the eight incidents the replay site shows
+```
+
+[Releasing it](release.md#8-step-2-the-incidents-exported) describes what a file holds and what is masked.
+
 ## Run the test suite
 
 The test suite breaks the app, lets the agent in the cluster investigate and propose a fix, then decides on the fix the way a careful person would: it approves the fix only if its grading finds it right, and rejects it otherwise. It then follows the fix through the fixer and the verifier. With `make connect` running:
