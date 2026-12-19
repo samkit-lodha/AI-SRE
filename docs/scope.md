@@ -1,6 +1,6 @@
 # Scope
 
-> **Status:** in use since Phase 0. Phases 0 to 4 are done (19 December 2026), and Phase 5, the release, is next. The success targets below were met in every phase so far.
+> **Status:** in use since Phase 0. Phases 0 to 4 are done (19 December 2026). Phase 5, the release, started on 20 December: its plan is in [Releasing it](release.md). The success targets below were met in every phase so far.
 
 The MVP handles four known failure types in one Kubernetes cluster, from alert to verified fix, with a person approving every change. Phase 4 extends it to alerts from more than one cluster, tested on clusters made for testing ([decision 37](decisions.md)).
 
@@ -47,7 +47,7 @@ New ideas go in the list above unless they replace something already in the MVP.
 | 2. Full agent | Complete LangGraph flow, approval step, incident memory, eval suite | All four failure types run from alert to verified fix, with eval scores recorded | Done 16 Dec 2026 |
 | 3. AWS | EKS, SQS, Postgres and deployment, all as code | The Phase 2 flow works on EKS, and the stack can be created and destroyed by script | Done 17 Dec 2026: the full 17-case test passed on EKS, and `make aws-up` and `make aws-down` create and delete the platform ([Running on AWS](aws.md)) |
 | 4. Scale | KEDA worker scaling, load tests, cost and latency tracking. Extended 17 Dec toward real systems: one investigation per broken service, two copies of the central parts, a second model tried, and alerts from two clusters | An alert burst is processed without losing incidents, with numbers recorded. One broken service gives one investigation, and losing one copy of a central part, or the database for a minute, loses nothing. Alerts from two clusters are investigated centrally and fixed by each cluster's own fixer | Done 19 Dec 2026: every line of the "done when" met, on the Mac and on EKS. 40 alerts on 10 services gave 10 investigations, all answered within 87 s on EKS, with nothing lost or answered twice. The other copy took over within 6 s, and work resumed within a second of the database coming back. Two clusters on the Mac, each fixed by its own fixer. About $1.41 ([Handling alert storms](scale.md), section 26) |
-| 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | |
+| 5. Release | Final docs, benchmark write-up, replay demo site, video | A visitor can understand the project and replay an incident without any AWS running | Started 20 Dec 2026: an eight-step plan, and step 1, the release check, done ([Releasing it](release.md)) |
 
 ## Success targets
 

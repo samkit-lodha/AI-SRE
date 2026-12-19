@@ -2,6 +2,33 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 1: the release check
+
+Phase 5, the release, has a plan of eight steps, in [Releasing it](release.md). Step 1 searched the whole history for anything private before anything goes public.
+
+**How:** the private values were gathered on the Mac, into a list only the owner can read, and never printed:
+- both account numbers;
+- the IAM users holding Bedrock keys;
+- the state bucket's name;
+- the Mac's names;
+- the owner's name, email and login;
+- the Bedrock key.
+
+They were searched for exactly, with patterns for anything else that looks private, in all 742 versions of files on every branch and in all 46 commit messages.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| The private values | None in any file or commit message, except the owner's login name, once (below) |
+| Keys, certificates, tokens, public IP addresses, account numbers | None. Only made-up values in tests and AWS's example account numbers |
+| The commit records | Every commit's author and committer email is the owner's personal address. The owner chose GitHub's private `noreply` address from now on, from this commit, and to leave the history as it is ([Releasing it](release.md#findings), finding 1) |
+| The login name | In one line of this log since 15 December, quoting a fixer's refusal. Masked now as "[login name]"; still in the history |
+| A new test, `tests/test_private.py` | Fails if a file of the repository, tracked or new and not ignored, holds this Mac's login or name, an email from the commit records other than a private `noreply` one, or an account number from `make aws-connect`'s files. The login planted in a sentence, in a path and in a new file, and the old commit email, each made it fail |
+| Tests | 706 pass, 8 new: 4 for the check, and the docs tests run on the new page |
+
+**Also found:** `.gitignore` ignores `site/`, so the replay site needs another folder; there is no licence; the README speaks to people following the build, not to newcomers. Each has its step in the plan.
+
 ## 2026-12-20: after Phase 4: two checks against confident, wrong fixes
 
 The last item left by step 11's false alarms, approved on 20 December. In step 11's bursts on EKS, 4 of the 40 false alarms got proposals, all allowed by the limits:
@@ -1414,7 +1441,7 @@ Afterwards no alert was firing, nothing was pending or being watched, and LangGr
 | Expired, live | The fixer's first act was to refuse the two approvals left over from steps 3 and 5 (65 and 72): "Its 30 minutes ran out before it could be applied" |
 | A. Bad release, applied | Proposal 73 came 24 s after the alert: "Roll shop back from revision 94 to revision 93: image shop:1.1.0 -> shop:1.0.0". The fixer took it 1.7 s after approval and applied it in 0.6 s. `shop` was back on `shop:1.0.0` as revision 95, and the alert cleared |
 | B. Out of memory 2 minutes later, refused | Proposal 74 (roll back to the 256Mi limit) was refused: "The fixer changed shop 1 min ago, for investigation 73. At most one change per service every 10 minutes." The limit stayed at 96Mi |
-| C. Traffic surge, paused | With the fixer stopped, proposal 75 ("Scale shop from 2 to 4 pods") was approved, then fixes were paused. The fixer, started again, refused it: "Fixes are paused by samkitlodha since 15:24". Still 2 pods |
+| C. Traffic surge, paused | With the fixer stopped, proposal 75 ("Scale shop from 2 to 4 pods") was approved, then fixes were paused. The fixer, started again, refused it: "Fixes are paused by [login name] since 15:24". Still 2 pods |
 | D. Bad config, stale | With the fixer stopped, proposal 76 (roll back to `shop-config-v1`) was approved, then `shop` was scaled to 3 pods by hand. The fixer refused it: "shop has changed since the fix was proposed: pods 2 -> 3". Nothing was changed |
 | Tests | 190 pass: 55 against a real database, 28 against the cluster |
 | Cost | $0.0063 for the four investigations. The fixer calls no model |

@@ -82,4 +82,5 @@ make aws-down       # delete it all again (6 to 11 minutes); the bucket and the 
 - [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database, the identities, the queue, the image registry, deploying the programs, approving with a real identity, calling the models, testing on EKS from the Mac, what it costs, and what went wrong
 - [Handling alert storms](docs/scale.md): Phase 4's plan, every step's tests and results, and Phase 4 in numbers
 - [Running it for real](docs/running-for-real.md): sizes and monthly costs for 1, 10 and 50 clusters, when each part left out would be needed, and what to test on AWS first
+- [Releasing it](docs/release.md): Phase 5's plan, from the release check to publishing, and each step's results
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase
