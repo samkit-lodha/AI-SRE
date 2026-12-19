@@ -60,6 +60,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
+from evals.report import save
 from faults.cli import CONTEXT, kubectl
 from loadtest import copies
 from sre_agent import active, db
@@ -1369,7 +1370,7 @@ def burst(args: argparse.Namespace) -> None:
     finally:
         if connection is not None:
             connection.close()
-    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    save(path, report)
     print(f"\nSaved to {path.name}")
     print(json.dumps({k: v for k, v in summary.items() if k != "targets"}, indent=1, default=str))
     for check, met in summary["targets"].items():

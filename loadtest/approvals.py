@@ -22,6 +22,7 @@ import sys
 
 from kubernetes.client import ApiException
 
+from evals.report import save
 from loadtest.drills import plant_fix, posted_fix, wait_until
 from loadtest.run import RESULTS, now
 from sre_agent import db, decisions, store
@@ -161,7 +162,7 @@ def check(args: argparse.Namespace) -> None:
         == ("rejected", "sam"),
     }
     report["finished"] = now()
-    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    save(path, report)
     for step, found in steps.items():
         print(f"  {step}: {found.get('outcome') or found.get('status')}  {found.get('message') or ''}")
     print(f"Saved to {path.name}")

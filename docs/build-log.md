@@ -2,6 +2,34 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: after Phase 4: reports saved without the account number, and a quicker `make aws-down`
+
+Two items left by Phase 4, both approved on 19 and 20 December.
+
+1. On EKS, the faults test wrote the AWS account number into its results: Kubernetes records the shop's images by their registry address, which holds the number. Step 11's two results files were masked by hand. Now the code masks it.
+2. `make aws-down` took 10 min 55 s at step 11, likely because the agent's disruption budget held the last node. Now it deletes the budget first.
+
+**What changed**
+
+- **`evals/report.py`** saves every report. It replaces the account number in image registry addresses and in ARNs with `<account>`, as the docs write it, and leaves every other number alone. The test suite, the load tests, the faults test, the drills and the approvals check all save through it: five writers of their own became one.
+- **The AWS guide** says what is masked and why (section "The shop's releases on each cluster").
+- **`make aws-down`** runs `deploy/aws/down.sh`. It saves Terraform's plan to delete everything, shows it, and asks once. Only after "yes" does it delete the agent's disruption budget, then apply the saved plan, so Terraform deletes exactly what was shown and doesn't ask again. With nothing to delete it says so and asks nothing. The AWS guide's section 6 shows it as a diagram.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 675 pass, 18 new. 7 for the masking: registry addresses and ARNs masked; a model's ARN, a cost's digits and other numbers left alone; a saved report masked and still the same JSON; masking twice changes nothing; every report saved through `evals/report.py`; no saved result names an account. 11 for `make aws-down`, with stand-ins for Terraform and kubectl: nothing there asks nothing; "no", "y", "YES", an empty line and no answer delete nothing, the budget included; "yes" deletes the budget before applying exactly the saved plan, which is gone afterwards; an unreachable cluster or no kubectl context still deletes the platform |
+| Step 11's two faults results, with AWS's example account number put back in and saved again | Identical to the files masked by hand: 10 and 12 replacements |
+| The tests against planted mistakes | A writer of its own, and a masking that misses the registry, each failed the tests. So did a `down.sh` that deletes the budget before asking (7 tests), and one that never deletes it (2) |
+| `make aws-down` on AWS, with the platform already deleted | Terraform found nothing to destroy; it said "Nothing to delete: the platform isn't there", asked nothing and ended cleanly. Read-only: Terraform's record in the state bucket |
+| Not yet seen | The budget deleted on a real cluster, and the time it saves. To be measured at the next EKS session |
+| `ruff check`, `ruff format --check` | Clean |
+
+**Not changed:** a pod's private address can reach a report too, in a Kubernetes event, as at Phase 3's step 9. Only the account number is masked.
+
+**Cost:** nothing. No model calls, and nothing created on AWS.
+
 ## 2026-12-19: Phase 4 done
 
 **What Phase 4 built**
@@ -42,7 +70,7 @@ Phase 4's "done when" is met, with the extension's two lines (`docs/scale.md`, s
 - Approvals where people already are, with a notice when a fix is proposed.
 - Two checks on proposals, from step 11's false alarms: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix.
 - The models from the platform's own account, before the key expires on 16 January 2027. The key's policy allows gpt-oss-20b too since step 9; narrowing it back is the owner's decision.
-- The faults test writes the AWS account number into its EKS results, masked by hand so far; `make aws-down` could delete the agent's disruption budget first.
+- (Two items here were done right after the phase, in the entry above: the account number masked in saved reports, and `make aws-down` deleting the agent's disruption budget first.)
 - Grouping across services, for storms with one shared cause.
 - Everything in [Running it for real](running-for-real.md), section 8, before any real use.
 - From before: a memory can be planted by anyone who can write to the database, and log text can reach memory.

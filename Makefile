@@ -193,8 +193,9 @@ aws-deploy: aws-init ## Deploy monitoring, KEDA, the app, the agent and the fixe
 aws-connect: ## Forward EKS's database, Prometheus and Alertmanager here, until Ctrl+C; then `source .eks/env`
 	@AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) deploy/aws/connect.sh
 
-aws-down: aws-init ## Delete everything `make aws-up` made (asks first). The state bucket and the registry stay.
-	$(TF) destroy $(TF_VARS)
+# The agent's disruption budget is deleted first, after "yes", so the last node doesn't wait for it.
+aws-down: aws-init ## Delete everything `make aws-up` made (shows it and asks first). The state bucket and the registry stay.
+	EKS_CONTEXT=$(EKS_CONTEXT) deploy/aws/down.sh $(TF_VARS)
 	@cluster=$$(kubectl config view -o jsonpath='{.contexts[?(@.name=="$(EKS_CONTEXT)")].context.cluster}'); \
 	user=$$(kubectl config view -o jsonpath='{.contexts[?(@.name=="$(EKS_CONTEXT)")].context.user}'); \
 	if [ -n "$$cluster" ]; then \

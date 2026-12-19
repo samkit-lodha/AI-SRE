@@ -382,7 +382,7 @@ make aws-plan    # show what would change, without changing anything
 make aws-up      # create or update it; shows the plan and asks "yes" first
 kubectl --context eks-ai-sre get nodes
 make aws-deploy  # put the programs on it (section 10)
-make aws-down    # delete everything except the state bucket and the registry; asks first
+make aws-down    # delete everything except the state bucket and the registry; shows it and asks first
 ```
 
 What `make aws-up` does:
@@ -416,6 +416,33 @@ sequenceDiagram
 Running `make aws-up` again changes only what differs, such as the allowed address after your internet address changes.
 
 The database and the queues are created alongside the cluster, so they add no time. Deleting takes about 5 minutes, of which the database takes 2. With the programs deployed it took 7, because the nodes took 4 minutes instead of 2 to delete while pods were running on them.
+
+What `make aws-down` does, since 20 December:
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Make as make aws-down
+    participant TF as Terraform
+    participant K as The cluster
+    participant AWS
+    Make->>TF: plan to delete everything, and save that plan
+    TF-->>You: 49 to destroy
+    alt nothing there
+        Make-->>You: Nothing to delete: the platform isn't there
+    else
+        Make-->>You: Delete these 49 resources? Only "yes" deletes
+        You->>Make: yes
+        Make->>K: delete the agent's disruption budget
+        Make->>TF: apply the saved plan, exactly as shown
+        TF->>AWS: nodes, cluster, database, queues, roles, network
+        Make->>Make: remove kubectl context "eks-ai-sre"
+    end
+```
+
+**Why the disruption budget goes first.** Since Phase 4 the agent runs as two copies, and a *disruption budget* tells Kubernetes to keep at least one of them running whenever it empties a node, for an upgrade for example. That's what lets a node be emptied safely. When the nodes themselves are being deleted, though, the last copy has nowhere to go, the budget won't let it be stopped, and EKS waits a few minutes before deleting the last node anyway. At Phase 4's step 11 deleting the nodes took 8 minutes 13 seconds, against 4 to 6 minutes before the budget existed. So `make aws-down` deletes the budget first. That loses nothing, as the budget only matters while the platform runs.
+
+It's deleted only after your "yes", and Terraform then deletes exactly the plan it showed, so you're asked once. Any answer but "yes", or none, deletes nothing, the budget included. If the cluster can't be reached, the platform is deleted anyway, more slowly. The code is in `deploy/aws/down.sh`, and `tests/test_aws_down.py` tries each path with stand-ins for Terraform and kubectl. The time it saves will be measured at the next EKS session.
 
 The nodes in step 2's run on 16 December 2026, as the check script listed them:
 
@@ -791,7 +818,7 @@ make aws-up       # the platform (about 11 minutes)
 make aws-images   # upload any new images (under a minute if nothing changed)
 make aws-deploy   # the programs (about 3 minutes)
 kubectl --context eks-ai-sre get pods -A
-make aws-down     # delete it all at the end (about 7 minutes)
+make aws-down     # delete it all at the end (about 7 to 9 minutes)
 ```
 
 The code is in `deploy/aws/deploy.sh`, `deploy/aws/database-setup.py`, `deploy/aws/database-users.sql` and `deploy/aws/kubernetes/`, and the reasons in decision 30.
@@ -1366,6 +1393,15 @@ A check on EKS, the bad release from inject to restore:
 $ SRE_KUBE_CONTEXT=eks-ai-sre uv run faults verify bad-deploy
 PASS  bad-deploy: HighErrorRate fired in 93s, cleared in 56s (firing: ['HighErrorRate'])
 ```
+
+**The tests' reports leave the account number out too.** The tests save what they saw in `evals/results/`, and on EKS that can name the account. The faults test keeps every change Kubernetes records, and Kubernetes records the shop's images by their full address, with the account number in it. An AWS error names the identity it refused by its ARN, which holds the number too. Since 19 December every report is saved through one function, `evals/report.py`, which puts `<account>` in its place:
+
+| Kubernetes or AWS wrote | The report says |
+| --- | --- |
+| `123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/shop:1.1.0` | `<account>.dkr.ecr.ap-southeast-2.amazonaws.com/ai-sre/shop:1.1.0` |
+| `arn:aws:sts::123456789012:assumed-role/ai-sre-worker/...` | `arn:aws:sts::<account>:assumed-role/ai-sre-worker/...` |
+
+(123456789012 is the example number AWS uses in its own documentation.) Only these two forms change. Other runs of 12 digits, such as the digits of a cost, are left as they are, so a report's numbers never change. Tests check that every report goes through that function and that no saved report names an account. Before this, the step 11 reports were masked by hand.
 
 ### Trying uncommitted code on EKS: test images
 

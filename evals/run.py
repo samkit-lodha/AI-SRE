@@ -30,6 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from evals.cases import CASES, SCHEDULE, Case, grade, grade_fix
+from evals.report import save
 from faults.catalog import FAULTS
 from faults.cli import CONTEXT, firing_alerts, inject, kubectl, reset, wait_until
 from sre_agent import clusters, db, decisions, memory, store
@@ -756,10 +757,6 @@ def show(result: dict) -> None:
     for item in result.get("knock_on", []):
         print(f"    also: investigation {item['investigation']}, {item['alert']}, {item['status']}")
     print(f"    ${result.get('case_cost', 0):.4f}", flush=True)
-
-
-def save(path: Path, report: dict) -> None:
-    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
 
 
 def main() -> None:

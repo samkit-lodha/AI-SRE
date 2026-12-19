@@ -38,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 
+from evals.report import save
 from faults.cli import CONTEXT, kubectl
 from loadtest import copies
 from loadtest.run import KINDS, RESULTS, Planned, alert, end, labels, now, post, seconds
@@ -665,7 +666,7 @@ def drill(args: argparse.Namespace) -> None:
         "errors_putting_back": errors,
         "targets": met,
     }
-    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    save(path, report)
     print(f"\nSaved to {path.name}")
     for name, seen in alerts.items():
         print(
@@ -731,7 +732,7 @@ def panels(args: argparse.Namespace) -> None:
             )
     path = RESULTS / f"panels-{until:%Y-%m-%d-%H%M}.json"
     report = {"kind": "panels", "cluster": CONTEXT, "since": since, "until": until, "queries": results}
-    path.write_text(json.dumps(report, indent=2, default=str) + "\n")
+    save(path, report)
     for result in results:
         shown = "" if result["max"] is None else f"  max {result['max']:.4g}"
         line = f" / {result['line']}" if result["line"] else ""
