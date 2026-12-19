@@ -6,8 +6,8 @@
 # - Encrypted at rest with RDS's AWS-managed key, and in transit: RDS refuses connections without TLS
 #   (rds.force_ssl is on by default for PostgreSQL 15 and later).
 # - No password in Terraform or the repository. RDS makes the administrator's password itself, keeps
-#   it in Secrets Manager and changes it every 7 days. IAM sign-in is on as well, so in step 4 the
-#   agent and the fixer can sign in with their AWS identities instead of any password.
+#   it in Secrets Manager and changes it every 7 days. IAM sign-in is on as well, so the agent and
+#   its workers sign in with their AWS identities instead of any password. The fixer never signs in.
 # - Made and deleted with the rest of the platform, like the cluster. Nothing is kept between
 #   sessions: no backups, no final snapshot. The local database keeps the history of Phases 1 and 2.
 

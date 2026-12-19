@@ -46,9 +46,10 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 40 | The agent's numbers counted from Postgres each time Prometheus reads them, and alerts about the agent sent to people by a label of their own, never to the agent | Accepted, built in Phase 4, step 4 |
 | 41 | KEDA at a fixed version, deciding every 15 seconds, and never taking workers away while it can't read the work | Accepted, built in Phase 4, step 5 (on the Mac); on AWS, at step 11 |
 | 42 | One incident per service, and a new investigation only for news | Accepted, built in Phase 4, step 7 (on the Mac); on AWS, at step 11 |
-| 43 | Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part | Accepted, built in Phase 4, step 8 (on the Mac); on AWS, at step 11 |
+| 43 | Two copies of the agent, each part that mustn't run twice active in one copy at a time, by a Postgres lock per part | Accepted, built in Phase 4, step 8 (on the Mac); on EKS at step 11; its spreading across nodes superseded by 46 |
 | 44 | gpt-oss-20b not used for overflow: measured on the test suite, it fell short of gpt-oss-120b | Accepted, measured in Phase 4, step 9 (on the Mac) |
 | 45 | One central agent for many clusters: each cluster known by its own token, read with read-only tokens, and fixed by its own fixer, which no longer uses the database | Accepted, built in Phase 4, step 10 (two clusters on the Mac); the fixer's change on EKS at step 11; many clusters on EKS designed, not tested |
+| 46 | The agent's two copies on different nodes by a rule, counted within one release, not by a preference | Accepted, Phase 4, step 11 (found and checked on EKS) |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -934,3 +935,26 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - A fix's result reaches the database a moment later, when the agent reads the Fix back: at most one 2-second turn of the decisions loop.
   - An approved proposal stays posted until its result is read back.
   - Migration 014 isn't fully usable by the release before: its new indexes include the cluster, so while an upgrade rolls out, an alert reaching an old copy fails there and Alertmanager sends it again.
+
+## 46. The agent's two copies on different nodes by a rule, counted within one release, not by a preference
+
+- **Date:** 2026-12-19
+- **Supersedes in part:** decision 43's "copies spread across nodes where there are several", which was a preference (`whenUnsatisfiable: ScheduleAnyway`).
+- **Context:** the first deploy on EKS at step 11 put both copies of the agent on one of the two nodes, with the other node nearly empty. A deploy restarts the agent, and an upgrade starts each new copy while the old ones still run, then stops the old ones. The scheduler weighed the preference against all four copies of both releases, and the two new copies ended up together. Losing that node would have stopped both, which is what the second copy is for.
+- **Chosen** (`deploy/local/agent/agent.yaml`; `docs/scale.md`, section 25):
+  - **A rule:** `whenUnsatisfiable: DoNotSchedule`, at most one copy more on any node than on another.
+  - **Counted within one release:** `matchLabelKeys: [pod-template-hash]`. The new release's copies are spread among themselves, so its second copy always goes to the other node, whatever the old copies are doing.
+  - **A node closed to new pods doesn't count:** `nodeTaintsPolicy: Honor`. While a node is being emptied, a copy moved off it can start on the other node instead of waiting.
+  - With one node, as on the Mac, both copies still share it: there is nowhere else to count.
+- **Rejected:**
+  - **Keeping the preference.** It was seen to fail on the first deploy.
+  - **Required pod anti-affinity** (no two copies on one node). With two nodes and an upgrade that starts a new copy before stopping an old one, the new copy would have nowhere to go, and the upgrade would stall.
+  - **The rule without `matchLabelKeys`.** It counts the old release's copies too, so it can still leave both new copies on one node once the old ones go.
+  - **A descheduler** to move copies back apart later. Another program to run, for something the scheduler can get right at the start.
+- **Why:** two copies only help if losing a node leaves one of them running. That must hold after every deploy and upgrade, not only when the scheduler happens to agree.
+- **Measured, step 11:**
+  - **On EKS:** after the change, a deploy put the two copies on different nodes. After a node was emptied, both ran on the other node, as they must while it's closed. Deleting one then sent its replacement back to the first node.
+  - **On the Mac's one node:** both copies of a new release started there under the rule.
+- **Cost:**
+  - Emptying a node leaves both copies on the other one until one of them is replaced. Nothing moves them back by itself. The node drill's check says which pod to delete before running again.
+  - The rule counts nodes, not zones. On EKS the two nodes are in different zones, but a third node in the same zone as one of them could hold the second copy.

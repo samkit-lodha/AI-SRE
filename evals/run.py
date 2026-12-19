@@ -8,8 +8,8 @@ approved can't go unnoticed.
 
 It tests one cluster: the one SRE_KUBE_CONTEXT names, which the agent knows as SRE_CLUSTER. For the second
 cluster on the Mac (docs/scale.md, step 10), run `make connect-b`, then set SRE_KUBE_CONTEXT=kind-ai-sre-2,
-SRE_CLUSTER=ai-sre-2, SRE_PROMETHEUS_URL=http://localhost:29090 and
-SRE_ALERTMANAGER_URL=http://localhost:29093. `--plant-in` plants the misleading-memory case's memory in
+SRE_CLUSTER=ai-sre-2, SRE_PROMETHEUS_URL=http://localhost:39090 and
+SRE_ALERTMANAGER_URL=http://localhost:39093. `--plant-in` plants the misleading-memory case's memory in
 another cluster's history, to check that one team's memory is never shown for another team's alerts.
 """
 

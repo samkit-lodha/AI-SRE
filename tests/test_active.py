@@ -3,9 +3,11 @@ two copies of the agent with two database connections."""
 
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from sre_agent import active, db, decisions, server, verify
 
@@ -156,3 +158,20 @@ def test_each_part_works_only_in_the_active_copy(settings, connection, monkeypat
         stopping.set()
         thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+def test_the_two_copies_must_go_to_different_nodes_where_there_are_several():
+    """Step 11: as a preference, a rolling update on EKS left both copies on one node, so losing it
+    would have stopped both. Each release's two copies are now always placed apart, a node closed to
+    new pods doesn't count, and one copy at a time may be taken away."""
+    agent = Path(__file__).resolve().parent.parent / "deploy" / "local" / "agent" / "agent.yaml"
+    found = {doc["kind"]: doc for doc in yaml.safe_load_all(agent.read_text()) if doc}
+    deployment = found["Deployment"]
+    assert deployment["spec"]["replicas"] == 2
+    [spread] = deployment["spec"]["template"]["spec"]["topologySpreadConstraints"]
+    assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["maxSkew"] == 1
+    assert spread["whenUnsatisfiable"] == "DoNotSchedule"  # a rule, not a preference
+    assert spread["matchLabelKeys"] == ["pod-template-hash"]  # counted within one release
+    assert spread["nodeTaintsPolicy"] == "Honor"  # a node being emptied doesn't count
+    assert spread["labelSelector"] == {"matchLabels": {"app": "sre-agent"}}
+    assert found["PodDisruptionBudget"]["spec"]["minAvailable"] == 1

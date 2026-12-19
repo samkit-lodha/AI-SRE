@@ -16,12 +16,16 @@ Locally this needs `make connect`. On EKS, as for the test suite: SRE_KUBE_CONTE
 With two clusters (docs/scale.md, step 10), a burst can also send one critical alert from the other
 cluster, which must start within 30 s however many of this cluster's alerts wait:
     --other-cluster ai-sre-2     through that cluster's Alertmanager, at --other-alertmanager
-                                 (http://localhost:29093, from `make connect-b`), --other-alert-at
+                                 (http://localhost:39093, from `make connect-b`), --other-alert-at
                                  seconds into the burst (10)
 
 A burst can also stop a worker while it runs an investigation, to show that nothing is lost:
-    --crash-worker-at 30    kill it at once, as a crash would (kind only)
+    --crash-worker-at 30    kill it at once, as a crash would (on EKS: its pod deleted with 2 s to stop)
     --stop-worker-at 50     ask it to stop, as Kubernetes does when it scales down or replaces a pod
+or stop the agent's active copy, or the database (step 8):
+    --stop-agent-at 40      delete the active copy's pod; on EKS, empty its node of the agent's pods,
+                            as an upgrade of the nodes does, then let the node take pods again
+    --stop-database-at 40   stop the database for --database-down-seconds (60); on EKS, reboot it on RDS
 
     uv run loadtest drill   break something on purpose, and check that the alerts about the agent
                             itself reach people (drills.py)
@@ -35,7 +39,9 @@ A burst can also stop a worker while it runs an investigation, to show that noth
 import argparse
 import json
 import math
+import os
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -44,10 +50,14 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 
+import boto3
 import httpx
 import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from faults.cli import CONTEXT, kubectl
@@ -308,10 +318,22 @@ def busy_worker(rows: list[dict]) -> dict | None:
     return max(running, key=lambda r: r["started_at"], default=None)
 
 
+def on_eks() -> bool:
+    """Whether the test runs against EKS, where a few drills work differently (docs/scale.md, step 11)."""
+    return CONTEXT.startswith("eks-")
+
+
 def crash(pod: str) -> None:
     """Kill a worker at once, as a crash would: its process gets no warning and cleans nothing up.
-    Kubernetes then starts it again in the same pod. kind only: the signal is sent from the node, which
-    is a Docker container of the same name."""
+    Kubernetes then starts it again in the same pod. On kind, the signal is sent from the node, which is a
+    Docker container of the same name.
+
+    An EKS node can't be reached that way, so there the pod is deleted with no time to stop. Kubernetes
+    asks the process to stop and kills it 2 seconds later, its shortest notice: far too soon to finish an
+    investigation, which takes 10 seconds or more. Its replacement is a new pod."""
+    if on_eks():
+        kubectl("delete", "pod", pod, "-n", "sre", "--grace-period=0", "--force", "--wait=false")
+        return
     found = json.loads(kubectl("get", "pod", pod, "-n", "sre", "-o", "json"))
     node, container = found["spec"]["nodeName"], found["spec"]["containers"][0]["name"]
     script = (
@@ -339,10 +361,25 @@ TAKE_OVER_WITHIN = 30
 RESUME_WITHIN = 180
 
 
+# On EKS the active copy is stopped by emptying its node, as an upgrade of the nodes does (docs/scale.md,
+# step 11). Only the agent's own pods are taken off it. Monitoring stays: Alertmanager has one copy, and
+# would lose the alerts it holds. So does the database tunnel, which carries this test's own connection.
+AGENT_PODS = "app in (sre-agent,sre-worker,sre-fixer)"
+# Workers get 240 s to finish an investigation before they go (deploy/local/agent/worker.yaml).
+EMPTY_WITHIN = "300s"
+# The threads emptying nodes. Python waits for them before it exits, even after an error, so a node is
+# never left closed to new pods.
+emptying: list[threading.Thread] = []
+
+
 def stop_active_copy(connection, part: str | None = None) -> dict | None:
-    """Delete the pod of the agent that is active for `part`, or else the one active for the most parts,
-    as Kubernetes deletes a pod it replaces. Every part that pod held moves to the other copy. None if no
-    copy is active."""
+    """Stop the copy of the agent that is active for `part`, or else the one active for the most parts.
+    Every part it held moves to the other copy. None if no copy is active.
+
+    On kind its pod is deleted, as Kubernetes deletes a pod it replaces. On EKS its node is emptied of the
+    agent's pods, in the background: the node takes no new pods, and each of the agent's pods there is
+    asked to stop and given its full time, workers included. The disruption budget keeps one copy of the
+    agent running throughout (deploy/local/agent/agent.yaml)."""
     holding = {p: holder.split("/")[0] for p, holder in active.holders(connection).items()}
     if part is not None:
         pod = holding.get(part)
@@ -351,13 +388,48 @@ def stop_active_copy(connection, part: str | None = None) -> dict | None:
         pod = max(sorted(set(pods)), key=pods.count, default=None)
     if pod is None:
         return None
-    kubectl("delete", "pod", pod, "-n", "sre", "--wait=false")
-    return {
-        "kind": "agent",
-        "at": now(),
-        "pod": pod,
-        "parts": sorted(p for p, by in holding.items() if by == pod),
-    }
+    stopped = {"kind": "agent", "pod": pod, "parts": sorted(p for p, by in holding.items() if by == pod)}
+    if not on_eks():
+        kubectl("delete", "pod", pod, "-n", "sre", "--wait=false")
+        return {**stopped, "at": now()}
+    node = kubectl("get", "pod", pod, "-n", "sre", "-o", "jsonpath={.spec.nodeName}")
+    # The report names the node by its EC2 instance, as the AWS console does. Its name holds its address.
+    provider = kubectl("get", "node", node, "-o", "jsonpath={.spec.providerID}")
+    stopped |= {"at": now(), "node": provider.rsplit("/", 1)[-1]}
+    emptying.append(threading.Thread(target=empty_node, args=(node, stopped)))
+    emptying[-1].start()
+    return stopped
+
+
+def empty_node(node: str, record: dict) -> None:
+    """Empty `node` of the agent's pods, then let it take pods again, noting the times in `record`. By then
+    their replacements are running on the other node: it was closed to them while they started. Errors
+    are noted with the node named by its instance, as everywhere in the report."""
+    try:
+        kubectl(
+            "drain",
+            node,
+            f"--pod-selector={AGENT_PODS}",
+            "--ignore-daemonsets",
+            "--delete-emptydir-data",
+            f"--timeout={EMPTY_WITHIN}",
+        )
+        record["emptied_at"] = now()
+    except SystemExit as error:  # kubectl failed: reported, and the run fails its target
+        record["error"] = str(error).replace(node, record["node"])
+    finally:
+        try:
+            kubectl("uncordon", node)
+            record["reopened_at"] = now()
+        except SystemExit as error:
+            record["error_reopening"] = str(error).replace(node, record["node"])
+            print(f"The node is still closed to new pods. Run: kubectl uncordon {node}", file=sys.stderr)
+
+
+def wait_for_nodes() -> None:
+    """Wait until every node being emptied is done, and open to pods again."""
+    for thread in emptying:
+        thread.join()
 
 
 class Takeover(threading.Thread):
@@ -412,18 +484,85 @@ def restart_database(record: dict, down_seconds: float) -> None:
         record["error"] = str(error)
 
 
-def stop_database(rows: list[dict], down_seconds: float) -> tuple[dict, threading.Thread]:
-    """Stop the database in the background, and start it again. Returns the record of it, with the work
-    under way at the stop, and the thread doing it, which the program waits for even if stopped early:
-    the database is never left stopped."""
+def rds_instance(settings: Settings) -> str | None:
+    """The RDS instance the database URL names, the first part of its address, as `ai-sre` in
+    ai-sre.<id>.<region>.rds.amazonaws.com. None for the database in the cluster on the Mac."""
+    host = conninfo_to_dict(settings.database_url).get("host") or ""
+    return host.split(".")[0] if host.endswith(".rds.amazonaws.com") else None
+
+
+def masked(error: Exception) -> str:
+    """An AWS error without the account's number, which a refusal names in the identity it refused."""
+    return re.sub(r"\b\d{12}\b", "<account>", str(error))
+
+
+@cache
+def rds():
+    """RDS, as the person running the test: `source .eks/env` sets AWS_PROFILE and AWS_REGION."""
+    return boto3.client("rds", region_name=os.environ.get("AWS_REGION"))
+
+
+def rds_status(instance: str) -> str:
+    return rds().describe_db_instances(DBInstanceIdentifier=instance)["DBInstances"][0]["DBInstanceStatus"]
+
+
+def check_rds(instance: str) -> None:
+    """Before rebooting the database: signed in to AWS, and the database available."""
+    try:
+        status = rds_status(instance)
+    except (BotoCoreError, ClientError) as error:
+        sys.exit(
+            f"Can't read the database's state from RDS ({masked(error)}). Run `source .eks/env`, and sign in"
+            " to AWS again if the session has expired."
+        )
+    if status != "available":
+        sys.exit(f"RDS shows the database as {status}, not available: wait until it is.")
+
+
+# An RDS reboot takes a minute or two. Past this, it's reported as stuck.
+REBOOT_WITHIN = 900
+
+
+def reboot_rds(record: dict, instance: str) -> None:
+    """Reboot the database on RDS, as AWS does for some maintenance, noting in `record` when the reboot was
+    asked for (gone_at) and when RDS called the database available again (ready_at). Its server's own start
+    time, read once it's back, says when it took connections again (database_back). The first state read
+    after the reboot may still be the old one, so available counts only after RDS has shown another."""
+    try:
+        rds().reboot_db_instance(DBInstanceIdentifier=instance)
+        record["gone_at"] = now()
+        deadline, rebooting, status = time.monotonic() + REBOOT_WITHIN, False, None
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            status = rds_status(instance)
+            if status != "available":
+                rebooting = True
+            elif rebooting:
+                record["ready_at"] = now()
+                return
+        record["error"] = f"RDS still showed the database as {status} after {REBOOT_WITHIN // 60} minutes"
+    except (BotoCoreError, ClientError) as error:  # reported, and the run fails its target
+        record["error"] = masked(error)
+
+
+def stop_database(
+    rows: list[dict], down_seconds: float, instance: str | None = None
+) -> tuple[dict, threading.Thread]:
+    """Stop the database in the background, and start it again: on RDS, `instance`, by rebooting it. Returns
+    the record of it, with the work under way at the stop, and the thread doing it, which the program waits
+    for even if stopped early: the database is never left stopped."""
     record = {
         "kind": "database",
         "at": now(),
-        "down_seconds": down_seconds,
         "running": [r["investigation"] for r in rows if r["status"] == "running"],
         "queued": sum(r["status"] == "queued" for r in rows),
     }
-    restart = threading.Thread(target=restart_database, args=(record, down_seconds))
+    if instance:
+        record["rds_instance"] = instance
+        restart = threading.Thread(target=reboot_rds, args=(record, instance))
+    else:
+        record["down_seconds"] = down_seconds
+        restart = threading.Thread(target=restart_database, args=(record, down_seconds))
     restart.start()
     return record, restart
 
@@ -861,12 +1000,33 @@ def check_ready(connection, keys: list[str], count: int, settings: Settings) -> 
 
 
 def check_copies(connection) -> None:
-    """Before stopping a copy of the agent: two copies ready, and one of them active for every part."""
+    """Before stopping a copy of the agent: two copies ready, and one of them active for every part. On
+    EKS, also on two nodes: emptying a node that held both would stop both, which isn't the drill. Their
+    spreading is a preference, not a rule (deploy/local/agent/agent.yaml)."""
     ready = kubectl("get", "deployment/sre-agent", "-n", "sre", "-o", "jsonpath={.status.readyReplicas}")
     if int(ready or 0) < 2:
         sys.exit(f"The agent has {ready or 0} copy(ies) ready, not 2: wait until both are ready.")
     if missing := sorted(set(active.PARTS) - set(active.holders(connection))):
         sys.exit(f"No copy of the agent is active for: {', '.join(missing)}. Wait a few seconds.")
+    if on_eks():
+        found = kubectl(
+            "get",
+            "pods",
+            "-n",
+            "sre",
+            "-l",
+            "app=sre-agent",
+            "-o",
+            "jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName}{'\\n'}{end}",
+        )
+        nodes = dict(line.split() for line in found.splitlines() if line.strip())
+        if len(set(nodes.values())) < 2:
+            # As after a node was emptied: both replacements went to the other node. A replacement for
+            # one of them goes to the node with fewer copies.
+            sys.exit(
+                "Both copies of the agent run on one node. Delete one, and its replacement goes to the"
+                f" other: kubectl delete pod {min(nodes)} -n sre"
+            )
 
 
 def reconnect(settings: Settings, connection):
@@ -892,15 +1052,22 @@ def database_back(connection, stopped: dict) -> None:
 
 
 def disrupt_now(
-    kind: str, connection, rows: list[dict], at: float, args: argparse.Namespace, restarts: list
+    kind: str,
+    connection,
+    rows: list[dict],
+    at: float,
+    args: argparse.Namespace,
+    restarts: list,
+    rds_name: str | None = None,
 ) -> dict | None:
     """Start the disruption of this kind, if it can start now. A worker or the database is disrupted only
-    while an investigation runs, so that there is work to interrupt."""
+    while an investigation runs, so that there is work to interrupt. With `rds_name`, the database is
+    that RDS instance, which is rebooted."""
     if kind == "agent":
         done = stop_active_copy(connection)
     elif kind == "database":
         running = any(r["status"] == "running" for r in rows)
-        done = stop_database(rows, args.database_down_seconds) if running else None
+        done = stop_database(rows, args.database_down_seconds, rds_name) if running else None
     else:
         done = disrupt(kind, rows, at)
     if isinstance(done, tuple):
@@ -913,7 +1080,13 @@ def disrupt_now(
 
 def described(done: dict) -> str:
     if done["kind"] == "agent":
-        return f"stopped {done['pod']}, the active copy of the agent for: {', '.join(done['parts'])}"
+        how = f"emptying its node, {done['node']}, of the agent's pods" if "node" in done else "deleted"
+        return f"stopped {done['pod']}, the active copy of the agent for: {', '.join(done['parts'])} ({how})"
+    if done["kind"] == "database" and "rds_instance" in done:
+        return (
+            f"rebooting the database, RDS instance {done['rds_instance']}, with {len(done['running'])}"
+            f" investigation(s) running and {done['queued']} queued"
+        )
     if done["kind"] == "database":
         return (
             f"stopping the database for {done['down_seconds']:.0f} s, with {len(done['running'])}"
@@ -1005,6 +1178,7 @@ class OtherCluster:
 
 def burst(args: argparse.Namespace) -> None:
     settings = Settings()
+    rds_name = rds_instance(settings)
     fire = timedelta(minutes=args.fire_minutes)
     pods = {}
     for number in range(1, args.copies + 1):
@@ -1053,6 +1227,8 @@ def burst(args: argparse.Namespace) -> None:
         check_ready(connection, incident_keys, args.copies, settings)
         if args.stop_agent_at is not None:
             check_copies(connection)
+        if rds_name and args.stop_database_at is not None:
+            check_rds(rds_name)
         after = connection.execute("SELECT coalesce(max(id), 0) FROM incidents").fetchone()[0]
         before = copies.generations()
         notified = notifications(settings)
@@ -1078,7 +1254,9 @@ def burst(args: argparse.Namespace) -> None:
             if at is not None
         }
         report["plan"]["disruptions"] = dict(due)
-        if "database" in due:
+        if "database" in due and rds_name:
+            report["plan"]["database_rebooted"] = f"RDS instance {rds_name}"
+        elif "database" in due:
             report["plan"]["database_down_seconds"] = args.database_down_seconds
         disruptions, watchers, restarts, rows, arrived, away = [], [], [], [], [], None
         deadline = time.monotonic() + args.timeout_minutes * 60
@@ -1121,7 +1299,7 @@ def burst(args: argparse.Namespace) -> None:
             timeline.append(moment)
             for kind, at in list(due.items()):
                 if moment["seconds"] >= at and (
-                    done := disrupt_now(kind, connection, rows, moment["seconds"], args, restarts)
+                    done := disrupt_now(kind, connection, rows, moment["seconds"], args, restarts, rds_name)
                 ):
                     disruptions.append(done)
                     del due[kind]
@@ -1141,6 +1319,7 @@ def burst(args: argparse.Namespace) -> None:
             time.sleep(POLL_SECONDS)
         for restart in restarts:
             restart.join()
+        wait_for_nodes()
         for stopped, watcher in watchers:
             watcher.join()
             stopped |= watcher.outcome()
@@ -1254,7 +1433,10 @@ def main() -> None:
         " the fewest",
     )
     sent.add_argument(
-        "--crash-worker-at", type=float, metavar="SECONDS", help="kill a busy worker at once (kind only)"
+        "--crash-worker-at",
+        type=float,
+        metavar="SECONDS",
+        help="kill a busy worker at once (on EKS, its pod deleted with 2 s to stop)",
     )
     sent.add_argument(
         "--stop-worker-at",
@@ -1266,20 +1448,22 @@ def main() -> None:
         "--stop-agent-at",
         type=float,
         metavar="SECONDS",
-        help="stop the active copy of the agent, and time the other copy taking over (step 8)",
+        help="stop the active copy of the agent, and time the other copy taking over (step 8); on EKS,"
+        " by emptying its node of the agent's pods",
     )
     sent.add_argument(
         "--stop-database-at",
         type=float,
         metavar="SECONDS",
-        help="stop the database once an investigation runs, and start it again (step 8)",
+        help="stop the database once an investigation runs, and start it again (step 8); on EKS, by"
+        " rebooting it on RDS",
     )
     sent.add_argument(
         "--other-cluster", metavar="NAME", help="also send one critical alert from this cluster"
     )
     sent.add_argument(
         "--other-alertmanager",
-        default="http://localhost:29093",
+        default="http://localhost:39093",
         metavar="URL",
         help="with --other-cluster: its Alertmanager, as `make connect-b` forwards it",
     )
@@ -1294,7 +1478,8 @@ def main() -> None:
         "--database-down-seconds",
         type=float,
         default=60,
-        help="with --stop-database-at: how long the database stays stopped",
+        help="with --stop-database-at: how long the database stays stopped (not on RDS, where the reboot"
+        " takes its own time)",
     )
     sent.set_defaults(run=burst)
     gone = commands.add_parser("clean", help="end the copies' alerts and delete the copies")

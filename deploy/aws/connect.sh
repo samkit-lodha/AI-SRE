@@ -9,7 +9,8 @@
 # runs `source .eks/env`. They sign in to the database as the agent's user, sre_agent, with an IAM
 # token made from your own AWS sign-in, and check the database's certificate as the agent does.
 #
-# Runs until Ctrl+C, then deletes the pod. Run by `make aws-connect`, after `make aws-deploy`.
+# Runs until Ctrl+C, then deletes the pod. A forward that drops starts again by itself. Run by
+# `make aws-connect`, after `make aws-deploy`.
 set -euo pipefail
 
 context=eks-ai-sre
@@ -116,16 +117,33 @@ EOF
 trap 'trap - INT TERM EXIT; k -n sre delete pod db-tunnel --ignore-not-found --wait=false >/dev/null; kill $(jobs -p) 2>/dev/null' INT TERM EXIT
 k -n sre wait pod/db-tunnel --for=condition=Ready --timeout=120s >/dev/null
 
+# A port in use would make a forward fail over and over, so it's found now.
+for port in 5432 29090 29093; do
+  if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Port $port is in use on this computer. Stop what uses it, then run make aws-connect again." >&2
+    exit 1
+  fi
+done
+
+# Keeps one port forward running. kubectl's ends if its connection to the pod drops, as it can while the
+# database restarts (step 11 of docs/scale.md reboots it), so it starts again a second later, as
+# `make connect` does locally. Asked to stop, it stops its kubectl too: kubectl is started directly, not
+# through k, so that the process it stops is kubectl itself.
+forward() {
+  local child=
+  trap 'kill ${child:-} 2>/dev/null; exit 0' TERM
+  while true; do
+    kubectl --context "$context" port-forward "$@" >/dev/null &
+    child=$!
+    wait "$child" || true
+    sleep 1
+  done
+}
+
 echo "Database on localhost:5432, Prometheus on 29090, Alertmanager on 29093. Press Ctrl+C to stop."
 echo "In another terminal, run: source .eks/env"
-# Only errors are shown, such as a port already in use. If any forward stops, everything stops.
-k port-forward -n sre pod/db-tunnel 5432:5432 >/dev/null &
-forwards=$!
-k port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 29090:9090 >/dev/null &
-forwards="$forwards $!"
-k port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 29093:9093 >/dev/null &
-forwards="$forwards $!"
-# macOS's bash 3.2 has no `wait -n`, so check every 2 seconds that all three are still running.
-while kill -0 $forwards 2>/dev/null; do sleep 2; done
-echo "A port forward stopped, so the connection is closed. Run make aws-connect again." >&2
-exit 1
+# Only errors are shown, such as a forward that dropped and is starting again.
+forward -n sre pod/db-tunnel 5432:5432 &
+forward -n monitoring svc/monitoring-kube-prometheus-prometheus 29090:9090 &
+forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 29093:9093 &
+wait

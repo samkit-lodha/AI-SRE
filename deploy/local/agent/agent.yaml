@@ -28,10 +28,18 @@ spec:
       serviceAccountName: investigator
       # On different nodes where there are several (EKS), so losing a node leaves a copy running. The
       # cluster on the Mac has one node, where both copies share it.
+      #
+      # A rule, not a preference: as a preference, a rolling update on EKS left both copies on one node
+      # (docs/scale.md, step 11). The new release's copies were placed while the old ones still ran, and
+      # then the old ones went. So copies are counted only within one release (pod-template-hash), and the
+      # second copy of a release always goes to another node. A node closed to new pods, as one being
+      # emptied, doesn't count (nodeTaintsPolicy), so a copy moved off it can start on the other node.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
               app: sre-agent

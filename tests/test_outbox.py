@@ -77,6 +77,13 @@ def test_the_client_uses_the_queues_own_region():
     assert outbox.SqsQueue(URL)._sqs.meta.region_name == "ap-southeast-2"
 
 
+def test_a_hung_call_to_sqs_fails_within_seconds_but_a_long_poll_has_time_to_wait():
+    config = outbox.SqsQueue(URL)._sqs.meta.config
+    assert config.connect_timeout == 3
+    assert outbox.WAIT_SECONDS < config.read_timeout <= outbox.WAIT_SECONDS + 5
+    assert config.retries == {"total_max_attempts": 2, "mode": "standard"}
+
+
 def test_without_a_queue_url_the_worker_uses_the_database(settings):
     assert isinstance(outbox.open_queue(settings), outbox.NoQueue)
     assert isinstance(outbox.open_queue(settings.model_copy(update={"queue_url": URL})), outbox.SqsQueue)

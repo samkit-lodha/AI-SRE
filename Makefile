@@ -126,12 +126,12 @@ down: ## Delete the cluster (Colima keeps running; stop it with `colima stop`)
 second-cluster: agent-image ## Create cluster B (ai-sre-2): 3 copies of the app, monitoring and its own fixer
 	CHART_VERSION=$(CHART_VERSION) deploy/local/second-cluster.sh
 
-connect-b: ## Forward cluster B's Prometheus and Alertmanager to 29090 and 29093, until Ctrl+C
-	@echo "Cluster B's Prometheus on localhost:29090, Alertmanager on 29093. Press Ctrl+C to stop."
+connect-b: ## Forward cluster B's Prometheus and Alertmanager to 39090 and 39093, until Ctrl+C
+	@echo "Cluster B's Prometheus on localhost:39090, Alertmanager on 39093. Press Ctrl+C to stop."
 	@trap 'kill 0' INT TERM EXIT; \
 	forward() { while true; do kubectl --context kind-ai-sre-2 port-forward -n $$1 svc/$$2 $$3; sleep 1; done; }; \
-	forward monitoring monitoring-kube-prometheus-prometheus 29090:9090 & \
-	forward monitoring monitoring-kube-prometheus-alertmanager 29093:9093 & \
+	forward monitoring monitoring-kube-prometheus-prometheus 39090:9090 & \
+	forward monitoring monitoring-kube-prometheus-alertmanager 39093:9093 & \
 	wait
 
 second-cluster-down: ## Delete cluster B, and the Secrets and port in cluster A that reach it
@@ -183,9 +183,10 @@ aws-up: aws-init ## Create or update the network, cluster and database on AWS (a
 	if [ -n "$$current" ]; then kubectl config use-context "$$current" >/dev/null; fi; \
 	echo "kubectl context '$(EKS_CONTEXT)' is ready. Your current context is unchanged."
 
-# Monitoring is installed exactly as locally, then the rest from deploy/aws/kubernetes.
-aws-deploy: aws-init ## Deploy monitoring, the app, the agent and the fixer onto EKS (after aws-up and aws-images)
+# Monitoring and KEDA are installed exactly as locally, then the rest from deploy/aws/kubernetes.
+aws-deploy: aws-init ## Deploy monitoring, KEDA, the app, the agent and the fixer onto EKS (after aws-up and aws-images)
 	$(MAKE) --no-print-directory monitoring CONTEXT=$(EKS_CONTEXT)
+	$(MAKE) --no-print-directory keda CONTEXT=$(EKS_CONTEXT)
 	AWS_PROFILE_NAME=$(AWS_PROFILE_NAME) AWS_REGION_NAME=$(AWS_REGION_NAME) EKS_CONTEXT=$(EKS_CONTEXT) \
 		deploy/aws/deploy.sh
 

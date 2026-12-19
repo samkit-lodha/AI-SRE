@@ -311,7 +311,7 @@ With `make connect` running:
 
 ```sh
 make second-cluster     # about 10 minutes the first time; safe to run again
-make connect-b          # in another terminal: B's Prometheus on 29090, its Alertmanager on 29093
+make connect-b          # in another terminal: B's Prometheus on 39090, its Alertmanager on 39093
 uv run sre clusters     # the clusters the agent looks after, their teams and hourly caps
 ```
 
@@ -334,7 +334,7 @@ uv run loadtest approvals                    # an approver in ai-sre only can't 
 uv run loadtest burst --other-cluster ai-sre-2   # A's burst, with a critical alert from B 10 s in
 uv run loadtest drill fix-waiting            # an approved fix nobody applies sets off AgentFixWaiting; free
 SRE_KUBE_CONTEXT=kind-ai-sre-2 SRE_CLUSTER=ai-sre-2 \
-  SRE_PROMETHEUS_URL=http://localhost:29090 SRE_ALERTMANAGER_URL=http://localhost:29093 \
+  SRE_PROMETHEUS_URL=http://localhost:39090 SRE_ALERTMANAGER_URL=http://localhost:39093 \
   uv run evals bad-deploy misleading-memory --runs 1 --plant-in ai-sre   # B's faults, with A's memory planted
 ```
 

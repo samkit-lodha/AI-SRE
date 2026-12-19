@@ -61,8 +61,9 @@ The same programs run in two places: on **EKS in AWS**, created for a working se
 > - an incident is one service (step 7);
 > - the agent's pod runs as two copies (step 8). The webhook works in both. The decisions thread, the verifier and the housekeeping each work in one copy at a time, the one holding that part's Postgres lock, and the other copy takes over within seconds if it goes (decision 43);
 > - one central agent looks after more than one cluster (step 10, decision 45). Each cluster has its own webhook token, team and hourly cap, and every record says which cluster it is about. The agent reads each other cluster with that cluster's read-only tokens, and posts its proposals there. **The fixer no longer touches the database:** in every cluster, its own fixer reads the Proposal and the person's Decision from the cluster, and writes what it did as a Fix object, which the agent copies into the `fixes` table. A decision counts only in its own cluster, pauses are per cluster, memories are per team, and the worker takes critical alerts first, then the team with the fewest investigations running.
+> - all of this runs on EKS (step 11). `make aws-deploy` installs KEDA. The agent's pods and the workers each have an AWS role of their own, and the fixer has none. The agent's two copies run on different nodes, by a rule (decision 46). Emptying the active copy's node, and rebooting the database on RDS, lost nothing.
 >
-> See [Handling alert storms](scale.md), sections 16 to 24.
+> See [Handling alert storms](scale.md), sections 16 to 25.
 
 ### On AWS
 

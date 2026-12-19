@@ -9,7 +9,17 @@
 #
 # Tags can't be overwritten in the registry, so a tag that is already there is skipped. A change to
 # the shop's code needs a new release number. A change to the agent gets a new tag by itself.
+#
+# Each build starts from the newest base image. With PULL_BASE=0, it starts from the one already on this
+# Mac instead, so the Python libraries come from Docker's cache. That is for when Colima's network is too
+# slow to download them again, as on 19 December 2026 (docs/aws.md). Debian's security updates are still
+# applied on top, as every day.
 set -euo pipefail
+pull=--pull
+if [ "${PULL_BASE:-1}" = 0 ]; then
+  pull=
+  echo "Building on the base images already on this Mac (PULL_BASE=0)"
+fi
 
 profile=${AWS_PROFILE_NAME:-ai-sre}
 region=${AWS_REGION_NAME:-ap-southeast-2}
@@ -54,7 +64,7 @@ push() {
   # several manifests that the registry's clean-up rule could take apart.
   # On the newest base image, with today's date passed to the Dockerfiles' Debian security-update
   # step, so its cached result from an earlier day isn't reused.
-  docker build --quiet --pull --platform linux/arm64 --provenance=false --sbom=false \
+  docker build --quiet $pull --platform linux/arm64 --provenance=false --sbom=false \
     --build-arg DEBIAN_UPDATES="$(date -u +%Y-%m-%d)" -t "$registry/$repo:$tag" "$@" >/dev/null
   docker push --quiet "$registry/$repo:$tag" >/dev/null
   docker image rm "$registry/$repo:$tag" >/dev/null

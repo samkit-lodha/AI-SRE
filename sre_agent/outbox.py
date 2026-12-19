@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 import boto3
 import psycopg
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from sre_agent import db, store
@@ -35,6 +36,15 @@ POLL_SECONDS = 2
 WAIT_SECONDS = 5
 # SendMessageBatch takes at most 10 messages.
 BATCH = 10
+# Short timeouts, so a call that hangs fails within seconds instead of botocore's default of 60 s for each
+# of several tries. While a send hangs, its batch is marked as sent, so the alert about work not sent
+# can't see it (docs/scale.md, step 4, finding 6). A receive waits up to WAIT_SECONDS for a message by
+# design, so its reply may take that long before the read timeout counts.
+SQS_CONFIG = Config(
+    connect_timeout=3,
+    read_timeout=WAIT_SECONDS + 5,
+    retries={"total_max_attempts": 2, "mode": "standard"},
+)
 
 _QUEUE_URL = re.compile(r"https://sqs\.([a-z0-9-]+)\.amazonaws\.com/\d{12}/[\w-]+")
 
@@ -70,7 +80,7 @@ class SqsQueue:
             raise ValueError(f"SRE_QUEUE_URL is not an SQS queue URL: {url!r}")
         self.url = url
         # The queue's own region, so the client can't be pointed at another one by mistake.
-        self._sqs = client or boto3.client("sqs", region_name=match[1])
+        self._sqs = client or boto3.client("sqs", region_name=match[1], config=SQS_CONFIG)
 
     def send(self, investigation_ids: list[int]) -> list[int]:
         """Announce these investigations, at most BATCH of them. Returns the ones that were sent."""

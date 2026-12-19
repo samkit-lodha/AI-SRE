@@ -6,7 +6,9 @@
 #                                              investigations queue
 #   worker (service account sre/worker)        sign in to the database as sre_agent; receive from and
 #                                              delete from the investigations queue; call the 2 Bedrock models
-#   fixer (service account sre/fixer)          sign in to the database as sre_fixer; nothing else
+#
+# The fixer (service account sre/fixer) has no AWS identity at all. Since step 10 of Phase 4 it works from
+# its own cluster alone, through Kubernetes objects, and never signs in to the database (decision 45).
 #
 # Every other pod gets no AWS credentials at all: the nodes' metadata service doesn't answer pods
 # (cluster.tf), and there are no other associations.
@@ -16,7 +18,6 @@ locals {
   workloads = {
     agent  = { service_account = "investigator", database_user = "sre_agent" }
     worker = { service_account = "worker", database_user = "sre_agent" }
-    fixer  = { service_account = "fixer", database_user = "sre_fixer" }
   }
 }
 

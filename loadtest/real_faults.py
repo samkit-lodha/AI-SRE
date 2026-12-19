@@ -5,7 +5,8 @@ each in its own way, and each followed through the agent as the test suite follo
                                             shop-03 a bad setting
     uv run loadtest faults --first-copy 8   the same on shop-08, shop-09 and shop-10
     uv run loadtest faults --stop-agent     and stop the active copy of the agent as the first proposal
-                                            waits for its decision, then decide at once (step 8)
+                                            waits for its decision, then decide at once (step 8). On
+                                            EKS, its node is emptied of the agent's pods (step 11)
 
 For each copy: its alert fires, the agent investigates and proposes a fix, the tester decides on it as a
 careful person would (approving only a fix the test suite grades right), the fixer applies it, and the
@@ -58,6 +59,7 @@ from loadtest.run import (
     scaling,
     seconds,
     stop_active_copy,
+    wait_for_nodes,
     worker_count,
     workers,
 )
@@ -212,6 +214,7 @@ class AgentStop:
         None if no proposal came to be decided on."""
         if self.stopped is None:
             return None
+        wait_for_nodes()  # on EKS: the node emptied, and open to pods again
         found = dict(self.stopped)
         if self.watcher is not None:
             self.watcher.join()

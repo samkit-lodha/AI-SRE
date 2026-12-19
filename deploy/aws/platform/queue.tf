@@ -6,7 +6,8 @@
 #
 # - Encrypted at rest with a key SQS manages (SSE-SQS), which needs no KMS permissions.
 # - Reachable only over TLS: the queue policy refuses any request made without it.
-# - Only the agent's role may use it (identities.tf). The fixer has no use for it.
+# - Only the agent's role may send to it, and only the workers' may receive (identities.tf). The fixer
+#   has no AWS identity at all.
 # - Free when idle. Requests cost 40 US cents a million after the first million each month.
 
 resource "aws_sqs_queue" "investigations" {

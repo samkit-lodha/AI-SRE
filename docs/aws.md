@@ -610,6 +610,18 @@ The Terraform is in `deploy/aws/platform/identities.tf`, and the database users 
 > **Changed in Phase 4, step 3, to be applied and checked on EKS at step 11.** The investigations moved to worker pods of their own, so there is a third identity: `sre/worker`, with the role `ai-sre-worker`. The models, and receiving from the queue, move to it. The agent keeps its database sign-in and may only send to the queue. Both sign in to the database as `sre_agent`. The Bedrock key's Secret goes to the workers alone ([Handling alert storms](scale.md), section 17).
 >
 > **Changed in Phase 4, step 10, to be applied and checked on EKS at step 11.** The fixer no longer uses the database at all: it works from its own cluster, and records each fix as a Fix object there, which the agent copies into `fixes` (decision 45). `deploy/aws/database-users.sql` no longer makes `sre_fixer`, and removes one left from before. The fixer's pod no longer gets the database's address or certificate. Its AWS role, `ai-sre-fixer`, and that role's permission to sign in as `sre_fixer`, are removed from the Terraform at step 11, so the row "Database, as `sre_fixer`" goes. The fixer then needs no AWS identity at all. Its Kubernetes rights gain only the Fix objects ([Handling alert storms](scale.md), section 24).
+>
+> **Applied and checked on EKS in Phase 4, step 11.** The identities are now:
+>
+> | | The agent's pods | The workers | The fixer | Any other pod |
+> | --- | --- | --- | --- | --- |
+> | Kubernetes service account | `sre/investigator` | `sre/worker` | `sre/fixer` | anything else |
+> | AWS role | `ai-sre-agent` | `ai-sre-worker` | **none** | none |
+> | The models | no key | the old account's key, in a Secret only they get (section 12) | no key | no key |
+> | Database, as `sre_agent` | allowed | allowed | no credentials | no credentials |
+> | The queue | send | receive and delete | no credentials | no credentials |
+>
+> IAM Access Analyzer checked all 11 of the live platform's policies and found nothing: the trust policies of the 4 roles (agent, workers, cluster, nodes), the agent's and the workers' 5 permission policies, and the 2 queues' policies. Every "allowed" cell was used in the step's six runs. The refusals weren't tried from pods again, as they were in Phase 3 ([Handling alert storms](scale.md), section 25).
 
 ### How a pod gets its identity
 
@@ -1285,11 +1297,14 @@ Some details:
 
 - **The tunnel pod is harmless on its own.** It runs the agent's image, which has Python, as a 20-line program that copies bytes in both directions. It has no Kubernetes token and no AWS identity, runs as an ordinary user, and can't write to its own disk. It can reach only what any pod can reach.
 - **Ports of its own.** Prometheus and Alertmanager use 29090 and 29093, not the local cluster's 19090 and 19093, so `make connect` and `make aws-connect` can run side by side.
-- **All or nothing.** If any of the three forwards stops, for example when the Mac sleeps, the script says so, deletes the pod and stops the other two. Ctrl+C does the same.
+- **A dropped forward starts again.** *Changed in Phase 4, step 11.* A forward ends when its connection to the cluster drops, for example while the database reboots or the Mac sleeps. The script starts that one again a second later, as `make connect` does on the Mac, and leaves the other two running. Until step 11, one dropped forward closed the whole connection, so a database reboot in the middle of a load test would have cut the test off from the database for good.
+- **A busy port is found first.** If 5432, 29090 or 29093 is already in use on the Mac, the script says which and stops, instead of retrying a forward that can't start:
 
 ```text
-A port forward stopped, so the connection is closed. Run make aws-connect again.
+Port 5432 is in use on this computer. Stop what uses it, then run make aws-connect again.
 ```
+
+- **Ctrl+C ends everything.** It deletes the tunnel pod and stops the three forwards, and nothing else.
 
 ### `.eks/env`: pointing a terminal at EKS
 
@@ -1366,6 +1381,17 @@ The fingerprint makes the tag still say exactly what's inside:
 - Files git ignores, such as `__pycache__`, don't count.
 
 `make aws-deploy` works the tag out the same way (`deploy/aws/agent-tag.sh`), so it deploys whatever matches the files as they are. The shop's files must still be committed, because its tags are release numbers.
+
+**When Colima's network is too slow: `PULL_BASE=0`.** *Added in Phase 4, step 11.* Each build asks Docker Hub for the newest base image first. If it has changed, nothing in Docker's cache fits, and the build downloads every Python library again inside Colima's virtual machine, where large downloads can crawl at tens of KB a second. On 19 December that timed out after 7 minutes. `PULL_BASE=0 make aws-images` builds on the base image already on the Mac instead, so the libraries come from the cache, and only the day's Debian security updates download:
+
+```text
+$ PULL_BASE=0 make aws-images
+Building on the base images already on this Mac (PULL_BASE=0)
+...
+Pushed ai-sre/sre-agent:bb468c21e5d6-test-270539b8d3da
+```
+
+Debian's updates are still applied on top, but Python itself stays at the older base image's version until the next build that pulls.
 
 ```text
 $ make aws-images
@@ -2172,7 +2198,7 @@ Step 9's platform was up for 4 hours 21 minutes, from 09:05 to 13:26 UTC on 17 D
 
 ## 16. When things go wrong
 
-These happened while building steps 1 to 9.
+These happened while building steps 1 to 9, and in Phase 4.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
@@ -2209,7 +2235,8 @@ These happened while building steps 1 to 9.
 | `psycopg.ProgrammingError: unexpected spaces found in ".../rds-ca.pem", use percent-encoded spaces (%20)` | The project's folder name has a space, and a database address can't contain one. `.eks/env` was written before this was fixed | Run `make aws-connect` again; it writes the space as `%20` |
 | `MissingDependencyException: Using the login credential provider requires an additional dependency ... botocore[crt]` | The AWS SDK for Python needs an extra package to use an `aws login` sign-in | `uv sync`. The package is one of the project's development packages |
 | Terraform says `ExpiredToken: The security token included in the request is expired`, though `aws sts get-caller-identity` works for one profile | The `aws login` session of the other profile has ended. Terraform's stacks for both accounts sign in to both | `aws login --profile ai-sre`, or `--profile ai-sre-old` for the old account |
-| `make aws-connect` prints `error: lost connection to pod` three times, then `A port forward stopped, so the connection is closed` | The Mac slept, or its network dropped. The cluster is fine | Keep the Mac awake (section 13) and run `make aws-connect` again. It has already deleted its pod |
+| `make aws-images` fails in `pip install ... uv` with `exit code: 2`, after several minutes | A newer base image was pulled, so the build downloads its tools and libraries again, inside Colima's slow network (Phase 4, step 11) | `PULL_BASE=0 make aws-images`, which builds on the base image already on the Mac (section 13) |
+| `make aws-connect` keeps printing `error: lost connection to pod` | The Mac slept, or its network dropped. The cluster is fine. Since step 11 of Phase 4, each forward starts again by itself, so the errors stop once the network is back. A single one during a database reboot is expected | Keep the Mac awake (section 13). If the errors go on after the network is back, press Ctrl+C and run `make aws-connect` again |
 | A command against EKS hangs for many minutes, then works | The Mac fell asleep in the middle. On 17 December a 10-second check took 1,015 seconds | Run long commands under `caffeinate -is`, plugged in with the lid open |
 | A test run ends with `FAIL  no change without approval` | A change to the shop wasn't the suite's own or an approved fix, or the check's rules have a gap. On 17 December, before the fix, the watch on EKS flagged two approved fixes it found after reading the deployment afresh | Look at `unexplained_changes` in the results file. If each one has an `explained_by` and the generations don't skip one, the rules are at fault. After correcting them, run `uv run evals --audit <file>` before deleting the platform, because it reads the fixes' records from the database |
 

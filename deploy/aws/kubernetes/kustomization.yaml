@@ -7,8 +7,10 @@
 #   (Pod Identity). The workers call Bedrock with the key in the `bedrock` Secret, as on the Mac, while
 #   Bedrock is blocked in this account (decision 33).
 #
-# - No scaling rule yet: KEDA is installed on EKS at step 11 of Phase 4 (docs/scale.md), and until then
-#   EKS runs one worker, as Kubernetes starts it.
+# - KEDA sets how many workers run, by the same rule as on the Mac (agent/scaling.yaml). `make aws-deploy`
+#   installs it first.
+# - Each patch replaces only the settings that differ, and adds to the volumes and mounts the shared
+#   files already have, such as the one for other clusters (step 10), rather than replacing them.
 #
 # deploy/aws/deploy.sh makes the `aws-platform` and `rds-ca` ConfigMaps these refer to, from Terraform's
 # outputs, and adds the registry's address to the images: it contains the account ID, so it isn't kept
@@ -18,15 +20,6 @@ kind: Kustomization
 resources:
   - ../../local
 patches:
-  - target:
-      kind: ScaledObject
-      name: sre-worker
-    patch: |-
-      $patch: delete
-      apiVersion: keda.sh/v1alpha1
-      kind: ScaledObject
-      metadata:
-        name: sre-worker
   - target:
       kind: Deployment
       name: sre-agent
@@ -57,21 +50,26 @@ patches:
               secretKeyRef:
                 name: sre-webhook
                 key: token
-          # As on the Mac (agent.yaml): one incident per service (step 7).
+          # As on the Mac (agent.yaml): one incident per service (step 7), and this cluster and its team
+          # (step 10).
           - name: SRE_GROUP_BY_SERVICE
             value: "true"
+          - name: SRE_CLUSTER
+            value: ai-sre
+          - name: SRE_TEAM
+            value: payments
       - op: add
-        path: /spec/template/spec/containers/0/volumeMounts
+        path: /spec/template/spec/containers/0/volumeMounts/-
         value:
-          - name: rds-ca
-            mountPath: /etc/rds
-            readOnly: true
+          name: rds-ca
+          mountPath: /etc/rds
+          readOnly: true
       - op: add
-        path: /spec/template/spec/volumes
+        path: /spec/template/spec/volumes/-
         value:
-          - name: rds-ca
-            configMap:
-              name: rds-ca
+          name: rds-ca
+          configMap:
+            name: rds-ca
   - target:
       kind: Deployment
       name: sre-worker
@@ -99,15 +97,17 @@ patches:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.name
+          - name: SRE_CLUSTER
+            value: ai-sre
       - op: add
-        path: /spec/template/spec/containers/0/volumeMounts
+        path: /spec/template/spec/containers/0/volumeMounts/-
         value:
-          - name: rds-ca
-            mountPath: /etc/rds
-            readOnly: true
+          name: rds-ca
+          mountPath: /etc/rds
+          readOnly: true
       - op: add
-        path: /spec/template/spec/volumes
+        path: /spec/template/spec/volumes/-
         value:
-          - name: rds-ca
-            configMap:
-              name: rds-ca
+          name: rds-ca
+          configMap:
+            name: rds-ca

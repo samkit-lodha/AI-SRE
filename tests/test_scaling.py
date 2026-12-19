@@ -59,14 +59,50 @@ def test_keda_is_installed_at_a_fixed_version_before_the_agent():
     assert up.index("keda") < up.index("agent")
 
 
-def test_the_rule_runs_on_the_mac_but_not_yet_on_eks():
-    """KEDA comes to EKS at step 11. Until then, applying a ScaledObject there would fail."""
+def built(folder: Path) -> list[dict]:
+    out = subprocess.run(["kubectl", "kustomize", str(folder)], capture_output=True, text=True, check=True)
+    return [doc for doc in yaml.safe_load_all(out.stdout) if doc]
 
-    def kinds(folder: Path) -> list[str]:
-        built = subprocess.run(
-            ["kubectl", "kustomize", str(folder)], capture_output=True, text=True, check=True
-        )
-        return [doc["kind"] for doc in yaml.safe_load_all(built.stdout) if doc]
 
-    assert "ScaledObject" in kinds(LOCAL)
-    assert "ScaledObject" not in kinds(ROOT / "deploy" / "aws" / "kubernetes")
+def test_the_rule_runs_on_the_mac_and_on_eks_where_keda_is_installed_first():
+    """Since step 11 of docs/scale.md, KEDA runs on EKS too."""
+    assert "ScaledObject" in [doc["kind"] for doc in built(LOCAL)]
+    assert "ScaledObject" in [doc["kind"] for doc in built(ROOT / "deploy" / "aws" / "kubernetes")]
+    makefile = (ROOT / "Makefile").read_text()
+    deploy = re.search(r"^aws-deploy:.*?\n((?:\t.*\n)+)", makefile, re.M)[1]
+    assert deploy.index("keda CONTEXT=$(EKS_CONTEXT)") < deploy.index("deploy/aws/deploy.sh")
+
+
+def test_eks_keeps_every_setting_and_mount_of_the_shared_files():
+    """The EKS files replace some settings. Step 8 found one missing there (grouping), so every setting
+    and mount of the agent and the workers on the Mac must also be on EKS."""
+
+    def programs(folder: Path) -> dict[str, dict]:
+        return {
+            doc["metadata"]["name"]: doc["spec"]["template"]["spec"]
+            for doc in built(folder)
+            if doc["kind"] == "Deployment"
+            and doc["metadata"]["name"] in ("sre-agent", "sre-worker", "sre-fixer")
+        }
+
+    mac, eks = programs(LOCAL), programs(ROOT / "deploy" / "aws" / "kubernetes")
+    for name, spec in mac.items():
+        here, there = spec["containers"][0], eks[name]["containers"][0]
+        settings = {e["name"] for e in here.get("env", [])} - {"SRE_DATABASE_URL"}  # RDS's, on EKS
+        assert settings <= {e["name"] for e in there.get("env", [])}, name
+        assert {m["mountPath"] for m in here.get("volumeMounts", [])} <= {
+            m["mountPath"] for m in there.get("volumeMounts", [])
+        }, name
+        assert here.get("envFrom") == there.get("envFrom"), name
+        assert {v["name"] for v in spec.get("volumes", [])} <= {
+            v["name"] for v in eks[name].get("volumes", [])
+        }
+    # The settings that must keep their values.
+    agent = {e["name"]: e.get("value") for e in eks["sre-agent"]["containers"][0]["env"]}
+    assert (agent["SRE_GROUP_BY_SERVICE"], agent["SRE_CLUSTER"], agent["SRE_TEAM"]) == (
+        "true",
+        "ai-sre",
+        "payments",
+    )
+    # The fixer has no database, on EKS too.
+    assert not any("DATABASE" in e["name"] for e in eks["sre-fixer"]["containers"][0].get("env", []))

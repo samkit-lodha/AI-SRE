@@ -1,12 +1,14 @@
 """The load test's own logic: the copies of the app, the burst it sends, and how it scores the outcome.
 No cluster, database or model is needed."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
 import pytest
 import yaml
+from botocore.exceptions import ClientError
 
 from loadtest import copies, run
 from loadtest.run import (
@@ -532,3 +534,154 @@ def test_the_database_is_stopped_only_while_an_investigation_runs(monkeypatch):
     for restart in restarts:
         restart.join()
     assert (done["seconds"], done["running"], done["queued"], started) == (9, [1], 1, [60])
+
+
+# Step 11: on EKS, the drills empty a node, reboot RDS, and delete a crashed worker's pod.
+NODE = "ip-192-0-2-7.ap-southeast-2.compute.internal"  # an address kept for documentation (RFC 5737)
+INSTANCE = "i-0123456789abcdef0"
+
+
+class Kubectl:
+    """Stands in for kubectl on EKS: answers the questions about pods and nodes, and notes each call.
+    With `failing`, a call starting with that command fails as kubectl does."""
+
+    def __init__(self, failing: str | None = None, nodes: str = "sre-agent-a a\nsre-agent-b b\n"):
+        self.calls, self.failing, self.nodes = [], failing, nodes
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[0] == self.failing:
+            raise SystemExit(f"kubectl {' '.join(args[:3])} failed: cannot evict")
+        if args[:2] == ("get", "pod"):
+            return NODE
+        if args[:2] == ("get", "node"):
+            return f"aws:///ap-southeast-2a/{INSTANCE}"
+        if args[:2] == ("get", "pods"):
+            return self.nodes
+        if args[:2] == ("get", "deployment/sre-agent"):
+            return "2"
+        return ""
+
+
+@pytest.fixture
+def eks(monkeypatch):
+    monkeypatch.setattr(run, "CONTEXT", "eks-ai-sre")
+    monkeypatch.setattr(run, "emptying", [])
+    found = Kubectl()
+    monkeypatch.setattr(run, "kubectl", found)
+    return found
+
+
+def test_on_eks_the_active_copy_s_node_is_emptied_of_the_agent_s_pods_then_opened_again(monkeypatch, eks):
+    monkeypatch.setattr(run.active, "holders", lambda connection: {p: f"sre-agent-a/{p}" for p in PARTS})
+    stopped = stop_active_copy(None)
+    run.wait_for_nodes()
+    commands = [c[0] for c in eks.calls]
+    assert commands == ["get", "get", "drain", "uncordon"]  # its pod isn't simply deleted
+    drain = eks.calls[2]
+    # Only the agent's own pods: Alertmanager and the database tunnel stay where they are.
+    assert drain[1] == NODE and "--pod-selector=app in (sre-agent,sre-worker,sre-fixer)" in drain
+    assert "--timeout=300s" in drain  # workers get 240 s to finish an investigation
+    assert eks.calls[3] == ("uncordon", NODE)
+    assert stopped["node"] == INSTANCE and stopped["parts"] == PARTS
+    assert stopped["at"] <= stopped["emptied_at"] <= stopped["reopened_at"]
+    # The report names the node by its instance: its name holds its address.
+    assert NODE not in json.dumps(stopped, default=str)
+
+
+def test_a_node_that_fails_to_empty_is_still_opened_again_and_the_error_kept(monkeypatch, eks):
+    monkeypatch.setattr(run.active, "holders", lambda connection: {"decisions": "sre-agent-a/decisions"})
+    eks.failing = "drain"
+    stopped = stop_active_copy(None, "decisions")
+    run.wait_for_nodes()
+    assert eks.calls[-1] == ("uncordon", NODE) and "reopened_at" in stopped
+    assert "emptied_at" not in stopped and "cannot evict" in stopped["error"]
+    assert NODE not in stopped["error"] and INSTANCE in stopped["error"]
+
+
+def test_on_eks_the_copies_must_run_on_two_nodes_before_one_is_emptied(monkeypatch, eks):
+    monkeypatch.setattr(run.active, "holders", lambda connection: {p: f"sre-agent-a/{p}" for p in PARTS})
+    run.check_copies(None)  # one copy on each node
+    eks.nodes = "sre-agent-b b\nsre-agent-a b\n"  # as after the node of one was emptied
+    with pytest.raises(SystemExit, match="one node.*kubectl delete pod sre-agent-a -n sre"):
+        run.check_copies(None)
+    monkeypatch.setattr(run, "CONTEXT", "kind-ai-sre")  # one node on the Mac: both copies share it
+    run.check_copies(None)
+
+
+def test_on_eks_a_crash_deletes_the_worker_s_pod_with_no_time_to_finish(eks):
+    run.crash("sre-worker-1")
+    assert eks.calls == [
+        ("delete", "pod", "sre-worker-1", "-n", "sre", "--grace-period=0", "--force", "--wait=false")
+    ]
+
+
+def test_the_database_is_rebooted_on_rds_only_when_the_url_names_an_rds_instance():
+    on_rds = "postgresql://sre_agent@ai-sre.example123.ap-southeast-2.rds.amazonaws.com:5432/sre"
+    assert run.rds_instance(Settings(database_url=on_rds)) == "ai-sre"
+    assert run.rds_instance(Settings()) is None  # the Mac's own database, in the cluster
+
+
+class Rds:
+    """Stands in for RDS: each read of the database's state gives the next of `states`."""
+
+    def __init__(self, *states, refuse: Exception | None = None):
+        self.states, self.refuse, self.rebooted = list(states), refuse, []
+
+    def reboot_db_instance(self, DBInstanceIdentifier):
+        if self.refuse:
+            raise self.refuse
+        self.rebooted.append(DBInstanceIdentifier)
+        return {"DBInstance": {"DBInstanceStatus": "rebooting"}}
+
+    def describe_db_instances(self, DBInstanceIdentifier):
+        return {"DBInstances": [{"DBInstanceStatus": self.states.pop(0)}]}
+
+
+def test_rds_counts_as_ready_only_once_it_has_shown_the_reboot(monkeypatch):
+    # The first read can still show the state before the reboot.
+    found = Rds("available", "rebooting", "rebooting", "available")
+    monkeypatch.setattr(run, "rds", lambda: found)
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    record = {}
+    run.reboot_rds(record, "ai-sre")
+    assert found.rebooted == ["ai-sre"] and found.states == []
+    assert record["gone_at"] <= record["ready_at"] and "error" not in record
+
+    stuck = Rds(*["rebooting"] * 5)
+    monkeypatch.setattr(run, "rds", lambda: stuck)
+    monkeypatch.setattr(run, "REBOOT_WITHIN", 0)
+    record = {}
+    run.reboot_rds(record, "ai-sre")
+    assert "ready_at" not in record and "after 0 minutes" in record["error"]
+
+
+def test_a_refused_reboot_is_noted_without_the_account_number(monkeypatch):
+    refused = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDenied",
+                "Message": "arn:aws:sts::111122223333:assumed-role/x is not authorized",
+            }
+        },
+        "RebootDBInstance",
+    )
+    monkeypatch.setattr(run, "rds", lambda: Rds(refuse=refused))
+    record = {}
+    run.reboot_rds(record, "ai-sre")
+    assert "AccessDenied" in record["error"] and "111122223333" not in record["error"]
+    assert "ready_at" not in record
+
+
+def test_on_rds_the_database_drill_reboots_it_rather_than_stopping_a_pod(monkeypatch):
+    rebooted, stopped = [], []
+    monkeypatch.setattr(run, "reboot_rds", lambda record, instance: rebooted.append(instance))
+    monkeypatch.setattr(run, "restart_database", lambda record, seconds: stopped.append(seconds))
+    args = type("Args", (), {"database_down_seconds": 60})()
+    restarts = []
+    done = disrupt_now("database", None, [row("A", 1, 1, "running")], 9, args, restarts, "ai-sre")
+    for restart in restarts:
+        restart.join()
+    assert (rebooted, stopped) == (["ai-sre"], [])
+    assert done["rds_instance"] == "ai-sre" and "down_seconds" not in done
+    assert "rebooting the database, RDS instance ai-sre" in run.described(done)

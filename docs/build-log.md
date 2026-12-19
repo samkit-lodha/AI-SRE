@@ -2,6 +2,55 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-19: Phase 4, step 11: on EKS, one cluster
+
+Everything from steps 2 to 10 ran on EKS, and every target for EKS in `docs/scale.md`, section 6, was met. Then the platform was deleted, and the scan for leftovers found nothing (section 25).
+
+**What changed**
+
+- **KEDA on EKS:** `make aws-deploy` installs it (2.21.2, still the newest) after monitoring, and the EKS files no longer take the scaling rule out.
+- **The AWS roles:** the fixer's role and its database sign-in are gone from the Terraform (decision 45). The agent's pods and the workers keep theirs.
+- **The EKS files** add their mounts to the shared lists instead of replacing them, and set the cluster's name and team. A new test checks that no setting or mount of the shared files is lost on EKS.
+- **SQS timeouts** (`sre_agent/outbox.py`): 3 s to connect, 10 s to answer, two tries at most. Step 4's finding 6.
+- **The drills on EKS** (`loadtest/run.py`, `loadtest/real_faults.py`): stopping the active copy empties its node of the agent's pods, then opens it again; stopping the database reboots RDS, timed through its status; killing a worker deletes its pod with no time to stop. Before emptying a node, the copies must be on two nodes. The report names nodes by their EC2 instance, and AWS errors without the account number. 8 new tests.
+- **`make aws-connect`** starts a dropped forward again a second later, instead of ending everything, and checks its ports first.
+- **The agent's spreading is a rule** (`deploy/local/agent/agent.yaml`, decision 46), with a test. Found on EKS, below.
+- **`PULL_BASE=0 make aws-images`** builds on the base image already on the Mac.
+- **Cluster B's ports** moved to 39090 and 39093, as `make aws-connect` uses 29090 and 29093.
+- **Docs:** `docs/scale.md` section 25, decision 46, the AWS guide (identities, test images, `make aws-connect`, a new problem), the guide, the architecture's Phase 4 note and the scope.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 616 pass, 11 more than step 10. New: 8 for the EKS drills, 1 for the spreading rule, 1 for the EKS files keeping every setting and mount, 1 for the SQS timeouts. The scaling rule's test now expects the rule on EKS too |
+| `ruff check`, `ruff format --check`, `terraform validate` | Clean |
+| IAM Access Analyzer on the live platform's 11 policies | No findings. A deliberately bad policy, as a control, was flagged |
+| `make aws-up` | 49 resources, 11 min 34 s (15:03:29 to 15:15:03 UTC) |
+| `make aws-deploy` | 8 min 38 s |
+| `loadtest burst`, grouping on (`loadtest-2026-12-19-1543`) | 11 of 11. 40 answered within 86.8 s, median 18.1 s; second worker at 28.4 s; back to one 5.0 min after; 1.05 cents |
+| `loadtest burst --crash-worker-at 15 --stop-worker-at 28` (`loadtest-2026-12-19-1550`) | 13 of 13. The killed worker's investigation failed after 33 s and was answered as 21; the stopped one finished first |
+| `loadtest faults` (`faults-2026-12-19-1557`) | 8 of 8. 3 of 3 right, approved, applied and verified; median 18.4 s to a proposal |
+| `loadtest burst --stop-agent-at 20` (`loadtest-2026-12-19-1625`) | 12 of 12. The active copy's node emptied at 23 s; taken over in 5.6 s |
+| `loadtest faults --first-copy 4 --stop-agent` (`faults-2026-12-19-1633`) | 10 of 10. Taken over in 4.4 s; the approval made meanwhile recorded after 1.2 s, its fix applied after 9.0 s |
+| `loadtest burst --stop-database-at 20` (`loadtest-2026-12-19-1642`) | 10 of 10. RDS away 18.5 s; work resumed 0.3 s after; 3 interrupted investigations tried again |
+| `make aws-down` | 49 resources, 10 min 55 s; the node group alone 8 min 13 s |
+| The scan for leftovers | Nothing, but the state bucket and the registry. The tag search listed 10 deleted EC2 items: terminated, deleted or not found |
+
+**Failures and surprises**
+
+- **Both copies of the agent on one node** after the first deploy, with the other node nearly empty. The spreading was a preference, and a rolling update places the new copies while the old ones run. Now a rule, counted within one release, with closed nodes not counted. Checked on EKS and on the Mac's one node.
+- **The image build timed out** in `pip install uv` after 7 minutes. `--pull` brought a newer base image, so the cache missed, and Colima's VM downloads at about 50 KB/s while the Mac is fast. Turning off the VM's receive offload made no difference. Built with `PULL_BASE=0` instead.
+- **The image scan:** 2 critical (Perl) and 7 high (Perl, util-linux, SQLite), all Debian packages with no fix yet. The agent doesn't use Perl.
+- **False alarms taken for faults:** 5 of 40 false-alarm incidents, and 4 got proposals, all cancelled unseen. Three memory raises for a pod still warming up (112 of 256 MiB, no restarts), and one rollback of `shop-04` to the bad release, 1.1.0, read from run 5's fix 6 minutes earlier. Not changed: two checks in code are proposed for the owner to decide (section 25, finding 2).
+- **The policy-check script reported "no findings" for policies it never checked:** macOS's bash 3.2 treats an empty array as unset under `set -u`. Fixed and run again before trusting it.
+- **The first test of the new forward loop proved nothing,** and showed a real bug: started through a shell function, kubectl ran in a subshell, so stopping the loop would have left kubectl running. Started directly now, and tested with a real process.
+- **The draft's three sequence diagrams failed** the mermaid check: a semicolon ends a statement there.
+- **The two faults runs' result files held the account number,** in the image addresses the recorded changes name (`shop:1.0.0` to `shop:1.1.0`). Found by the scan before committing, and masked to `<account>`, as in the AWS guide. The faults test writes them as Kubernetes records them, so the next run on EKS will too.
+- **The fixer pod that applied run 5's fix** wasn't recorded; that it was on the emptied node is reasoned from where pods could go.
+
+**Cost:** about 81 cents. The platform for 1 h 58 min, about 73 cents; 7.6 cents of model calls in the old account, for 50 investigations. Phase 4 so far: about $1.40.
+
 ## 2026-12-19: Phase 4, step 10: two clusters on the Mac
 
 One central agent now looks after several clusters, each run by a team. A second kind cluster on the Mac, `ai-sre-2` (team *search*), sends its alerts to the agent in `ai-sre` (team *payments*), which reads it with read-only tokens. Its own fixer applies its fixes, approved by its own approvers. Every target for part 3 was met (decision 45).
