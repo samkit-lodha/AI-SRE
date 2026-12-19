@@ -452,6 +452,85 @@ def test_a_refused_fix_doesnt_count_as_a_change(world, kube, cluster, alertmanag
     assert record(cluster)["state"] == "applied"
 
 
+def applied_earlier(cluster, minutes=20, action="rollback", revision=11, service="shop") -> None:
+    """The fixer's record of a fix it applied `minutes` ago, which moved the service away from `revision`."""
+    finished = datetime.now(UTC) - timedelta(minutes=minutes)
+    cluster.clock = finished
+    cluster.create_namespaced_custom_object(
+        decisions.GROUP,
+        decisions.VERSION,
+        "sre",
+        "fixes",
+        {
+            "metadata": {"name": "investigation-3"},
+            "spec": {
+                "investigation": 3,
+                "service": service,
+                "action": action,
+                "fixer": FIXER,
+                "state": "applied",
+                "before": json.dumps({"revision": revision, "replicas": 2, "memory_limit": "256Mi"}),
+                "finishedAt": finished.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+        },
+    )
+    cluster.clock = None
+
+
+def test_a_rollback_may_not_undo_a_fix_the_fixer_applied(world, kube, cluster):
+    """Investigation 3's fix moved shop away from revision 11. Going back to it would undo that fix, so
+    the fixer refuses, even when the agent's own check was somehow passed."""
+    applied_earlier(cluster)
+    approved(world, action="rollback", revision=11)
+
+    assert fixer.fix_once(world)
+    done = record(cluster)
+    assert done["state"] == "refused"
+    assert "Revision 11 is the version shop ran before investigation 3's approved fix" in done["reason"]
+    assert "would undo that fix" in done["reason"]
+    assert kube.changes_made() == []
+
+
+def test_records_the_fixer_couldnt_have_written_are_passed_over():
+    good = {"investigation": 3, "service": "shop", "state": "applied", "action": "rollback"}
+    records = [
+        {"spec": good | {"before": '{"revision": 11}', "finishedAt": "2026-12-19T16:35:21Z"}},
+        {"spec": good | {"before": '{"revision": 9}', "finishedAt": "2026-12-19T16:35:21"}},  # no zone
+        {"spec": good | {"before": "{", "finishedAt": "2026-12-19T16:35:21Z"}},
+        {"spec": good | {"before": '{"revision": 9}'}},
+        {
+            "spec": good
+            | {"before": '{"revision": 9}', "finishedAt": "2026-12-19T16:35:21Z", "state": "failed"}
+        },
+    ]
+    [fix] = fixer.applied(records, "shop")
+    assert (fix.investigation, fix.before) == (3, {"revision": 11})
+    assert fixer.applied(records, "cart") == []
+
+
+def _made_again_since(kube):
+    kube.deployment.metadata.creation_timestamp = datetime.now(UTC) - timedelta(minutes=10)
+
+
+EARLIER_FIXES_THAT_DONT_STOP_IT = {
+    "a scale, which leaves the revision as it was": (dict(action="scale"), None),
+    "a fix to another service": (dict(service="cart"), None),
+    "a fix from before shop was deleted and made again": ({}, _made_again_since),
+}
+
+
+@pytest.mark.parametrize("case", EARLIER_FIXES_THAT_DONT_STOP_IT)
+def test_other_fixes_dont_stop_a_rollback(world, kube, cluster, case):
+    earlier, setup = EARLIER_FIXES_THAT_DONT_STOP_IT[case]
+    applied_earlier(cluster, **earlier)
+    if setup:
+        setup(kube)
+    approved(world, action="rollback", revision=11)
+
+    assert fixer.fix_once(world)
+    assert record(cluster)["state"] == "applied"
+
+
 def test_a_pause_that_begins_during_the_checks_stops_the_change(world, kube, cluster, alertmanager):
     fix = approved(world)
     kube.during_dry_run = lambda: _paused(world, kube, cluster, alertmanager, fix)
@@ -655,3 +734,33 @@ def test_the_changes_list_shows_who_approved_and_what_happened(connection, world
 
     cli.show_investigation(connection, refused, cli.Settings())
     assert "Refused by the fixer, so nothing was changed: " in capsys.readouterr().out
+
+
+def test_the_agent_knows_every_fix_applied_to_a_service_in_its_cluster(connection, world, kube, cluster):
+    """What the agent checks a proposed rollback against: the fixes applied, from the database."""
+    failed = proposed(connection, world, "HighMemory")
+    through_the_agent(connection, world, failed)
+    kube.change_error, cluster.clock = (
+        TimeoutError("read timed out"),
+        datetime.now(UTC) - timedelta(minutes=20),
+    )
+    fixer.fix_once(world)  # 20 minutes ago, so it doesn't hold up the rollback
+    kube.change_error, cluster.clock = None, None
+    decisions.read_fixes(connection, cluster)
+    rollback = proposed(connection, world, action="rollback", revision=11)
+    through_the_agent(connection, world, rollback)
+    fixer.fix_once(world)
+    decisions.read_fixes(connection, cluster)
+    refused = proposed(connection, world, "HighLatency")  # refused: shop was changed a minute ago
+    through_the_agent(connection, world, refused)
+    fixer.fix_once(world)
+    decisions.read_fixes(connection, cluster)
+
+    assert [audit(connection, i)[0] for i in (failed, rollback, refused)] == ["failed", "applied", "refused"]
+    [fix] = store.applied_fixes(connection, "ai-sre", "shop")
+    assert (fix.investigation, fix.action, fix.before["revision"]) == (rollback, "rollback", 12)
+    assert fix.finished.tzinfo is not None
+    shop = fixes.read_service(world.sources, "shop")
+    assert list(fixes.moved_away([fix], shop)) == [12]  # the revision with the bad release
+    assert store.applied_fixes(connection, "ai-sre-2", "shop") == []
+    assert store.applied_fixes(connection, "ai-sre", "cart") == []

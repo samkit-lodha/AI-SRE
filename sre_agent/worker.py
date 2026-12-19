@@ -215,7 +215,9 @@ def work(settings: Settings, stopping: threading.Event, queue: outbox.NoQueue | 
                         sources,
                         settings.max_tool_calls,
                         settings.max_seconds,
-                        propose=FixProposer(model, sources),
+                        propose=FixProposer(
+                            model, sources, lambda service: store.applied_fixes(connection, cluster, service)
+                        ),
                         checkpointer=saved,
                         recall=Memory(embedder, connection, team),
                     )

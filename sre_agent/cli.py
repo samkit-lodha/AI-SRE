@@ -424,7 +424,9 @@ def run_investigation(settings: Settings, name: str | None) -> None:
             sources,
             settings.max_tool_calls,
             settings.max_seconds,
-            propose=FixProposer(model, sources),
+            propose=FixProposer(
+                model, sources, lambda service: store.applied_fixes(connection, settings.cluster, service)
+            ),
             checkpointer=saved,
             recall=memory.Memory(
                 TitanEmbedder(settings.embedding_model_id),

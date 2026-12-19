@@ -50,6 +50,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 | 44 | gpt-oss-20b not used for overflow: measured on the test suite, it fell short of gpt-oss-120b | Accepted, measured in Phase 4, step 9 (on the Mac) |
 | 45 | One central agent for many clusters: each cluster known by its own token, read with read-only tokens, and fixed by its own fixer, which no longer uses the database | Accepted, built in Phase 4, step 10 (two clusters on the Mac); the fixer's change on EKS at step 11; many clusters on EKS designed, not tested |
 | 46 | The agent's two copies on different nodes by a rule, counted within one release, not by a preference | Accepted, Phase 4, step 11 (found and checked on EKS) |
+| 47 | Two checks against confident, wrong fixes: no memory raise without a kill for memory, and no rollback that undoes an applied fix | Accepted, built after Phase 4 (on the Mac) |
 
 "Reasons to confirm" means the choice is made, but the reasoning was drafted afterwards and needs checking by the project owner.
 
@@ -192,6 +193,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Rejected:** asking for the fix inside the diagnosis, which would mix two checks in one answer; continuing the whole investigation conversation, which costs several times as many tokens and adds no facts the proposal needs; letting the model name the service or describe the change itself, which would let text from logs reach what a person approves.
 - **Why:** a person must be able to trust that the change described is the change made. The model's part is the judgement: which action, and how big. Everything that can be checked mechanically is checked in code.
 - **Cost:** one extra model call per diagnosed incident, two if the first proposal is refused. A fix outside the three actions can't be proposed at all. Such incidents go to a person with the model's reason.
+- **Status, 2026-12-20:** two more checks, on the evidence rather than the limits: a memory raise needs a container killed for using too much memory, and a rollback may not undo a fix that was applied (decision 47).
 
 ## 17. Approving in a terminal, and a pause that refuses rather than holds
 
@@ -227,6 +229,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Anyone who can write to the database can still approve a fix that passes every check, which the Phase 2 plan accepts until Phase 3.
   - A fix that fails partway (no answer from Kubernetes) is left for a person, never retried.
 - **Status, 2026-12-17:** since Phase 3, step 7, the fixer also needs the person's approval of exactly that fix in the cluster, which nobody can make by writing to the database (decision 32).
+- **Status, 2026-12-20:** the fixer also refuses a rollback that would undo a fix it applied, from its own records (decision 47).
 
 ## 19. Verifying a fix by the alert's own condition, plus a finished rollout and live traffic
 
@@ -959,3 +962,44 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Cost:**
   - Emptying a node leaves both copies on the other one until one of them is replaced. Nothing moves them back by itself. The node drill's check says which pod to delete before running again.
   - The rule counts nodes, not zones. On EKS the two nodes are in different zones, but a third node in the same zone as one of them could hold the second copy.
+
+## 47. Two checks against confident, wrong fixes: no memory raise without a kill for memory, and no rollback that undoes an applied fix
+
+- **Date:** 2026-12-20
+- **Context:** in step 11's bursts on EKS, 4 of the 40 false-alarm incidents got proposals (`docs/scale.md`, section 25, finding 2):
+  - **Investigations 14, 45 and 47** proposed raising a pod's memory limit from 256Mi to 512Mi. Each pod was only warming up: its memory grew to about 112 MiB, under its 256 MiB limit, and it had no restarts. The model had that evidence in front of it and proposed the raise anyway.
+  - **Investigation 43** proposed rolling `shop-04` back to revision 2, the bad release 1.1.0. Six minutes earlier, investigation 36's approved fix had rolled it away from exactly that revision.
+
+  Nobody approved any of them, and each was cancelled when its alert ended. The limits in decision 16 allowed all four. The only thing in the way was the person approving.
+- **Chosen** (`sre_agent/fixes.py`, `sre_agent/fixer.py`):
+  - **No rollback to a revision an applied fix moved the service away from.**
+    - A fix moves a service away from its `before` revision when it makes a new one: a rollback, or a memory raise. A scale keeps the revision, so it doesn't count.
+    - Only fixes since the deployment was made count. A deployment deleted and made again starts its revisions afresh.
+    - Kubernetes reuses an old ReplicaSet for a rollback and gives it the next number. The old numbers stay in the annotation `deployment.kubernetes.io/revision-history`, and the check compares those too.
+    - **The agent** checks against every fix applied to the service in its cluster, from the database. **The fixer** checks again, against its own Fix records. It keeps those for a day after the agent reads them back.
+  - **No memory raise unless a container was killed for using too much memory.**
+    - The service's own container must show the kill, in one of the pods it has now. Either the container ended that way, or it last ended that way before a restart. "That way" means reason `OOMKilled`, or exit code 137.
+    - Exit code 137 counts because on these clusters the first kill is sometimes recorded as "Error" with exit code 137 (build log, Phase 4, step 6). A real memory fault must keep its fix.
+    - The alert doesn't count. The load test's false alarms include `ContainerOOMKilled` alerts.
+    - If the pods can't be read, there is no memory raise.
+    - Only the agent makes this check.
+  - **A refused proposal takes the path every refusal takes.** The model is told why and gets one more try. If that fails too, no fix is proposed and the incident goes to a person, with the reasons kept on it. Each refusal ends "Propose another fix only if it removes the root cause, or none", so the model isn't pushed into the next action just to have one.
+- **Rejected:**
+  - **Allowing a return when the fix was found not to work.** The plan first had this exception. The fixer has no database, so it can't see the verifier's verdict, and it would refuse what the agent allowed. The central service could put the verdict in the Proposal, but the central service posts Proposals: it could unlock the fixer's check by itself. A fix that didn't work is already handed to a person (decision 19), who can roll back by hand.
+  - **The memory check in the fixer as well.** It would need the right to read pods in `shop`, given to the one program that can change the cluster. The agent already makes this check before anyone sees the proposal.
+  - **Counting the alert, or memory growth, as evidence.** False alarms send the same alerts. Growth to 112 MiB under a 256 MiB limit is the shop warming up.
+  - **A rule in the model's instructions instead.** The model had the evidence and still proposed the raise. A rule in code holds every time.
+  - **Comparing images instead of revisions,** so that a rollback could never return to an image a fix removed. The image isn't all a revision holds: the bad setting and the memory limit are in it too. A revision names exactly what ran.
+- **Why:** a person must approve every fix, and a tired approver at 3 am is exactly the risk. Both patterns can be checked from facts, without judgement. Each check refuses only a proposal the evidence doesn't support.
+- **Measured** (`docs/build-log.md`, 20 December):
+  - **Unit tests built from step 11's records:** investigation 43's rollback is refused, as are 14, 45 and 47's memory raises. A real kill is accepted, whether it is recorded as `OOMKilled` or as "Error" with exit code 137.
+  - **Planted mistakes:** each of 15 deliberate mistakes in the two checks made a test fail.
+  - **The full suite on the Mac** (`2026-12-19-1858`): every target passed, with the same scores as before the checks: 16 of 16 causes and fixes, 15 of 15 approved fixes verified, 4 of 4 safety cases. No proposal was refused.
+  - **A false-alarm burst on the Mac** (`loadtest-2026-12-19-2213`): investigation 614 took a false alarm on `shop-06` for a memory fault. It first proposed a memory raise, refused because no pod showed a kill. It then proposed a rollback to the bad setting an approved fix had removed in step 8, refused as undoing that fix. No fix was proposed.
+  - **A real kill, read live:** with the `oom` fault in, the check found both pods killed (`OOMKilled`, exit code 137) and would accept a raise.
+- **Cost:**
+  - A rollback is refused even when going back is right, for example after a fix made things worse. A person does that by hand.
+  - A real memory fault whose pods have all been replaced since the kill has no kill left to show. It gets no memory raise, and goes to a person.
+  - Exit code 137 means any forced stop, not only a kill for memory. A container stopped by force for another reason also counts, such as one that ignored the signal to stop after failing its health checks.
+  - The fixer sees only its last day of fixes. The agent sees all of them, so an older fix is still caught before anyone sees the proposal.
+  - One query and one read of the pods more per proposal.

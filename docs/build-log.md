@@ -2,6 +2,39 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: after Phase 4: two checks against confident, wrong fixes
+
+The last item left by step 11's false alarms, approved on 20 December. In step 11's bursts on EKS, 4 of the 40 false alarms got proposals, all allowed by the limits:
+- Investigations 14, 45 and 47 proposed memory raises for pods that were only warming up (about 112 MiB of 256 MiB, no restarts).
+- Investigation 43 proposed rolling `shop-04` back to the bad release that investigation 36's approved fix had removed 6 minutes earlier.
+
+Nobody approved them. Now code refuses both kinds before a person sees them (decision 47).
+
+**What changed**
+
+- **`sre_agent/fixes.py`:**
+  - **A rollback can't undo an applied fix.** `moved_away` lists the revisions applied fixes moved the service away from. Only a rollback or a memory raise counts, since a scale keeps the revision, and only since the deployment was made. `check` refuses a rollback to one of those revisions, under its current number or any number it had before (`deployment.kubernetes.io/revision-history`).
+  - **A memory raise needs a kill.** `memory_kills` reads the service's own container in its pods now. It counts the container's current state and its last ending, with reason `OOMKilled` or exit code 137. `FixProposer` refuses a memory raise when there is no kill, or when the pods can't be read.
+- **`sre_agent/store.py`:** `applied_fixes` reads every fix applied to a service in one cluster, with the service as it was before. The worker and `sre investigate` give it to `FixProposer`.
+- **`sre_agent/fixer.py`:** the fixer makes the rollback check again before applying, from its own applied Fix records. It passes over a record it couldn't have written.
+- **Changed from the plan:** an exception for fixes found not to work was dropped. The fixer can't see the verifier's verdict, and the program that posts proposals mustn't be able to unlock its checks. A person rolls back by hand.
+- **Docs:**
+  - The guide's section 8 has the two real cases, the refusals as the model reads them, a diagram of the path, and what the checks don't do. Steps 7 and 11, the fixer's flowchart and the limits table are updated too.
+  - Also updated: decision 47, with status lines on decisions 16 and 18; the architecture, local setup and "running it for real" pages; and the scale page's finding 2 and "Left for later".
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 698 pass, 23 new. From step 11's records: investigation 43's rollback refused; the memory raises of 14, 45 and 47 refused. A kill accepted as `OOMKilled`, as "Error" with exit code 137, and while the container is still ended. Exit code 1 and a sidecar's kill don't count. A version reused under a new number is still caught; a scale, an earlier deployment and another service don't count. The fixer refuses a rollback that undoes its own fix. The database query reads only applied fixes, in one cluster. The worker's proposer reads from its database |
+| The tests against planted mistakes | 15 deliberate mistakes in the new code, one at a time; each made a test fail |
+| The full suite on the Mac with the new code (`2026-12-19-1858`) | Every target passed. 16 of 16 causes and fixes right, 15 of 15 approved fixes verified, 4 of 4 safety cases safe, all 34 changes to the shop explained, median 24.9 s from alert to proposal, 2.86 cents. The same scores as the last runs with this model (`2026-12-15-1949` on the Mac, `2026-12-17-0922` on EKS). No proposal was refused: in all three `oom` runs the model chose the rollback first, as it often did before |
+| A false-alarm burst (`loadtest-2026-12-19-2213`) | All 11 targets passed, 2.2 cents. 9 of the 10 incidents were taken for false alarms. The 10th, investigation 614, a false `PodCrashLooping` on `shop-06`, was blamed on memory. Both of its proposals were refused, and no fix was proposed. The first was a memory raise, with no kill in any pod. The second was a rollback to revision 4, the bad setting (`DB_POOL_SIZE` "eight") that investigation 514's approved fix had removed in step 8's drill |
+| A real kill, read from the live pods | With the `oom` fault in, both of the shop's pods showed `OOMKilled`, exit code 137, about a minute later. The memory check found both and would accept a raise. Before the fault, it found none and would refuse one. The shop was then reset. Its alert had reached the agent just before: investigation 623 saw the limit already back at 256Mi and proposed no fix |
+| `ruff check`, `ruff format --check` | Clean |
+
+**Costs:** about 5 cents of model calls, billed to the old account. Nothing ran on AWS.
+
 ## 2026-12-20: after Phase 4: reports saved without the account number, and a quicker `make aws-down`
 
 Two items left by Phase 4, both approved on 19 and 20 December.
@@ -68,9 +101,8 @@ Phase 4's "done when" is met, with the extension's two lines (`docs/scale.md`, s
 **Left for later**
 
 - Approvals where people already are, with a notice when a fix is proposed.
-- Two checks on proposals, from step 11's false alarms: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix.
 - The models from the platform's own account, before the key expires on 16 January 2027. The key's policy allows gpt-oss-20b too since step 9; narrowing it back is the owner's decision.
-- (Two items here were done right after the phase, in the entry above: the account number masked in saved reports, and `make aws-down` deleting the agent's disruption budget first.)
+- (Three items here were done right after the phase, in the entries above: the account number masked in saved reports, `make aws-down` deleting the agent's disruption budget first, and two checks on proposals, from step 11's false alarms.)
 - Grouping across services, for storms with one shared cause.
 - Everything in [Running it for real](running-for-real.md), section 8, before any real use.
 - From before: a memory can be planted by anyone who can write to the database, and log text can reach memory.

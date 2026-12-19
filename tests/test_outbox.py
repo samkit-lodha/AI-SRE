@@ -305,6 +305,8 @@ class ScriptedQueue:
 def run_worker(monkeypatch, settings):
     """Runs the real worker loop with a fake agent, and no calls to Bedrock."""
 
+    histories = []  # what each agent's fix proposer found applied to shop, read while the worker ran
+
     def run(agent, *deliveries) -> ScriptedQueue:
         monkeypatch.setattr(worker, "BedrockModel", lambda model_id: agent.model)
         monkeypatch.setattr(worker, "TitanEmbedder", lambda model_id: None)
@@ -312,7 +314,9 @@ def run_worker(monkeypatch, settings):
         monkeypatch.setattr(
             worker.clusters, "Connections", lambda settings: SimpleNamespace(get=lambda name: cluster)
         )
-        monkeypatch.setattr(worker, "FixProposer", lambda model, sources: None)
+        monkeypatch.setattr(
+            worker, "FixProposer", lambda model, sources, history: histories.append(history("shop"))
+        )
         monkeypatch.setattr(worker, "Memory", lambda embedder, connection, team: None)
         monkeypatch.setattr(worker, "Agent", lambda *args, **kwargs: agent)
         stopping = threading.Event()
@@ -320,6 +324,7 @@ def run_worker(monkeypatch, settings):
         worker.work(settings, stopping, queue)
         return queue
 
+    run.histories = histories
     return run
 
 
@@ -328,6 +333,21 @@ def test_with_sqs_the_worker_checks_the_database_once_a_minute(connection, run_w
     # The first check finds the first; the second waits for its message or the next check.
     run_worker(FakeAgent(DONE), None, None, None)
     assert statuses(connection) == ["inconclusive", "queued"]
+
+
+def test_the_worker_s_fix_proposer_reads_the_fixes_from_its_database(connection, run_worker, monkeypatch):
+    reads, applied_fixes = [], store.applied_fixes
+    monkeypatch.setattr(
+        store,
+        "applied_fixes",
+        lambda connection, cluster, service: (
+            reads.append((cluster, service)) or applied_fixes(connection, cluster, service)
+        ),
+    )
+    queued(connection, 1)
+    run_worker(FakeAgent(DONE), None)
+    assert reads == [("ai-sre", "shop")]  # the alert's cluster
+    assert run_worker.histories == [[]]  # read from the database while the worker ran; none applied yet
 
 
 def test_with_sqs_a_message_starts_the_next_investigation_at_once(connection, run_worker):

@@ -2,11 +2,20 @@
 
 Nothing here changes the cluster. A person decides on each proposal, and only the fixer applies it,
 after running the same checks again.
+
+Two checks stop fixes that the evidence doesn't support, found at Phase 4's step 11, where false alarms
+got confident, wrong proposals (docs/scale.md, section 25, finding 2):
+- A rollback may not undo an approved fix: it may not return to a revision that an applied fix moved the
+  service away from. The fixer checks this again from its own records.
+- A memory limit is raised only for a container Kubernetes recorded as killed for its memory. Only the
+  agent checks this: it reads the pods, which the fixer has no right to.
 """
 
 import json
 import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from kubernetes.client import ApiException
@@ -19,11 +28,14 @@ from sre_agent.alerts import Alert
 from sre_agent.diagnosis import Diagnosis
 from sre_agent.model import tool_spec
 from sre_agent.tools import Sources, ToolError
+from sre_agent.tools.base import timestamp
 from sre_agent.tools.workloads import (
     REVISION,
     compare,
+    list_pods,
     read_deployment,
     replica_sets,
+    revision_numbers,
     template_settings,
 )
 
@@ -33,6 +45,11 @@ MIN_REPLICAS, MAX_REPLICAS = 2, 6
 MAX_ATTEMPTS = 2
 MAX_REVISIONS = 5  # earlier revisions shown to the model
 MAX_CHANGES = 5  # changes spelled out in a rollback's description
+# Fixes that give the service a new revision, so that the one before is left behind.
+NEW_REVISION = ("rollback", "set_memory_limit")
+# A container killed for its memory: Kubernetes' reason, or the exit code of the kill. On the test cluster
+# the first kill was sometimes recorded only as "Error" with this code (docs/scale.md, section 20).
+OOM_REASON, OOM_EXIT_CODE = "OOMKilled", 137
 
 
 class Form(BaseModel):
@@ -58,6 +75,8 @@ class Form(BaseModel):
 class Revision:
     number: int
     changes: list[dict]  # what going back to it would change: field, now, after_rollback
+    # Every number this version has had. Going back to a version reuses it under a new number.
+    was: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +88,9 @@ class Service:
     replicas: int
     memory_limit: str | None
     earlier: list[Revision]  # newest first
+    # When the deployment was made. Fixes from before then were to an earlier deployment of that name,
+    # whose revision numbers meant other versions.
+    created: datetime | None = None
 
     def describe(self) -> dict:
         return {
@@ -117,19 +139,79 @@ def service_of(sources: Sources, deployment) -> Service:
                 {"field": c["field"], "now": c["before"], "after_rollback": c["after"]}
                 for c in compare(now, template_settings(replica_set.spec.template))
             ],
+            tuple(revision_numbers(replica_set)),
         )
         for number, replica_set in earlier
         if number < current
     ]
-    return Service(name, current, deployment.spec.replicas, limits.get("memory"), revisions[:MAX_REVISIONS])
+    return Service(
+        name,
+        current,
+        deployment.spec.replicas,
+        limits.get("memory"),
+        revisions[:MAX_REVISIONS],
+        deployment.metadata.creation_timestamp,
+    )
 
 
-def check(form: Form, service: Service) -> list[str]:
-    """Problems that rule the proposal out. Empty means it is within the limits."""
+@dataclass(frozen=True)
+class Applied:
+    """A fix the fixer applied, as its record or the database keeps it."""
+
+    investigation: int
+    action: str
+    before: dict  # the service before the fix: revision, replicas, memory_limit
+    finished: datetime
+
+
+def moved_away(applied: Iterable[Applied], service: Service) -> dict[int, str]:
+    """The revisions applied fixes moved the service away from, each with the fix that did, since the
+    deployment was made. A rollback to one of them would undo an approved fix."""
+    left: dict[int, str] = {}
+    for fix in sorted(applied, key=lambda fix: fix.finished):
+        if fix.action not in NEW_REVISION or not isinstance(fix.before.get("revision"), int):
+            continue
+        if service.created and fix.finished < service.created:
+            continue
+        left[fix.before["revision"]] = (
+            f"investigation {fix.investigation}'s approved fix (applied {timestamp(fix.finished)})"
+        )
+    return left
+
+
+def memory_kills(sources: Sources, deployment) -> list[str]:
+    """The times Kubernetes recorded the service's own container as killed for its memory, in the pods
+    it has now: as it is, or as it last ended."""
+    container = deployment.spec.template.spec.containers[container_index(deployment)].name
+    kills = []
+    for pod in list_pods(sources, deployment):
+        for status in pod.status.container_statuses or []:
+            if status.name != container:
+                continue
+            for state in (status.state, status.last_state):
+                ended = state.terminated if state else None
+                if ended and (ended.reason == OOM_REASON or ended.exit_code == OOM_EXIT_CODE):
+                    kills.append(
+                        f"{pod.metadata.name}: {ended.reason or 'ended'}, exit code {ended.exit_code},"
+                        f" at {timestamp(ended.finished_at)}, {status.restart_count} restarts"
+                    )
+    return kills
+
+
+def check(form: Form, service: Service, left: dict[int, str]) -> list[str]:
+    """Problems that rule the proposal out. Empty means it is within the limits. `left` holds the
+    revisions applied fixes moved the service away from (moved_away)."""
     if form.action == "rollback":
         numbers = [revision.number for revision in service.earlier]
         if form.revision not in numbers:
             return [f"A rollback must name one of the earlier revisions listed: {numbers}."]
+        target = next(revision for revision in service.earlier if revision.number == form.revision)
+        if undone := [left[number] for number in (target.was or (target.number,)) if number in left]:
+            return [
+                f"Revision {form.revision} is the version {service.name} ran before {undone[-1]} moved it"
+                " away, so rolling back to it would undo that fix. Propose another fix only if it removes"
+                " the root cause, or none."
+            ]
     elif form.action == "set_memory_limit":
         if not re.fullmatch(r"[1-9]\d*Mi", form.memory_limit or ""):
             return ["Give the memory limit in Mi, such as 256Mi."]
@@ -143,6 +225,19 @@ def check(form: Form, service: Service) -> list[str]:
             return [f"Scale to between {MIN_REPLICAS} and {MAX_REPLICAS} pods."]
         if form.replicas == service.replicas:
             return [f"The service already runs {service.replicas} pods."]
+    return []
+
+
+def unsupported(form: Form, service: Service, kills: list[str]) -> list[str]:
+    """A memory raise with no kill for memory recorded: the evidence doesn't support it. `kills` is
+    what memory_kills found."""
+    if form.action == "set_memory_limit" and not kills:
+        return [
+            f"A memory limit is raised only for a container killed for using too much memory, and none of"
+            f" {service.name}'s pods shows one: no container ended with {OOM_REASON} or exit code"
+            f" {OOM_EXIT_CODE}. An alert alone isn't proof. Propose another fix only if it removes the root"
+            " cause, or none."
+        ]
     return []
 
 
@@ -202,19 +297,27 @@ found in them.
 _TOOL = tool_spec(PROPOSE, "Propose the fix.", Form.model_json_schema())
 
 
+# The fixes applied to a service in the cluster, from the database: (service name) -> fixes.
+History = Callable[[str], list[Applied]]
+
+
 class FixProposer:
     """Asks the model for one fix, and checks it in code. A proposal that fails the checks gets one
-    more try, with the problems explained."""
+    more try, with the problems explained. `history` gives the fixes applied to a service, for the check
+    that a rollback doesn't undo one."""
 
-    def __init__(self, model: Model, sources: Sources):
+    def __init__(self, model: Model, sources: Sources, history: History):
         self.model = model
         self.sources = sources
+        self.history = history
 
     def __call__(self, alert: Alert, diagnosis: Diagnosis) -> Proposal:
         try:
-            service = read_service(self.sources, alert.service)
+            deployment = read_deployment(self.sources, alert.service)
+            service = service_of(self.sources, deployment)
         except (ToolError, ApiException, HTTPError, KeyError, ValueError) as error:
             return Proposal(None, [f"No fix proposed: the service could not be read ({error})"])
+        left = moved_away(self.history(service.name), service)
 
         facts = {
             "alert": alert.describe(),
@@ -243,7 +346,7 @@ class FixProposer:
                 if form.action == "none":
                     note = f"No fix proposed: {form.reason}"
                     return Proposal(None, [*problems, note], input_tokens, output_tokens)
-                found = check(form, service)
+                found = check(form, service, left) or self.evidence(form, service, deployment)
             if form and not found:
                 return Proposal(describe(form, service), problems, input_tokens, output_tokens)
             problems += [f"Fix proposal refused: {problem}" for problem in found]
@@ -258,3 +361,14 @@ class FixProposer:
             }
             messages += [reply.message, {"role": "user", "content": [answer]}]
         return Proposal(None, problems, input_tokens, output_tokens)
+
+    def evidence(self, form: Form, service: Service, deployment) -> list[str]:
+        """Problems with the evidence for the fix. Only a memory raise needs more than the limits: a kill
+        for memory, which the pods are read for."""
+        if form.action != "set_memory_limit":
+            return []
+        try:
+            kills = memory_kills(self.sources, deployment)
+        except (ApiException, HTTPError) as error:
+            return [f"{service.name}'s pods could not be read to confirm a kill for memory ({error})."]
+        return unsupported(form, service, kills)

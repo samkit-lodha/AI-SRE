@@ -192,7 +192,7 @@ flowchart LR
 
 - `gather` runs 7 checks for every alert, plus 4 for slow responses (connection pool use and wait, CPU, ready pods) and 1 for out of memory or a crash loop. It then describes the symptom, embeds it with Titan, and adds up to 3 of the same team's memories with similarity of at least 0.70 as hints M1 to M3. Other teams' memories are never searched (Phase 4, step 10).
 - `act` checks every quote in a submitted diagnosis against the tool result it cites (decision 11). Memory hints have no tool result ID, so they can't be quoted.
-- `propose` sees the alert, the diagnosis and the service as Kubernetes shows it now. Code checks the limits and writes the description a person approves (decision 16).
+- `propose` sees the alert, the diagnosis and the service as Kubernetes shows it now. Code checks the limits and writes the description a person approves (decision 16). It also checks the evidence: a memory raise needs a pod that was killed for using too much memory, and a rollback may not return to a revision an applied fix moved the service away from, which the database records (decision 47).
 - `decide` pauses at a LangGraph `interrupt`. The Postgres checkpointer saves the state when the graph stops, and it is deleted once the investigation carries on (decision 15).
 - The fixer and the verifier are not graph steps, so neither holds the worker (decisions 18 and 19). The verifier reads and writes Postgres rows; the fixer works from Kubernetes objects in its own cluster (decision 45).
 

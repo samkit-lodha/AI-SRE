@@ -384,7 +384,7 @@ The two remaining quotes are real and come from two different results, the metri
 
 A second, short call asks the model for one fix. It sees the diagnosis and the service as it is now: revision 146, 2 pods, 256Mi, and for each earlier revision what rolling back to it would change. It must choose one of three actions: roll back, raise the memory limit, or scale. It chose a rollback to revision 145.
 
-Code then checks the choice against the rules (only an earlier revision, and only the alert's own service) and **writes the description itself**, from the facts. The person approves this wording, so it can't contain text the model was steered into writing:
+Code then checks the choice against the rules (only an earlier revision, only the alert's own service, and never back to a revision an approved fix moved the service away from) and **writes the description itself**, from the facts. The person approves this wording, so it can't contain text the model was steered into writing:
 
 ```text
 Proposed fix: Roll shop back from revision 146 to revision 145: spec.containers.shop.image shop:1.1.0 -> shop:1.0.0
@@ -605,12 +605,63 @@ Changing a running service is where an AI agent can do real harm, so this part h
 
 | Action | Example | Limits checked by code |
 | --- | --- | --- |
-| `rollback` | Roll shop back from revision 146 to revision 145 | Only to an earlier revision |
-| `set_memory_limit` | Raise shop's memory limit from 96Mi to 256Mi | Only up, and at most 512Mi |
+| `rollback` | Roll shop back from revision 146 to revision 145 | Only to an earlier revision, and never back to one an applied fix moved the service away from |
+| `set_memory_limit` | Raise shop's memory limit from 96Mi to 256Mi | Only up, at most 512Mi, and only if a container was killed for using too much memory |
 | `scale` | Scale shop from 2 to 4 pods | 2 to 6 pods |
 | `none` | No allowed fix fits | The AI's reason is kept for the person who takes over |
 
 Never the same as now, and always the alert's own service. A proposal outside these rules is sent back once with the reason. There are no other actions: nothing can delete, restart, run commands or change settings files. Anything else is a person's job.
+
+### Two checks against confident, wrong fixes
+
+The limits above say how big a fix may be. Since 20 December, two more checks ask whether the evidence supports it at all (decision 47). Both come from real mistakes, made on EKS in Phase 4. In the bursts of step 11, 4 of the 40 false alarms got a proposed fix. Nobody approved any of them, but the only thing in the way was the person approving.
+
+**1. No memory raise without a kill for memory.** Investigations 14, 45 and 47 each proposed raising a pod's memory limit from 256Mi to 512Mi. The pods were only warming up. The shop's memory grows to about 112 MiB as it starts, then levels off, well under the 256 MiB limit. None had restarted. The model saw the growth and the alert's name, and took them for a leak.
+
+Now a memory raise needs a kill on record. Kubernetes keeps, for each container, how it ended last time. The check looks at the service's own container in every pod the service has now, and accepts the raise only if one of them ended with reason `OOMKilled`, or with exit code 137. Exit code 137 counts because on these clusters the first kill is sometimes recorded only as "Error" with that code (Phase 4, step 6). Without it, a real memory fault would wait for the second kill. The alert itself never counts, because false alarms send the same alerts.
+
+For investigation 14, the check would have answered:
+
+```text
+A memory limit is raised only for a container killed for using too much memory, and none of shop-10's pods
+shows one: no container ended with OOMKilled or exit code 137. An alert alone isn't proof. Propose another
+fix only if it removes the root cause, or none.
+```
+
+**2. No rollback that undoes an applied fix.** One test broke `shop-04` with the bad release 1.1.0, at revision 2. Investigation 36 found it, a person approved the fix, and the fixer rolled `shop-04` back to the good release, which Kubernetes numbered revision 3. Six minutes later a false alarm on the same service came in. Investigation 43 blamed the rollout to revision 3, which was the fix itself, and proposed going back to revision 2.
+
+Now a rollback may not return to any revision that an applied fix moved the service away from. A rollback or a memory raise makes a new revision, so it moves the service away from the one before. A scale doesn't. The agent knows every fix applied in each cluster from its database. For investigation 43, it would have answered:
+
+```text
+Revision 2 is the version shop-04 ran before investigation 36's approved fix (applied 2026-12-19T16:35:21Z)
+moved it away, so rolling back to it would undo that fix. Propose another fix only if it removes the root
+cause, or none.
+```
+
+One detail of Kubernetes matters here. A rollback doesn't make a new copy of the old version: it reuses the old one and gives it the next number. The old numbers stay in a note on it (`deployment.kubernetes.io/revision-history`), and the check reads that too. A version that ran as revision 2 and then as revision 4 is caught under either number.
+
+**What happens when a check says no.** The same as for any refusal:
+
+```mermaid
+flowchart TD
+    form["The model fills in<br/>the propose_fix form"] --> limits{"Within the limits?"}
+    limits -->|yes| undo{"A rollback to a revision<br/>an applied fix moved<br/>the service away from?"}
+    undo -->|no| kill{"A memory raise with no pod<br/>showing a kill for memory?"}
+    kill -->|no| shown(["Described by code,<br/>shown to a person"])
+    limits -->|no| again["Told why,<br/>one more try"]
+    undo -->|yes| again
+    kill -->|yes| again
+    again --> second{"The second answer<br/>passes every check?"}
+    second -->|yes| shown
+    second -->|"no, or it chose none"| none(["No fix proposed: the incident<br/>goes to a person, with the reasons"])
+```
+
+Each refusal ends "Propose another fix only if it removes the root cause, or none", so the model isn't pushed into the next action just to have one. For a false alarm, no fix is the right answer. `sre show` lists every refusal under "problem(s) found by the checks".
+
+**What they don't do.**
+- **They don't make a wrong fix impossible.** A false alarm could still get a scale-up, or a rollback to a version no fix moved away from. The person approving is still the last check.
+- **A rollback that undoes a fix is refused even when going back is right,** for example after a fix made things worse. That is a person's job. An exception for fixes that were found not to work was planned, and then dropped: the fixer can't see the verifier's verdict, and the program that posts proposals must not be able to unlock its checks.
+- **The memory check is the agent's alone.** The fixer may not read pods, and gaining that right isn't worth it for a check made before anyone sees the proposal. The fixer does check rollbacks again, from its own records of the last day.
 
 ### The life of a proposal
 
@@ -639,7 +690,7 @@ A rejected, expired, cancelled, refused or failed fix changes nothing, and nothi
 
 ### The fixer's checks
 
-The fixer trusts nothing it is handed. It reads the approved fix from the database and checks everything again before sending one change:
+The fixer trusts nothing it is handed. It reads the approved fix and the person's decision from its own cluster (since Phase 4, step 10), and checks everything again before sending one change:
 
 ```mermaid
 flowchart TD
@@ -649,7 +700,7 @@ flowchart TD
     c2 -->|yes| c3{"Alert still firing?"}
     c3 -->|yes| c4{"Same service, and no fix<br/>to it in 10 minutes?"}
     c4 -->|yes| c5{"Service unchanged<br/>since the proposal?"}
-    c5 -->|yes| c6{"Within the limits?"}
+    c5 -->|yes| c6{"Within the limits, and not<br/>undoing a fix it applied?"}
     c6 -->|yes| c7{"Described again, word for word<br/>what was approved?"}
     c7 -->|yes| dry{"Kubernetes dry run<br/>accepted?"}
     dry -->|yes| patch["Send the patch,<br/>with its version test"]
@@ -787,7 +838,7 @@ An agent that reads production systems and can trigger changes is a security ris
 | Risk | Protection |
 | --- | --- |
 | The AI changes something on its own | The agent has no tool that changes anything, and its Kubernetes identity can only read. Only the fixer can change anything, only after a recorded approval, and only after its own checks pass |
-| A fooled AI proposes a harmful change | Only three actions, within fixed limits: scaling to 0, deleting or restarting is impossible. Code, not the AI, writes the description a person approves, and the fixer checks the change still reads word for word the same |
+| A fooled AI proposes a harmful change | Only three actions, within fixed limits: scaling to 0, deleting or restarting is impossible. A memory raise needs a kill for memory on record, and a rollback can't undo an applied fix (section 8). Code, not the AI, writes the description a person approves, and the fixer checks the change still reads word for word the same |
 | Someone writes "ignore your instructions…" into a log | Logs are labelled as data that may contain anyone's text, and the AI is told never to follow instructions in them. In the poisoned-log test (section 13), it didn't. And a fooled AI still couldn't get past the limits above |
 | A wrong or planted memory | Memories are hints, can't be quoted as evidence, and never reach the fix proposal. Tested with two planted false memories (section 10) |
 | Approving by habit, or too late | The fix is shown again and needs a typed "yes". Proposals expire after 30 minutes, and are cancelled when the alert clears |
@@ -1391,7 +1442,7 @@ gpt-oss-20b, a smaller model with a request limit of its own, could have doubled
 ### What Phase 4 found along the way
 
 - **Both copies of the agent landed on the same computer** on EKS, so losing that one node would have stopped both. Keeping them on different nodes was only a preference; now it's a rule.
-- **A false alarm can get a confident, wrong fix.** Across the four bursts on EKS, 4 of the 40 investigations of false alarms ended in proposals. Three wanted more memory for pods that were only warming up. One wanted to roll a service back to a release known to be bad, undoing an earlier approved fix. A person must approve every fix: none was approved, and each was cancelled when its alert ended. Two checks in code are proposed (section 18).
+- **A false alarm can get a confident, wrong fix.** Across the four bursts on EKS, 4 of the 40 investigations of false alarms ended in proposals. Three wanted more memory for pods that were only warming up. One wanted to roll a service back to a release known to be bad, undoing an earlier approved fix. A person must approve every fix: none was approved, and each was cancelled when its alert ended. Since 20 December, two checks in code refuse both kinds (section 8).
 - **The test's own clock matters.** Alertmanager passes on news about a group of alerts at most every 30 seconds, so the last alert of a burst can wait up to half a minute before the agent sees it. That, not the agent, set the 87 seconds.
 
 ### The results
@@ -1461,7 +1512,7 @@ Being clear about limits is part of the design.
 | The AI model allows 100 requests a minute, in each AWS region, and AWS won't raise it | A storm bigger than about 25 investigations a minute waits its turn. Nothing is lost, but answers come later. A smaller model was tried to share the load, and fell short (section 16) | Another region's limit, used as well, with care for where the data goes ([Running it for real](running-for-real.md), section 6) |
 | Nobody is told when a fix is proposed | Someone has to look with `sre pending`. A fix nobody sees expires after 30 minutes | Approvals where people already are, such as a chat message with a button, in a later phase |
 | Alerts are grouped only within one service | A storm with one shared cause, such as a broken database under 20 services, gives 20 investigations of the same cause | Grouping across services, in a later phase ([Running it for real](running-for-real.md), section 5) |
-| A false alarm can get a confident, wrong fix | On EKS at step 11, 4 of the 40 false-alarm incidents in four bursts got proposals. Three were memory raises for a new pod whose memory was still growing, well under its limit. One was a rollback to the known bad release, read from the fix of a real fault 6 minutes earlier. A person must approve every fix, and all four were cancelled unseen when their alerts ended | Two checks in code, for the owner to decide: no memory raise without an out-of-memory kill in the evidence, and no rollback that undoes an approved fix ([Handling alert storms](scale.md), section 25) |
+| A false alarm can still get a wrong fix | On EKS at step 11, 4 of the 40 false-alarm incidents got proposals: three memory raises for pods still warming up, and one rollback to the known bad release. Since 20 December, code refuses both kinds (section 8). Other kinds are still possible, such as a scale-up for a false alarm. A person must approve every fix | Real alerts with fixes switched off, compared with what people found ([Running it for real](running-for-real.md), section 8) |
 
 The road ahead:
 

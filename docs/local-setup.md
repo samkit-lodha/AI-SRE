@@ -193,7 +193,7 @@ These commands don't write to the database. Each makes a Decision object in the 
 - **`sre pending`** reads the proposals from the cluster. It also lists fixes that still need a person after being applied, which come from the database, so `make connect` must be running for those.
 - **After updating from before step 7,** run `make agent` once. It adds the two new kinds of object to the cluster and restarts the agent and the fixer with the new code. Until then, the commands wait 30 seconds for an answer that doesn't come.
 
-Within a few seconds of an approval, the fixer checks the fix again and applies it, or refuses it and says why. It refuses when the fix is paused, too late, no longer needed, outside the limits, or for a service that has changed since the proposal. It makes at most one change to a service every 10 minutes. To see what it did:
+Within a few seconds of an approval, the fixer checks the fix again and applies it, or refuses it and says why. It refuses when the fix is paused, too late, no longer needed, outside the limits, for a service that has changed since the proposal, or a rollback that would undo a fix it applied. It makes at most one change to a service every 10 minutes. To see what it did:
 
 ```sh
 uv run sre show 7     # the fix's outcome, at the end

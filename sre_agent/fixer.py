@@ -23,7 +23,8 @@ The fixer trusts neither the agent nor the Proposal. For each approved fix it ch
    its own records in the cluster show.
 5. The action is one of the three allowed, and the proposal is complete.
 6. The service is as it was when the fix was proposed: same revision, pods and memory limit.
-7. The fix is within the same limits the proposal had to meet.
+7. The fix is within the same limits the proposal had to meet, and a rollback doesn't undo a fix this
+   fixer applied, as its records show: it may not return to a revision a fix moved the service away from.
 8. Described afresh from the service as it is now, the change reads exactly as the person approved it.
 Then Kubernetes checks the change in a dry run, and only then is it made. The change carries the version
 of the deployment that was checked, so Kubernetes refuses it if anything changed in between.
@@ -222,6 +223,26 @@ def refuse_if_changed_recently(records: list[dict], service: str, at: datetime) 
         )
 
 
+def applied(records: list[dict], service: str) -> list[fixes.Applied]:
+    """The fixes this fixer applied to a service, from its records. It keeps them for a day after the
+    agent has read them back (tidy), so this covers at least the last day. The agent checks the whole
+    history, from the database."""
+    found = []
+    for record in records:
+        spec = record["spec"]
+        if spec.get("service") != service or spec.get("state") != "applied":
+            continue
+        try:
+            before = json.loads(spec.get("before") or "{}")
+            finished = datetime.fromisoformat(spec["finishedAt"])
+            if finished.tzinfo is None:
+                continue  # not a time this fixer wrote: it always gives UTC
+            found.append(fixes.Applied(int(spec["investigation"]), str(spec.get("action")), before, finished))
+        except (KeyError, TypeError, ValueError):
+            continue  # not a record this fixer finished
+    return found
+
+
 def plan(
     world: World, proposal: dict, alert_service: str, records: list[dict], at: datetime
 ) -> tuple[list, fixes.Service]:
@@ -261,7 +282,7 @@ def plan(
         if before.get(key) != current[key]
     ]:
         raise Refused(f"{name} has changed since the fix was proposed: {'; '.join(changed)}.")
-    if problems := fixes.check(form, service):
+    if problems := fixes.check(form, service, fixes.moved_away(applied(records, name), service)):
         raise Refused(" ".join(problems))
     if (change := fixes.describe(form, service)["change"]) != proposal.get("change"):
         raise Refused(

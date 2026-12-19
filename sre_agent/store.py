@@ -8,7 +8,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from sre_agent import memory
+from sre_agent import fixes, memory
 from sre_agent.agent import Investigation, ToolCall
 from sre_agent.alerts import FIRST_CLUSTER, Alert
 
@@ -685,6 +685,23 @@ def handed_over(connection: Connection) -> list[dict]:
             " JOIN investigations v ON v.id = w.investigation_id JOIN incidents i ON i.id = v.incident_id"
             " WHERE w.status = 'unresolved' AND i.resolved_at IS NULL ORDER BY w.finished_at"
         ).fetchall()
+
+
+def applied_fixes(connection: Connection, cluster: str, service: str) -> list[fixes.Applied]:
+    """Every fix the fixer applied to a service in a cluster, with what the service was before it: for the
+    check that a rollback doesn't undo one (fixes.moved_away)."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            "SELECT f.investigation_id, f.action, f.before, f.finished_at FROM fixes f"
+            " JOIN investigations v ON v.id = f.investigation_id JOIN incidents i ON i.id = v.incident_id"
+            " WHERE i.cluster = %s AND f.service = %s AND f.status = 'applied' AND f.before IS NOT NULL"
+            " ORDER BY f.finished_at",
+            (cluster, service),
+        ).fetchall()
+    return [
+        fixes.Applied(row["investigation_id"], row["action"], row["before"], row["finished_at"])
+        for row in rows
+    ]
 
 
 def changes(connection: Connection, limit: int = 15) -> list[dict]:
