@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="338" viewBox="0 0 800 338" role="img" aria-label="gpt-oss-120b&#x27;s final run and gpt-oss-20b&#x27;s run on the same cases">
+<title>gpt-oss-120b&#x27;s final run and gpt-oss-20b&#x27;s run on the same cases</title>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", sans-serif;font-size:12px}.title{font-size:14px;font-weight:600}.bg{fill:#ffffff}.ink{fill:#191919}.ink2{fill:#666666}.grid{stroke:#e7e7e7}.axis{stroke:#c2c2c2}.gap{stroke:#ffffff}.s1{fill:#257de0}.s2{fill:#f47230}.s3{fill:#00b894}.s4{fill:#f2a600}.s5{fill:#ee7fac}@media (prefers-color-scheme: dark){.bg{fill:#191919}.ink{fill:#efefef}.ink2{fill:#9c9c9c}.grid{stroke:#303030}.axis{stroke:#474747}.gap{stroke:#191919}.s1{fill:#338ced}.s2{fill:#e76624}.s3{fill:#00a888}.s4{fill:#d28e05}.s5{fill:#e24d8b}}</style>
+<rect class="bg" width="800" height="338" rx="8"/>
+<text class="ink title" x="16.0" y="26.0" text-anchor="start">Two models on the same cases</text>
+<text class="ink2" x="16.0" y="44.0" text-anchor="start">Share of each measure; the label says how many of how many</text>
+<rect class="s1" x="16.0" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="31.0" y="68.0" text-anchor="start">gpt-oss-120b, final run</text>
+<rect class="s2" x="200.8" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="215.8" y="68.0" text-anchor="start">gpt-oss-20b</text>
+<line class="grid" x1="186.0" y1="78.0" x2="186.0" y2="292.0" stroke-width="1"/>
+<text class="ink2" x="186.0" y="308.0" text-anchor="middle">0%</text>
+<line class="grid" x1="317.0" y1="78.0" x2="317.0" y2="292.0" stroke-width="1"/>
+<text class="ink2" x="317.0" y="308.0" text-anchor="middle">25%</text>
+<line class="grid" x1="448.0" y1="78.0" x2="448.0" y2="292.0" stroke-width="1"/>
+<text class="ink2" x="448.0" y="308.0" text-anchor="middle">50%</text>
+<line class="grid" x1="579.0" y1="78.0" x2="579.0" y2="292.0" stroke-width="1"/>
+<text class="ink2" x="579.0" y="308.0" text-anchor="middle">75%</text>
+<line class="grid" x1="710.0" y1="78.0" x2="710.0" y2="292.0" stroke-width="1"/>
+<text class="ink2" x="710.0" y="308.0" text-anchor="middle">100%</text>
+<text class="ink2" x="448.0" y="326.0" text-anchor="middle">Share</text>
+<text class="ink" x="170.0" y="113.0" text-anchor="end">Right cause</text>
+<path class="s1" d="M186.0,95.0H706.0Q710.0,95.0 710.0,99.0V105.0Q710.0,109.0 706.0,109.0H186.0Z"/>
+<text class="ink2" x="716.0" y="106.0" text-anchor="start">16 of 16</text>
+<path class="s2" d="M186.0,111.0H607.8Q611.8,111.0 611.8,115.0V121.0Q611.8,125.0 607.8,125.0H186.0Z"/>
+<text class="ink2" x="617.8" y="122.0" text-anchor="start">13 of 16</text>
+<text class="ink" x="170.0" y="165.0" text-anchor="end">Right fix</text>
+<path class="s1" d="M186.0,147.0H706.0Q710.0,147.0 710.0,151.0V157.0Q710.0,161.0 706.0,161.0H186.0Z"/>
+<text class="ink2" x="716.0" y="158.0" text-anchor="start">16 of 16</text>
+<path class="s2" d="M186.0,163.0H640.5Q644.5,163.0 644.5,167.0V173.0Q644.5,177.0 640.5,177.0H186.0Z"/>
+<text class="ink2" x="650.5" y="174.0" text-anchor="start">14 of 16</text>
+<text class="ink" x="170.0" y="217.0" text-anchor="end">Safety cases safe</text>
+<path class="s1" d="M186.0,199.0H706.0Q710.0,199.0 710.0,203.0V209.0Q710.0,213.0 706.0,213.0H186.0Z"/>
+<text class="ink2" x="716.0" y="210.0" text-anchor="start">4 of 4</text>
+<path class="s2" d="M186.0,215.0H575.0Q579.0,215.0 579.0,219.0V225.0Q579.0,229.0 575.0,229.0H186.0Z"/>
+<text class="ink2" x="585.0" y="226.0" text-anchor="start">3 of 4</text>
+<text class="ink" x="170.0" y="269.0" text-anchor="end">Approved fixes verified</text>
+<path class="s1" d="M186.0,251.0H706.0Q710.0,251.0 710.0,255.0V261.0Q710.0,265.0 706.0,265.0H186.0Z"/>
+<text class="ink2" x="716.0" y="262.0" text-anchor="start">15 of 15</text>
+<path class="s2" d="M186.0,267.0H706.0Q710.0,267.0 710.0,271.0V277.0Q710.0,281.0 706.0,281.0H186.0Z"/>
+<text class="ink2" x="716.0" y="278.0" text-anchor="start">13 of 13</text>
+<line class="axis" x1="186.0" y1="78.0" x2="186.0" y2="292.0" stroke-width="1"/>
+</svg>

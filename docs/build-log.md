@@ -2,6 +2,32 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 4: the benchmark write-up
+
+A new page, [How it was tested, and the results](benchmark.md), gathers the testing of every phase in one place: what was tested and how, every run of the test suite, the final run case by case, the models compared, the bursts, several faults at once, failures on purpose, costs, and ten limits of the testing. Every number on it is worked out from `evals/results/` by a script, which also draws its three charts ([Releasing it](release.md#10-step-4-the-benchmark-write-up)).
+
+**What changed**
+
+- **`evals/benchmark.py`:** works out each fact from the results files and fills it into the page's words, `evals/benchmark-page.md`, where each number is a mark such as `[[eks.median]]`. It draws the charts as SVG: where the time goes in each fixed case of the final run, one burst at each stage of Phase 4, and two models on the same cases. Where a run's change audit was checked again, the second verdict is used.
+- **`make benchmark`** writes `docs/benchmark.md` and `docs/images/benchmark-*.svg`.
+- **Left out, with reasons on the page:** 5 of the 56 results files, among them a stopped first try and the dashboard's first burst.
+
+**Found along the way**
+
+- Some build-log figures are re-grades, by hand or by later rules, that no results file holds: Phase 2's sharper investigation is 4 of 5 in its file and 5 of 5 here, after the rule was widened. The page shows the files' grades and says in words where reading by hand differs.
+- Tokens per investigation, the AWS bills and the five-model comparison on saved data aren't in any results file, so the page links to where they are.
+- Splitting each fixed case of the final run into stages shows the agent's own part is about a tenth of the time from fault to verdict. The rest is the alert rule's wait, the fix taking hold, and the verifier's minute.
+- The check caught the diagram's box names, `p1` to `p4`, as figures. They were renamed; the check stayed strict.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 827 pass: 66 new in `tests/test_benchmark.py`, and 4 more in `tests/test_docs.py` for the new page. No number of its own in the words or diagrams; the page and charts up to date; every results file used or left out with a reason; 20 facts equal what the other docs reported at the time; each chart's bars measured against the tables |
+| Planted mistakes | 23 in the script, one at a time, each written into the page before the tests ran, so only the other tests could catch it. 22 caught. The 23rd draws a byte-identical chart, because the two runs it swaps scored the same. The first round also missed a stage dropped from the stacked bars, and the bar-measuring tests were added |
+| Typed numbers | Three typed into the words, in a sentence, a clause and a diagram: the test failed each time |
+| The charts | Opened in Chrome, light and dark: no labels colliding or cut off. Colours from a palette validated for colour-blind readers in both |
+
 ## 2026-12-20: Phase 5, step 3: the replay site
 
 `replay/` plays an exported incident back in a browser, step by step: the alerts, code's first checks with every answer, the past incidents shown, the quotes code removed and the fixes it refused, the diagnosis with each quote linked to its call, the proposal as `sre pending` shows it, then a stop for the visitor to approve or reject, the real decision, the fixer, the verifier's checks, and what was remembered. It opens from its files with `make replay`: no server, no network ([Releasing it](release.md#9-step-3-the-replay-site)).

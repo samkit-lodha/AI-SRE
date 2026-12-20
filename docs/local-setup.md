@@ -284,6 +284,14 @@ A full run starts by clearing memory, then runs, in an order that keeps cases of
 
 Meanwhile a watch on the `shop` deployment records every change Kubernetes makes to it, and who asked for it. At the end, each change must be either the suite's own, while breaking or restoring the app, or an approved fix applied by the fixer, which marks its changes `sre-fixer`. The results, the changes and a pass or fail for each Phase 2 target are saved in `evals/results/`. `--audit` checks a saved run's changes again with the current rules, and saves its verdict beside the one the run gave. It writes into the report you name, so run it on a copy if that report is already committed.
 
+Every saved result feeds the results page, [How it was tested, and the results](benchmark.md). After a run, write the page and its charts again:
+
+```sh
+make benchmark   # docs/benchmark.md and docs/images/benchmark-*.svg, from evals/results/
+```
+
+The tests then fail until the new file is either used on the page or listed in `evals/benchmark.py` as left out, with the reason. The page's words are in `evals/benchmark-page.md`, and each number in them is a mark the script fills in from the results, so a number can't be typed in by hand: [Releasing it](release.md#10-step-4-the-benchmark-write-up) explains why.
+
 ### Trying another model
 
 Only the worker calls the language model, so the suite measures another model by pointing the worker at it, then running as usual. Step 9 of [Handling alert storms](scale.md#23-step-9-a-second-smaller-model-measured) did this with gpt-oss-20b. The Bedrock key's policy must allow the model first (decision 33).

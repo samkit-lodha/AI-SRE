@@ -1,6 +1,6 @@
 # Releasing it (Phase 5)
 
-> **Status:** started on 20 December 2026. Steps 1 to 3 are done: the release check, the incidents exported, and the replay site. Steps 4 to 8 are next.
+> **Status:** started on 20 December 2026. Steps 1 to 4 are done: the release check, the incidents exported, the replay site, and the benchmark write-up. Steps 5 to 8 are next.
 
 Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5 turns that work into something a stranger can understand in a few minutes, and try without an AWS account. The scope says when it is done:
 
@@ -19,6 +19,7 @@ This page is Phase 5's plan, and the record of each step as it is done, like [Ha
 7. [Step 1: the release check](#7-step-1-the-release-check)
 8. [Step 2: the incidents exported](#8-step-2-the-incidents-exported)
 9. [Step 3: the replay site](#9-step-3-the-replay-site)
+10. [Step 4: the benchmark write-up](#10-step-4-the-benchmark-write-up)
 
 ---
 
@@ -29,7 +30,7 @@ Three kinds of visitor, with different amounts of time:
 | Visitor | What they want to know | Where they'll find it |
 | --- | --- | --- |
 | A curious engineer, with 5 minutes | What it does, and whether it works | The README, then one incident in the replay |
-| An SRE weighing up the approach | How it was tested, the numbers, and where it falls short | The benchmark write-up, and the limits in the guide |
+| An SRE weighing up the approach | How it was tested, the numbers, and where it falls short | [The benchmark write-up](benchmark.md), and the limits in the guide |
 | Someone who wants to run it | How to start it on a laptop and break things on purpose | [Local setup](local-setup.md), then the [guided tour](guide.md) |
 
 The way through, from the first page:
@@ -456,3 +457,90 @@ Or open `replay/index.html` from a file manager. A link to one incident is the p
 3. **The proposal now shows what `sre pending` shows,** in the same order, after a first version that left out the cause.
 4. **Playwright's screenshots add a stylesheet, which the page's policy refuses in WebKit.** The message comes from the screenshot, not the site: the policy is doing its job. Step 6's video should be recorded without adding anything to the page.
 5. **The notes can't be checked by a test.** A test checks there is a note for each incident, and only for the steps a replay can show. Whether each sentence is true was checked by hand against the records.
+
+---
+
+## 10. Step 4: the benchmark write-up
+
+A new page, [How it was tested, and the results](benchmark.md), is for the second kind of visitor in section 1: an SRE weighing up the approach. Until now the results were spread over the build log, the guided tour, [Running on AWS](aws.md) and [Handling alert storms](scale.md), each written as the work went. The new page puts them in one place, and every number on it is worked out from the saved results by a script, not typed in.
+
+### What the page holds
+
+| Section | What it answers | Worked out from |
+| --- | --- | --- |
+| 1. The short version | Does it work? The final full run, the same cases on EKS, the bursts, and the limits in brief | The final run, the EKS run, every burst |
+| 2. What was tested | The test bed, the cases, how an answer is graded, the targets, and how every change is checked against Kubernetes' own record | The final run's plan and targets, and two earlier full runs' |
+| 3. Every run of the test suite | Every run from the first measurement to the last, in two tables: diagnosis only, then from the alert to a verified fix | 17 test suite runs |
+| 4. The final run, case by case | Each of its 17 cases, and where the time goes from the fault to the verifier's verdict | The final run |
+| 5. Models compared | Amazon Nova 2 Lite against gpt-oss-120b in Phase 1; gpt-oss-20b against gpt-oss-120b in Phase 4, with each of 20b's misses | Six runs |
+| 6. Bursts of alerts | The same burst at each stage of Phase 4, and every burst | 20 load-test runs |
+| 7. Several faults at once | Three faults at a time, followed to verified fixes | 7 fault runs |
+| 8. Breaking it on purpose | Workers killed, the agent's active copy stopped, the database stopped; the agent's own alerts; approvals across clusters | The disruptions inside the runs above, 5 drills, the dashboard check and the approvals check |
+| 9. What it costs | Model costs per incident, per run, per burst and per alert | Every run above |
+| 10. Where it falls short | Ten limits of the testing, to weigh before trusting the numbers | Words, no numbers |
+| 11. How the numbers are checked | The script, the marks and the tests, and the files left out | The list of results files |
+| 12. Run the tests yourself | The commands, and how long and how much a full run takes | The final run |
+
+### Three charts
+
+The script draws three charts as SVG files, which GitHub shows as pictures:
+
+![Stacked bars, one per fixed case of the final run, split into the stages from the fault to the verdict](images/benchmark-time.svg)
+
+- **Where the time goes** (above): for each case of the final run whose fix was applied, from the fault to the verdict, in five stages: the alert fires, the agent investigates, the fix is approved and applied, the symptom clears, and the verifier watches for a minute. The agent's own stage is about a tenth of the whole. Most of the time goes on making sure: waiting for the alert to be real, and for the fix to hold. No earlier page had split it this way.
+- **One burst at each stage of Phase 4:** how long until every alert had its answer, and what the model calls cost, in two panels side by side rather than two scales on one chart.
+- **Two models on the same cases:** gpt-oss-120b's final run against gpt-oss-20b's, as shares of each measure, labelled with how many of how many.
+
+Each chart has its numbers in a table beside it, for anyone who can't see the colours, and since a picture on GitHub can't show a value when pointed at. The colours are the first five of a palette checked by a validator for readers with each kind of colour blindness, in light and in dark. Each chart carries its own background and follows the light or dark setting of the reader's system, which can differ from GitHub's own theme setting; either way it stays readable.
+
+### How every number is checked
+
+The page's words and its numbers are kept apart:
+
+```mermaid
+flowchart LR
+    results[("evals/results/<br/>the saved results")] --> script["evals/benchmark.py<br/>works out each number,<br/>draws the charts"]
+    text["evals/benchmark-page.md<br/>the words, with a mark<br/>for each number"] --> script
+    script --> page["docs/benchmark.md"]
+    script --> charts["docs/images/benchmark-*.svg"]
+    page & charts --> test{"tests/test_benchmark.py"}
+```
+
+The words live in `evals/benchmark-page.md`, where each number is a mark. For example, the words say:
+
+```text
+The same cases on EKS, on [[eks.day]], got [[eks.cause]] causes and [[eks.fix]] fixes right,
+with a median of [[eks.median]] to a proposal.
+```
+
+`evals/benchmark.py` works out `eks.median` from the EKS run's file, as the median time from an alert to its proposal, and writes it as the page writes every time, so the page reads:
+
+> The same cases on EKS, on 17 December 2026, got 16 of 16 causes and 16 of 16 fixes right, with a median of 18.7 s to a proposal.
+
+`make benchmark` writes the page and the charts. Tests then hold four rules:
+
+- **No number of its own.** The test reads the words and fails on any figure that isn't a mark. A figure may appear without a mark only where it isn't a result: phase, step and section numbers, dates, model names, numbered headings and lists, and code such as `1.1.0`. Diagrams are checked like the words: a reader sees them.
+- **Up to date.** The test works everything out again and fails if the page or a chart differs from what's committed.
+- **Every file accounted for.** Each results file is used, or listed in the script as left out, with the reason, which the page shows. A new results file fails the tests until it's one or the other.
+- **Every mark is a fact, and every fact is on the page.** A mark nobody works out, or a fact worked out but not shown, stops the script.
+
+Where a run's change audit was checked again with fixed rules (section 3 of the page), the second verdict is used: the file keeps both.
+
+### How it was tested
+
+- **The tests,** `tests/test_benchmark.py`, 66 of them:
+  - the four rules above, and the check itself, with sentences it must catch, such as a typed time, a number in a diagram and a section link whose number doesn't match its target, and sentences it must let through;
+  - **facts agree with the other docs:** 20 numbers that the build log, Running on AWS and Handling alert storms reported at the time, from the same files by other code, are the numbers the script works out;
+  - the stages of a case add up to its time from the fault to the verdict; a verdict's "1 min 6 s after the fix" is read as 66 seconds; where a run was, the Mac, the second cluster or EKS, is told from its file, including older files that don't name their cluster;
+  - **the charts are drawn to scale:** each bar is measured in the SVG against its number in the page's tables, every stacked bar has all five stages, and every chart is a plain picture with no script or outside link.
+- **The planted mistakes.** 23 mistakes were put into the script one at a time, and the page and charts were written again with each, so the up-to-date check couldn't catch them. The other tests had to. Among them: the first verdict used instead of the second, the wrong run's file, minutes dropped from a time, a stage's sign flipped, the slowest drill taken as the fastest, a left-out file used, and bars drawn the wrong length. **22 were caught.** The 23rd swapped the final run for Phase 2's in the models chart; both runs scored the same, so the chart came out byte for byte the same, and no test could tell. The first round missed one more, a stage left out of the stacked bars, which led to the tests that measure each bar.
+- **Typed numbers.** Three numbers were typed into the words, in a sentence, a new clause and a diagram. The test failed each time.
+- **By eye.** The charts were opened in Chrome in light and dark, and checked for labels that collide or are cut off.
+
+### Findings
+
+1. **The results files keep the grade given at the time.** Some figures in the build log are re-grades: by hand, or by rules changed after a run. Phase 2's sharper investigation, for example, is 4 of 5 in its file and 5 of 5 in the build log, after a rule was widened to count "request spikes" as traffic. The page shows each file's grade and says in words where reading by hand differs, since a hand grade isn't in any file.
+2. **Some numbers in the other docs aren't in any results file:** the tokens per investigation, read from the database, which for the EKS run was deleted with the platform; the AWS bills; and the one-call comparison of five models on saved data. The page links to those docs instead of repeating them.
+3. **Five results files aren't used,** each listed on the page with its reason: a first try at Phase 2's full run that was stopped and started again, one traffic surge rerun by hand, a short check of the load test's own watch, and the dashboard's first burst with its queries.
+4. **Figures written in words get past the check.** The test catches "3", not "three". The page writes numbers in words only for how the agent and the tests are built, such as "one incident per service" and "three faults at once", never for what a run measured. That part is checked by reading, not by the test.
+5. **Diagram node names count as figures.** The first version named the phases' boxes `p1` to `p4`, and the check caught them. They have names now, and the check stayed strict.

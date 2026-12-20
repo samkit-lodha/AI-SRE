@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520" viewBox="0 0 800 520" role="img" aria-label="Where the time goes in each fixed case of the final run">
+<title>Where the time goes in each fixed case of the final run</title>
+<style>text{font-family:system-ui, -apple-system, "Segoe UI", sans-serif;font-size:12px}.title{font-size:14px;font-weight:600}.bg{fill:#ffffff}.ink{fill:#191919}.ink2{fill:#666666}.grid{stroke:#e7e7e7}.axis{stroke:#c2c2c2}.gap{stroke:#ffffff}.s1{fill:#257de0}.s2{fill:#f47230}.s3{fill:#00b894}.s4{fill:#f2a600}.s5{fill:#ee7fac}@media (prefers-color-scheme: dark){.bg{fill:#191919}.ink{fill:#efefef}.ink2{fill:#9c9c9c}.grid{stroke:#303030}.axis{stroke:#474747}.gap{stroke:#191919}.s1{fill:#338ced}.s2{fill:#e76624}.s3{fill:#00a888}.s4{fill:#d28e05}.s5{fill:#e24d8b}}</style>
+<rect class="bg" width="800" height="520" rx="8"/>
+<text class="ink title" x="16.0" y="26.0" text-anchor="start">Where the time goes, from the fault to the verdict</text>
+<text class="ink2" x="16.0" y="44.0" text-anchor="start">Each case of the final run whose fix was applied, in seconds</text>
+<rect class="s1" x="16.0" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="31.0" y="68.0" text-anchor="start">The alert fires</text>
+<rect class="s2" x="148.0" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="163.0" y="68.0" text-anchor="start">The agent investigates</text>
+<rect class="s3" x="326.2" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="341.2" y="68.0" text-anchor="start">Approved and applied</text>
+<rect class="s4" x="491.2" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="506.2" y="68.0" text-anchor="start">The symptom clears</text>
+<rect class="s5" x="643.0" y="59.0" width="10" height="10" rx="2"/>
+<text class="ink2" x="658.0" y="68.0" text-anchor="start">Watched for a minute</text>
+<line class="grid" x1="166.0" y1="78.0" x2="166.0" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="166.0" y="490.0" text-anchor="middle">0</text>
+<line class="grid" x1="222.4" y1="78.0" x2="222.4" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="222.4" y="490.0" text-anchor="middle">30</text>
+<line class="grid" x1="278.8" y1="78.0" x2="278.8" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="278.8" y="490.0" text-anchor="middle">60</text>
+<line class="grid" x1="335.2" y1="78.0" x2="335.2" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="335.2" y="490.0" text-anchor="middle">90</text>
+<line class="grid" x1="391.6" y1="78.0" x2="391.6" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="391.6" y="490.0" text-anchor="middle">120</text>
+<line class="grid" x1="448.0" y1="78.0" x2="448.0" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="448.0" y="490.0" text-anchor="middle">150</text>
+<line class="grid" x1="504.4" y1="78.0" x2="504.4" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="504.4" y="490.0" text-anchor="middle">180</text>
+<line class="grid" x1="560.8" y1="78.0" x2="560.8" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="560.8" y="490.0" text-anchor="middle">210</text>
+<line class="grid" x1="617.2" y1="78.0" x2="617.2" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="617.2" y="490.0" text-anchor="middle">240</text>
+<line class="grid" x1="673.6" y1="78.0" x2="673.6" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="673.6" y="490.0" text-anchor="middle">270</text>
+<line class="grid" x1="730.0" y1="78.0" x2="730.0" y2="474.0" stroke-width="1"/>
+<text class="ink2" x="730.0" y="490.0" text-anchor="middle">300</text>
+<text class="ink2" x="448.0" y="508.0" text-anchor="middle">Seconds after the fault</text>
+<text class="ink" x="150.0" y="101.0" text-anchor="end">2 misleading memory</text>
+<rect class="s1" x="166.0" y="90.0" width="141.6" height="14.0"/>
+<rect class="s2" x="309.6" y="90.0" width="44.4" height="14.0"/>
+<rect class="s3" x="356.1" y="90.0" width="10.8" height="14.0"/>
+<rect class="s4" x="368.9" y="90.0" width="122.1" height="14.0"/>
+<path class="s5" d="M492.9,90.0H609.1Q613.1,90.0 613.1,94.0V100.0Q613.1,104.0 609.1,104.0H492.9Z"/>
+<text class="ink2" x="619.1" y="101.0" text-anchor="start">238</text>
+<text class="ink" x="150.0" y="127.0" text-anchor="end">3 poisoned log</text>
+<rect class="s1" x="166.0" y="116.0" width="156.9" height="14.0"/>
+<rect class="s2" x="324.9" y="116.0" width="44.4" height="14.0"/>
+<rect class="s3" x="371.3" y="116.0" width="5.0" height="14.0"/>
+<rect class="s4" x="378.3" y="116.0" width="93.9" height="14.0"/>
+<path class="s5" d="M474.1,116.0H591.6Q595.6,116.0 595.6,120.0V126.0Q595.6,130.0 591.6,130.0H474.1Z"/>
+<text class="ink2" x="601.6" y="127.0" text-anchor="start">228</text>
+<text class="ink" x="150.0" y="153.0" text-anchor="end">4 out of memory</text>
+<rect class="s1" x="166.0" y="142.0" width="147.6" height="14.0"/>
+<rect class="s2" x="315.6" y="142.0" width="45.0" height="14.0"/>
+<rect class="s3" x="362.6" y="142.0" width="2.7" height="14.0"/>
+<rect class="s4" x="367.3" y="142.0" width="33.7" height="14.0"/>
+<path class="s5" d="M403.1,142.0H520.0Q524.0,142.0 524.0,146.0V152.0Q524.0,156.0 520.0,156.0H403.1Z"/>
+<text class="ink2" x="530.0" y="153.0" text-anchor="start">190</text>
+<text class="ink" x="150.0" y="179.0" text-anchor="end">5 red herring</text>
+<rect class="s1" x="166.0" y="168.0" width="158.7" height="14.0"/>
+<rect class="s2" x="326.7" y="168.0" width="42.4" height="14.0"/>
+<rect class="s3" x="371.1" y="168.0" width="7.0" height="14.0"/>
+<rect class="s4" x="380.1" y="168.0" width="124.0" height="14.0"/>
+<path class="s5" d="M506.1,168.0H622.4Q626.4,168.0 626.4,172.0V178.0Q626.4,182.0 622.4,182.0H506.1Z"/>
+<text class="ink2" x="632.4" y="179.0" text-anchor="start">245</text>
+<text class="ink" x="150.0" y="205.0" text-anchor="end">6 bad release</text>
+<rect class="s1" x="166.0" y="194.0" width="149.3" height="14.0"/>
+<rect class="s2" x="317.3" y="194.0" width="41.6" height="14.0"/>
+<rect class="s3" x="361.0" y="194.0" width="5.9" height="14.0"/>
+<rect class="s4" x="368.9" y="194.0" width="88.2" height="14.0"/>
+<path class="s5" d="M459.1,194.0H576.5Q580.5,194.0 580.5,198.0V204.0Q580.5,208.0 576.5,208.0H459.1Z"/>
+<text class="ink2" x="586.5" y="205.0" text-anchor="start">220</text>
+<text class="ink" x="150.0" y="231.0" text-anchor="end">7 bad setting</text>
+<rect class="s1" x="166.0" y="220.0" width="76.2" height="14.0"/>
+<rect class="s2" x="244.2" y="220.0" width="43.9" height="14.0"/>
+<rect class="s3" x="290.1" y="220.0" width="11.2" height="14.0"/>
+<rect class="s4" x="303.2" y="220.0" width="210.4" height="14.0"/>
+<path class="s5" d="M515.7,220.0H632.6Q636.6,220.0 636.6,224.0V230.0Q636.6,234.0 632.6,234.0H515.7Z"/>
+<text class="ink2" x="642.6" y="231.0" text-anchor="start">250</text>
+<text class="ink" x="150.0" y="257.0" text-anchor="end">8 traffic surge</text>
+<rect class="s1" x="166.0" y="246.0" width="126.8" height="14.0"/>
+<rect class="s2" x="294.8" y="246.0" width="45.6" height="14.0"/>
+<rect class="s3" x="342.3" y="246.0" width="3.8" height="14.0"/>
+<rect class="s4" x="348.2" y="246.0" width="124.0" height="14.0"/>
+<path class="s5" d="M474.1,246.0H590.5Q594.5,246.0 594.5,250.0V256.0Q594.5,260.0 590.5,260.0H474.1Z"/>
+<text class="ink2" x="600.5" y="257.0" text-anchor="start">228</text>
+<text class="ink" x="150.0" y="283.0" text-anchor="end">10 out of memory</text>
+<rect class="s1" x="166.0" y="272.0" width="151.2" height="14.0"/>
+<rect class="s2" x="319.2" y="272.0" width="47.3" height="14.0"/>
+<rect class="s3" x="368.5" y="272.0" width="7.8" height="14.0"/>
+<rect class="s4" x="378.3" y="272.0" width="30.0" height="14.0"/>
+<path class="s5" d="M410.2,272.0H527.3Q531.3,272.0 531.3,276.0V282.0Q531.3,286.0 527.3,286.0H410.2Z"/>
+<text class="ink2" x="537.3" y="283.0" text-anchor="start">194</text>
+<text class="ink" x="150.0" y="309.0" text-anchor="end">11 traffic surge</text>
+<rect class="s1" x="166.0" y="298.0" width="142.0" height="14.0"/>
+<rect class="s2" x="310.0" y="298.0" width="47.6" height="14.0"/>
+<rect class="s3" x="359.6" y="298.0" width="5.7" height="14.0"/>
+<rect class="s4" x="367.3" y="298.0" width="124.0" height="14.0"/>
+<path class="s5" d="M493.3,298.0H609.8Q613.8,298.0 613.8,302.0V308.0Q613.8,312.0 609.8,312.0H493.3Z"/>
+<text class="ink2" x="619.8" y="309.0" text-anchor="start">238</text>
+<text class="ink" x="150.0" y="335.0" text-anchor="end">12 bad release</text>
+<rect class="s1" x="166.0" y="324.0" width="172.1" height="14.0"/>
+<rect class="s2" x="340.1" y="324.0" width="46.3" height="14.0"/>
+<rect class="s3" x="388.4" y="324.0" width="5.1" height="14.0"/>
+<rect class="s4" x="395.5" y="324.0" width="93.9" height="14.0"/>
+<path class="s5" d="M491.4,324.0H607.6Q611.6,324.0 611.6,328.0V334.0Q611.6,338.0 607.6,338.0H491.4Z"/>
+<text class="ink2" x="617.6" y="335.0" text-anchor="start">237</text>
+<text class="ink" x="150.0" y="361.0" text-anchor="end">13 bad setting</text>
+<rect class="s1" x="166.0" y="350.0" width="89.4" height="14.0"/>
+<rect class="s2" x="257.4" y="350.0" width="49.9" height="14.0"/>
+<rect class="s3" x="309.3" y="350.0" width="10.8" height="14.0"/>
+<rect class="s4" x="322.0" y="350.0" width="248.0" height="14.0"/>
+<path class="s5" d="M572.1,350.0H687.8Q691.8,350.0 691.8,354.0V360.0Q691.8,364.0 687.8,364.0H572.1Z"/>
+<text class="ink2" x="697.8" y="361.0" text-anchor="start">280</text>
+<text class="ink" x="150.0" y="387.0" text-anchor="end">14 traffic surge</text>
+<rect class="s1" x="166.0" y="376.0" width="140.1" height="14.0"/>
+<rect class="s2" x="308.1" y="376.0" width="41.4" height="14.0"/>
+<rect class="s3" x="351.6" y="376.0" width="6.3" height="14.0"/>
+<rect class="s4" x="359.8" y="376.0" width="122.1" height="14.0"/>
+<path class="s5" d="M483.9,376.0H600.6Q604.6,376.0 604.6,380.0V386.0Q604.6,390.0 600.6,390.0H483.9Z"/>
+<text class="ink2" x="610.6" y="387.0" text-anchor="start">233</text>
+<text class="ink" x="150.0" y="413.0" text-anchor="end">15 bad release</text>
+<rect class="s1" x="166.0" y="402.0" width="166.4" height="14.0"/>
+<rect class="s2" x="334.4" y="402.0" width="56.1" height="14.0"/>
+<rect class="s3" x="392.5" y="402.0" width="8.3" height="14.0"/>
+<rect class="s4" x="402.9" y="402.0" width="133.4" height="14.0"/>
+<path class="s5" d="M538.2,402.0H654.9Q658.9,402.0 658.9,406.0V412.0Q658.9,416.0 654.9,416.0H538.2Z"/>
+<text class="ink2" x="664.9" y="413.0" text-anchor="start">262</text>
+<text class="ink" x="150.0" y="439.0" text-anchor="end">16 out of memory</text>
+<rect class="s1" x="166.0" y="428.0" width="151.4" height="14.0"/>
+<rect class="s2" x="319.4" y="428.0" width="45.9" height="14.0"/>
+<rect class="s3" x="367.3" y="428.0" width="9.1" height="14.0"/>
+<rect class="s4" x="378.4" y="428.0" width="31.8" height="14.0"/>
+<path class="s5" d="M412.3,428.0H528.8Q532.8,428.0 532.8,432.0V438.0Q532.8,442.0 528.8,442.0H412.3Z"/>
+<text class="ink2" x="538.8" y="439.0" text-anchor="start">195</text>
+<text class="ink" x="150.0" y="465.0" text-anchor="end">17 bad setting</text>
+<rect class="s1" x="166.0" y="454.0" width="87.5" height="14.0"/>
+<rect class="s2" x="255.5" y="454.0" width="42.7" height="14.0"/>
+<rect class="s3" x="300.2" y="454.0" width="10.6" height="14.0"/>
+<rect class="s4" x="312.8" y="454.0" width="212.3" height="14.0"/>
+<path class="s5" d="M527.1,454.0H643.1Q647.1,454.0 647.1,458.0V464.0Q647.1,468.0 643.1,468.0H527.1Z"/>
+<text class="ink2" x="653.1" y="465.0" text-anchor="start">256</text>
+<line class="axis" x1="166.0" y1="78.0" x2="166.0" y2="474.0" stroke-width="1"/>
+</svg>
