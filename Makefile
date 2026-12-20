@@ -6,7 +6,7 @@ CHART_VERSION := 96.2.1
 KEDA_VERSION  := 2.21.2
 
 .DEFAULT_GOAL := help
-.PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down replay-incidents replay benchmark \
+.PHONY: help up runtime cluster images monitoring keda shop agent agent-image agent-key webhook-token connect test verify grafana prometheus alertmanager down replay-incidents replay benchmark video \
 	second-cluster connect-b second-cluster-down \
 	aws-bootstrap aws-registry aws-images aws-init aws-plan aws-up aws-deploy aws-connect aws-down
 
@@ -133,6 +133,9 @@ replay: ## Open the replay site in the browser, from its files: no server, no ne
 
 benchmark: ## Write docs/benchmark.md and its charts from the saved results in evals/results
 	uv run python -m evals.benchmark
+
+video: ## Record the replay site's video, narrated and captioned, into build/video (needs Chrome, and `aws login --profile ai-sre` for the narration)
+	uv run python -m video.record
 
 # A second cluster, run by another team, whose alerts the central service investigates (docs/scale.md,
 # step 10). It needs `make up` first, and `make connect` running to list it in the database.

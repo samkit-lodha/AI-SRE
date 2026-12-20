@@ -129,12 +129,13 @@ make aws-down       # delete it all again; the bucket and the registry stay
 | State and incident memory | PostgreSQL with pgvector |
 | Queue and worker scaling | SQS on AWS, and KEDA, which reads the work waiting from Prometheus |
 | Replay site | Plain HTML, CSS and JavaScript, with no libraries and nothing from the network |
+| Video | Recorded from the replay site by a script: Playwright drives Chrome, Amazon Polly speaks the narration, Pillow draws the captions, ffmpeg encodes it |
 
 The [architecture](docs/architecture.md) shows how the parts fit, and the [decisions](docs/decisions.md) say what was chosen, what was rejected and why.
 
 ## Status
 
-Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, is under way: steps 1 to 5 of 8 are done. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
+Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, is under way: steps 1 to 6 of 8 are done. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
 
 ## All the documentation
 

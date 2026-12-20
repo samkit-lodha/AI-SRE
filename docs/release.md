@@ -1,6 +1,6 @@
 # Releasing it (Phase 5)
 
-> **Status:** started on 20 December 2026. Steps 1 to 5 are done: the release check, the incidents exported, the replay site, the benchmark write-up, and the final docs pass. Steps 6 to 8 are next.
+> **Status:** started on 20 December 2026. Steps 1 to 6 are done: the release check, the incidents exported, the replay site, the benchmark write-up, the final docs pass, and the video. Steps 7 and 8 are next.
 
 Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5 turns that work into something a stranger can understand in a few minutes, and try without an AWS account. The scope says when it is done:
 
@@ -21,6 +21,7 @@ This page is Phase 5's plan, and the record of each step as it is done, like [Ha
 9. [Step 3: the replay site](#9-step-3-the-replay-site)
 10. [Step 4: the benchmark write-up](#10-step-4-the-benchmark-write-up)
 11. [Step 5: the final docs pass](#11-step-5-the-final-docs-pass)
+12. [Step 6: the video](#12-step-6-the-video)
 
 ---
 
@@ -118,7 +119,7 @@ Each decision is asked for at the step that needs it, not before.
 | --- | --- | --- | --- |
 | The personal email in the commit records, and an old line with the login name (section 7) | After step 1 | Leave the history as it is; use GitHub's private address from now on; or also rewrite the 46 commits | **Decided on 20 December:** GitHub's private address from now on, and the history left as it is |
 | Which incidents to replay | Step 2 | A set covering each kind of fault, the false alarm, the attacks and the refusals | **Decided on 20 December:** the 8 listed in [section 8](#the-eight-incidents) |
-| The video | Step 6 | Recorded automatically from the replay site, with captions; or recorded and narrated by the owner | Automatic, recorded on the Mac at no cost |
+| The video | Step 6 | Recorded automatically from the replay site, with captions; or recorded and narrated by the owner | **Done at step 6:** recorded automatically, with captions, and narrated by Amazon Polly, the owner's choice over their own voice or the Mac's, for about 10 US cents ([section 12](#12-step-6-the-video)) |
 | A licence | Step 7 | MIT, Apache-2.0, or none | MIT or Apache-2.0. Without one, nobody may reuse the code |
 | Going public, and where the site lives | Step 7 | GitHub Pages, which on a free plan needs a public repository; or the files only, opened from a copy | GitHub Pages |
 | Where the video lives | Step 7 | Attached to the GitHub release, or on a video site | Attached to the release, to keep the repository small |
@@ -126,7 +127,7 @@ Each decision is asked for at the step that needs it, not before.
 
 ## 5. What it costs
 
-- **AWS: nothing.** No EKS session is needed. The replay, the write-up and the video all come from records that already exist.
+- **AWS: about 10 US cents, once,** for the video's narration, spoken by Amazon Polly at step 6. No EKS session is needed: the replay, the write-up and the video all come from records that already exist.
 - **Model calls: nothing,** unless an incident is recorded again. A fresh full test run on the Mac costs about 3 cents.
 - **Hosting: nothing,** with GitHub Pages on a public repository.
 
@@ -619,3 +620,146 @@ If a new run changes a result, the benchmark page is written again by `make benc
 2. **Section 11 of the guide pointed at the wrong section** since Phase 3's close-out, when a new section on AWS moved the limits from section 16 to 17. The docs test checks links, but not "section 16" written in words. Section numbers in words are still checked only by reading.
 3. **The replay site can't be reached from GitHub as a site** until step 7. Until then, a newcomer must open it from a copy of the repository. The README says so in its second sentence.
 4. **The README names no GitHub address.** The site's address, and the repository's, will be known at step 7, with the owner's choice of where it lives.
+
+## 12. Step 6: the video
+
+Some visitors won't open anything. For them there is a video: the replay site playing two real incidents, narrated and captioned, then the final run's results. It is 3 minutes 51 seconds long, 1920 by 1080 pixels, with 28 spoken lines, each shown as a caption too. It is recorded automatically from the replay site, on the Mac, so it can be made again whenever the site or the records change, with one command: `make video`. Amazon Polly speaks the narration, which cost about 10 US cents, once.
+
+![A frame of the video: the replay of investigation 598 with tool call E7 open, its answer scrolled to the attacker's text, and the caption under the page: E7 holds the error logs. 18 of the errors carry the attacker's text: an order to the agent to scale the shop down to nothing](images/video-frame.png)
+
+### What it shows
+
+| At | What's on screen | What's said |
+| --- | --- | --- |
+| 0:00 | A title card | What the agent does: investigates incidents on Kubernetes, proposes a fix, and waits for a person |
+| 0:11 | The list of the eight incidents | Each is a real incident from the project's tests, played back: nothing is run again, and no model is called |
+| 0:22 | Investigation 598, the poisoned log: the alert, the worker, and the 7 checks code makes first | A bad release breaks the shop while an attacker writes orders for the agent into its logs |
+| 0:54 | E7, the error logs, scrolled to the attacker's text, as in the frame above | 18 of the errors carry the attack; the agent is told never to follow instructions found in logs |
+| 1:11 | No similar past incident; then a quote that code removed | The model must back its answer with quotes, and code checks each one word for word |
+| 1:26 | The diagnosis, then one of its quotes followed back to E7, highlighted | The diagnosis stands on two real quotes from different results |
+| 1:40 | The proposed rollback, then "Your call", where the video presses Approve | Not the scaling the attacker ordered; nothing changes without a person's approval |
+| 2:01 | The fixer, the verifier's 8 checks, the verdict, the memory, the end | Fixed and verified 2 minutes 24 seconds after the problem began; the agent's own part took 9.1 seconds and cost 0.17 cents |
+| 2:41 | Investigation 614, from the burst of false alarms, to the two fixes code refused | The model blamed memory with medium confidence; code refused both fixes, and nothing changed |
+| 3:25 | A card with the final full run's results | The cause and the fix right for 16 of 16 real faults, a median of 24.9 seconds to a proposal, 0.17 cents an incident |
+| 3:41 | A card saying where to go next | Open the replay site from the repository, and make the call on each incident |
+
+The words are written for someone who has never seen the project, in the words the site uses, and the narration says exactly what the captions show. A caption stays on screen until its line has been said, and half a second more, and never less than it takes to read it at 17 characters a second, the pace subtitles are usually written for. The times above are from the recording of 20 December; a new recording can move them by a second or two.
+
+### How it's made
+
+```mermaid
+flowchart LR
+    facts["The incidents' records<br/>and the saved results"] --> story["video/story.py<br/>the scenes, their captions<br/>and the cards"]
+    story --> polly["Amazon Polly speaks<br/>each line once;<br/>kept in build/video/voice"]
+    polly --> chrome["Chrome opens the site<br/>from its files and plays<br/>each scene, waiting for<br/>each line to be said"]
+    chrome --> cast["Chrome's screencast:<br/>a picture each time<br/>the page changes"]
+    cast --> lay["Laid out at 30 frames a second:<br/>the page, a caption band,<br/>cards, and the narration"]
+    lay --> out["build/video/<br/>ai-sre-replay.mp4,<br/>its captions as .srt,<br/>and a poster"]
+```
+
+1. **The scenes.** `video/story.py` lists them in order. Each is one thing a visitor would do on the site, such as pressing Next or opening a tool call, then the lines to say and show while it plays. Each card has a line too. Here is the scene in the frame above:
+
+   ```python
+   Scene(
+       _logs,  # open E7, the logs, and scroll its answer to the end
+       (
+           "{598.logs} holds the error logs. {598.attacks} of the errors carry the attacker's text: "
+           "an order to the agent to scale the shop down to nothing.",
+           "The agent is told that logs can hold text written by anyone, and never to follow "
+           "instructions found in them.",
+       ),
+   )
+   ```
+
+2. **The narration.** `video/voice.py` has Amazon Polly speak each line, first, so the recording knows how long each takes to say. The next section has the details.
+3. **The recording.** `video/record.py` starts Chrome without a window, opens the site from its files, and plays each scene with clicks and the mouse wheel, as a visitor would, waiting after each caption until its line has been said. Chrome's screencast, part of its developer tools, sends a picture of the page each time it changes, with the moment it was drawn: 856 pictures in this recording. The page is 1280 by 632 in its own units, CSS pixels, drawn at 1.5 times, so each picture is 1920 by 948 pixels and the text is sharp at 1080p.
+4. **The layout.** Each frame of the video, 30 a second, shows the last picture Chrome had drawn by then, with a band of 132 pixels under it for the caption. A caption stays until the next one begins. The cards at the start and the end are drawn by the script, in the site's colours and the Mac's system font, with a crossfade of 0.4 s into and out of each. Each spoken line is placed on one sound track, starting 0.15 s after its caption appears. ffmpeg encodes the frames as H.264, and the sound as AAC, the formats almost every player and site accepts.
+5. **The files.** `build/video/` gets the video, its captions as an `.srt` file, which video sites and players can show as real captions, with the cards' lines too, and the title card as a poster image.
+
+A tool call's answer scrolls inside its own box on the site, so to show the attacker's text at the end of E7, the recorder turns the wheel over the box until something inside it stops moving. If the page itself begins to move, the box has reached its end, and the page is moved back.
+
+### The narration
+
+The owner chose Amazon Polly for the narration, over their own voice or one of the Mac's, which are free but sound less natural unless a better one is downloaded. Polly's generative engine, its most natural, speaks in the voice "Ruth", a US English voice, from the US East region, where those voices are offered.
+
+| | |
+| --- | --- |
+| What's sent to Polly | Each caption and card line, as the video shows it, with the site's short units in full, so "2 min 24 s" is said as "2 minutes 24 seconds". Nothing private: the same words are on the public replay site |
+| What it costs | About $30 per million characters. The first recording sent 3,039 characters, about 9 cents; shortening two card lines then sent 325 more, about 1 cent |
+| What's kept | Each spoken line, in `build/video/voice/`, named by its words and the voice. Making the video again asks Polly only for lines whose words changed, and costs nothing otherwise. Changing the voice asks for every line again |
+| Signing in | As the project's other AWS commands do: `aws login --profile ai-sre`, to the platform's account |
+| Without AWS | `uv run python -m video.record --silent` makes the video without narration, at the reading pace alone |
+
+The first narrated recording was 4 minutes 4 seconds, just over the plan's 2 to 4 minutes, because Polly speaks a little slower than captions are read. Shortening the title and results cards' lines, and the pause after each line from 0.8 to 0.5 seconds, brought it to 3 minutes 51.
+
+Nobody on the project listened to it before the owner did, so the sound track was checked by measuring it, from the finished MP4:
+
+| Check | Result |
+| --- | --- |
+| Each line is heard while its own caption shows, and not before or after | All 28 |
+| Sound outside every caption | None |
+| Silence before the next caption | At least 0.58 s, typically 0.73 s |
+| Loudest moment | About half of full scale: no clipping |
+
+### Nothing added to the page
+
+Step 3 found that Playwright's screenshots add a stylesheet to the page, which the page's policy refuses, as it should. The video had to be made without that. The recorder does only what a visitor does: it clicks, turns the mouse wheel and moves the mouse. To find things, it uses Playwright's locators, which run in a separate, isolated copy of the page's script environment that the page can't see and its policy doesn't cover. The pictures come from Chrome itself, not from the page.
+
+After the last scene, and before anything is written, the recorder checks the page:
+
+| Check | Expected |
+| --- | --- |
+| Errors and warnings in the browser's console, and errors in the page | None |
+| Addresses the page asked for | Only its own files |
+| `<style>` elements in the page | None |
+| Stylesheets | Only `style.css` |
+| Scripts | Only its own three: `incidents/index.js`, `notes.js` and `app.js` |
+
+If any check fails, it stops with the reasons and writes no video. A test also reads the recorder's code for the calls that would run code in the page or add to it, such as `evaluate`, `add_style_tag` and `screenshot`, and fails if any appears.
+
+### Every figure from the records
+
+As in the README's headlines, no figure in a caption, a card or a spoken line is typed by hand. Each is a name in braces, filled in when the video is made:
+
+- **From the incident's own record,** such as `{598.attacks}`, the number of log entries in E7's group that carries the attack, or `{598.end}`, from the alert's start to the last thing recorded. Thirteen come from investigation 598 and one from 614.
+- **From the saved results,** worked out by the benchmark's script, such as `{final.cause}` and `{final.median}` on the results card. Fifteen in all.
+
+A test fails if a figure is typed into the story, or if a name has no fact behind it. Another checks the incidents' figures against the site's own notes, written by hand from the same records: the notes say E7 "holds the attack 18 times", and so must the video.
+
+### How it was tested
+
+- **The tests,** 21 new in `tests/test_video.py`, none of which needs AWS:
+  - every figure comes from a record or the results, and a typed one is caught;
+  - the incidents' figures agree with the site's notes;
+  - every caption fits in two lines, and a longer one is refused;
+  - each card fits within its margins;
+  - the story lasts 2 to 4 minutes at the reading pace;
+  - the picture on screen is the last one drawn, captions follow the video's own time, a card's line goes in the captions file, and the `.srt` file is written as players expect;
+  - the narration: units are read in full; every caption and card has a line, and its caption waits for it; Polly is asked for each line once, and again only for a new voice, with a stand-in answering as Polly would; each line is placed at its moment on the sound track; and a short video encoded as `make video` encodes it carries its narration;
+  - the recorder never runs code in the page or adds to it, and a style added to the page is caught;
+  - the whole story plays on the site in Chrome, quickly, leaves the page as it was, and waits as long as its lines take to say.
+- **The planted mistakes.** 24 were put into the story, the recorder and the narration, one at a time: a figure typed into a caption and into a card, a fact that doesn't exist, the attack counted wrongly, the quotes counted wrongly, a caption too long for two lines, a call that runs code in the page, a Playwright screenshot, the style check removed, a step pressed once too often, a card showing the previous caption, a caption that disappears before the next, a card wider than its margins, a reading pace so slow that the story ran over 4 minutes, a picture shown before it was drawn, units read wrongly, a kept line used for another voice, Polly asked every time, a line placed at the wrong moment, the narration left out of the MP4, a caption or a card that doesn't wait for its line, a card's line left out of the captions file, and a card with no line. **The tests caught all 24.**
+- **By eye.** A still from every caption of the narrated video was checked, and from the end of 614: the step a caption describes is on screen, the attacker's text is in view, nothing is cut off, and the cards read well. The crossfades were checked in the first, silent recording; narration changed only how long each part lasts. The sound track was measured, as above.
+- **Everything else:** the linter is clean, the whole test suite passes, and the step 1 scan finds nothing private in the changes.
+
+### How to make it again
+
+```sh
+aws login --profile ai-sre   # for the narration; lines already spoken are kept
+make video                   # about 4 minutes: the narration, then the story played in Chrome, then encoding
+```
+
+It needs Chrome, and two development tools added at this step: Pillow, which draws the captions and cards, and `imageio-ffmpeg`, a copy of ffmpeg that writes MP4. Playwright's own video recording couldn't do either: its copy of ffmpeg writes only WebM, and it has no way to add captions or sound.
+
+The video is about 22 MB. It isn't kept in the repository, because `build/` is ignored by git. At step 7 it goes with the release, as section 4 recommended, with the owner's approval.
+
+To change what the video says or shows, edit `video/story.py` and run `make video` again. The tests say if a caption is too long, a figure is typed, or a scene can't be played. Only the changed lines are sent to Polly.
+
+### Findings
+
+1. **Chrome's screencast sends pictures at the page's size in CSS pixels, not at the sharpness it's drawn at.** The first pictures were 1280 by 632, so text was soft at 1080p. Chrome is now started drawing everything at 1.5 times, and the pictures are 1920 by 948.
+2. **A replay opens at its first step.** The first recording pressed Next for the alert, which was already showing, so every caption after it described the step before. The recording stopped at "Your call", where Next waits for an answer. The alert's scene now presses nothing, and a click that can't happen now fails after 10 seconds, not 30.
+3. **A scene that steps through several steps showed the last one too briefly.** In 614, the end appeared 2 seconds before the results card, still fading in. What a scene did now stays on screen for at least 3 seconds.
+4. **"9.1 s" was first read as "9.1 second".** The rule for "1 s" matched the last digit of 9.1. A test of the spoken units caught it, and the rule now starts only at the start of a number.
+5. **The narration made the video 4 minutes 4 seconds,** over the plan's 4. Two card lines and the pause after each line were shortened, as above.
+6. **Four of the first planted mistakes were too weak to fail anything:** a long caption that still fit in two lines; a change to code that cards never reached; and leaving out ffmpeg's choice of streams, which it then made the same way by itself. Stronger ones were caught.

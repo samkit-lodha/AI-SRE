@@ -32,6 +32,7 @@ Seven come from the final full test run, on 19 December 2026, and the eighth fro
 ## More
 
 - [How the site is built and tested](../docs/release.md#9-step-3-the-replay-site), and [how the records were exported](../docs/release.md#8-step-2-the-incidents-exported)
+- [The video](../docs/release.md#12-step-6-the-video): two of these replays with captions, recorded from this folder by `make video`
 - [A guided tour](../docs/guide.md), whose section 17 follows investigation 598 through the site
 - [How it was tested, and the results](../docs/benchmark.md): every test run, not single incidents
 - [The project's front page](../README.md)

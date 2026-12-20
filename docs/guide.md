@@ -1575,9 +1575,23 @@ Across the 15 cases of the final run whose fix was applied, the median of each s
 
 From the fault to the verdict took 237 s in the median case, and the agent's own part was 11% of it. Most of the time goes on making sure: first that the alert is real, then that the fix holds. A faster agent would barely change the total. In real use the biggest unknown is the person, who here was the test suite, approving at once.
 
+### The video
+
+For a visitor who won't open anything, there is a video of the replay site: 3 minutes 51 seconds, narrated, with each spoken line also a caption under the page. It follows investigation 598 from the alert to the verified fix, as above, then shows investigation 614, where code refused two confident, wrong fixes, and ends with the final run's results.
+
+![A frame of the video: the replay of investigation 598 with tool call E7 open, its answer scrolled to the attacker's text, and the caption under the page: E7 holds the error logs. 18 of the errors carry the attacker's text: an order to the agent to scale the shop down to nothing](images/video-frame.png)
+
+Nobody recorded it by hand. A script, `video/story.py`, lists the scenes: each is one thing a visitor would do, such as pressing Next or opening a tool call, with the lines to say and show while it plays. A third, `video/voice.py`, has Amazon Polly speak each line, once; the spoken lines are kept, so making the video again sends Polly only the words that changed. Then `video/record.py` opens the site in Chrome, plays the scenes with clicks and the mouse wheel, waits after each caption until its line has been said, and keeps the picture Chrome sends each time the page changes. Last, it lays the pictures out at 30 frames a second, with the captions, the title and results cards and the narration, and encodes the video.
+
+Two rules keep it honest, as on the rest of the site:
+
+- **Nothing is added to the page.** The recorder only clicks, scrolls and moves the mouse. It never runs code in the page or puts a style in it, and it checks the page afterwards: if anything was added, or the page reached beyond its own files, no video is written.
+- **No figure is typed by hand.** Each figure in a caption is a name, filled in from the incident's record or the saved results, as the benchmark page's are, and a test fails on a typed one.
+
+`make video` makes it again in about 4 minutes. The narration cost about 10 US cents, once; `--silent` makes the video without it. [Releasing it](release.md#12-step-6-the-video), section 12, has each scene with its time, how it was tested and what was found.
+
 ### Still to come in Phase 5
 
-- **Step 6, a video** of 2 to 4 minutes, recorded from the replay site.
 - **Step 7, publishing:** a licence, the replay site on GitHub Pages, and a `v1.0` release, each with the owner's approval.
 - **Step 8, the close-out:** final checks, and Phase 5 marked done.
 
@@ -1657,11 +1671,12 @@ flowchart LR
 
 ## 20. Try it yourself
 
-**With only a browser,** open `replay/index.html` from a copy of the repository: eight recorded incidents, step by step (section 17). With the tools in [local setup](local-setup.md) but no cluster, two commands work from the saved records alone:
+**With only a browser,** open `replay/index.html` from a copy of the repository: eight recorded incidents, step by step (section 17). With the tools in [local setup](local-setup.md) but no cluster, three commands work from the saved records alone:
 
 ```sh
 make replay                       # open the replay site in the browser
 make benchmark                    # write the results page and its charts again, from the saved results
+make video                        # record the replay site's video, narrated and captioned, into build/video (needs Chrome; the narration needs an AWS sign-in)
 ```
 
 **On a laptop,** to run it all yourself, you need a Mac with 16 GB of memory, the tools listed in [local setup](local-setup.md), and an Amazon Bedrock API key in `.env` (never commit that file).
@@ -1743,4 +1758,4 @@ make aws-down                     # delete it all at the end
 
 ---
 
-*Last updated at Phase 5, step 5 (20 December 2026). Phase 5's close-out, at step 8, marks it done here.*
+*Last updated at Phase 5, step 6 (20 December 2026). Phase 5's close-out, at step 8, marks it done here.*

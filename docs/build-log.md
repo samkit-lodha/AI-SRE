@@ -2,6 +2,37 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 6: the video
+
+A narrated video of the replay site, 3 min 51 s long, with 28 spoken lines, each also a caption: investigation 598, the poisoned log, from the alert to the verified fix, then the two fixes code refused in 614, then the final run's results. Amazon Polly speaks the lines, at the owner's choice, for about 10 US cents. A script records the video from the site in Chrome and lays it out with captions, cards and the narration, so `make video` makes it again whenever the site or the records change ([Releasing it](release.md#12-step-6-the-video)).
+
+**What changed**
+
+- **`video/story.py`:** the scenes in order, each one thing a visitor does on the site and the lines said and shown while it plays, and the three cards, each with a line of its own. Every figure is a name, filled in from the incident's record or the saved results.
+- **`video/voice.py`:** has Amazon Polly speak each line in the generative voice "Ruth", with the site's short units read in full, keeps each spoken line in `build/video/voice/` so it is asked for only once, and lays them on one sound track.
+- **`video/record.py`:** speaks the lines first, then plays the scenes in Chrome with clicks and the mouse wheel, each caption waiting until its line has been said. It keeps the pictures Chrome's screencast sends, lays them out at 30 frames a second with a caption band and crossfades into the cards, and encodes an MP4 with the narration. It also writes the captions as `.srt` and a poster. Before writing anything, it checks that the page was left as it was. `--silent` leaves the narration out.
+- **`make video`** writes `build/video/`, which git ignores. The video goes with the release at step 7.
+- **`pyproject.toml`:** two development tools, Pillow to draw the captions and cards, and `imageio-ffmpeg` to write MP4. Playwright's own recorder writes only WebM, without captions or sound.
+
+**Found along the way**
+
+- Chrome's screencast sends pictures at the page's size in CSS pixels, so the first ones were 1280 wide and soft at 1080p. Chrome now draws at 1.5 times, and they are 1920 by 948.
+- A replay opens at its first step, so the first recording's Next for the alert put every caption one step behind, and the recording stopped at "Your call", where Next waits.
+- In 614, the end appeared 2 s before the results card. What a scene did now stays on screen for at least 3 s.
+- Narration made the video 4 min 4 s, over the plan's 4. Two card lines and the pause after each line were shortened.
+- "9.1 s" was first read aloud as "9.1 second". A test caught it.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 887 pass: 21 new in `tests/test_video.py`, among them the whole story played on the site in Chrome. None needs AWS: a stand-in answers as Polly would |
+| Planted mistakes | 24, in the story, the recorder and the narration, one at a time: all caught, once four too weak to fail anything were made stronger |
+| The page, after recording | No console errors, no address beyond its files, no style added, only its own stylesheet and scripts |
+| The narration, measured | All 28 lines heard while their own captions show, none outside, at least 0.58 s of silence before the next caption, no clipping |
+| The video, by eye | A still at every caption: the step each caption describes is on screen, and nothing is cut off |
+| Cost | Polly: 3,364 characters in two recordings, about 10 US cents. Lines already spoken are kept, so making it again costs nothing unless words change |
+
 ## 2026-12-20: Phase 5, step 5: the final docs pass
 
 The README is now the front door for a newcomer: what the agent does, one real incident in a paragraph, the final run's results, what keeps it safe, where it falls short, and the way through the docs. The guided tour has a new section 17 on Phase 5, following investigation 598 through the replay site. A new test checks the headline numbers in both against the saved results ([Releasing it](release.md#11-step-5-the-final-docs-pass)).

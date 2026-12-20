@@ -294,6 +294,17 @@ The tests then fail until the new file is either used on the page or listed in `
 
 The headline numbers in the README and the guided tour are written by hand, and `tests/test_headlines.py` checks each against the same facts. If a new run changes one, that test fails and names the sentence to change ([Releasing it](release.md#11-step-5-the-final-docs-pass)).
 
+The video of the replay site is recorded from it by a script, with no cluster running. It needs Chrome, and for its narration, a sign-in to AWS, where Amazon Polly speaks each line:
+
+```sh
+aws login --profile ai-sre   # for the narration
+make video                   # build/video/ai-sre-replay.mp4, its captions as .srt, and a poster; about 4 minutes
+```
+
+Polly charges about $30 per million characters; the whole narration is about 3,000, so about 9 US cents. Each spoken line is kept in `build/video/voice/`, and only lines whose words change are sent again, so running it again usually costs nothing. Without AWS, `uv run python -m video.record --silent` makes the video without narration.
+
+What it shows and says is in `video/story.py`. After a change there, or to the site or its records, run it again; `tests/test_video.py` fails if a caption is too long, a figure is typed by hand, a line isn't spoken, or a scene can't be played. The tests need neither AWS nor money: a stand-in answers as Polly would ([Releasing it](release.md#12-step-6-the-video)).
+
 ### Trying another model
 
 Only the worker calls the language model, so the suite measures another model by pointing the worker at it, then running as usual. Step 9 of [Handling alert storms](scale.md#23-step-9-a-second-smaller-model-measured) did this with gpt-oss-20b. The Bedrock key's policy must allow the model first (decision 33).
