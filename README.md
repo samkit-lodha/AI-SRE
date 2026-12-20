@@ -4,7 +4,9 @@ An AI agent that answers Kubernetes alerts the way an on-call engineer would: it
 
 You can watch it work with nothing but a browser: the [replay site](https://samkit-lodha.github.io/AI-SRE/) plays back eight real incidents, step by step, and stops at each proposed fix to ask what you would do. It also opens from a copy of this repository, with no network: run `make replay`, or open `replay/index.html`.
 
-![A recorded incident in the replay site, stopped at the proposed fix: the fix as a person saw it, with buttons to approve or reject it](docs/images/replay-incident.png)
+**Or watch the video,** 3 minutes 51 seconds, narrated and captioned. It follows a bad release while an attacker writes orders for the agent into the app's logs, from the alert to the verified fix, then shows code refusing two confident, wrong fixes:
+
+https://github.com/user-attachments/assets/5275723f-8bcc-4050-b9e6-548fe016cc5f
 
 ## In two minutes
 
@@ -90,6 +92,8 @@ flowchart LR
 
 **With nothing but a browser:** open the [replay site](https://samkit-lodha.github.io/AI-SRE/). From a copy of this repository, open `replay/index.html` or run `make replay`: it needs no server, no network and no AWS.
 
+![A recorded incident in the replay site, stopped at the proposed fix: the fix as a person saw it, with buttons to approve or reject it](docs/images/replay-incident.png)
+
 **On a laptop:** a Mac with 16 GB of memory, the tools in [local setup](docs/local-setup.md), and an Amazon Bedrock API key in `.env` (never commit that file). Then:
 
 ```sh
@@ -135,7 +139,7 @@ The [architecture](docs/architecture.md) shows how the parts fit, and the [decis
 
 ## Status
 
-Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, is under way: steps 1 to 7 of 8 are done. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
+Done. Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, made it something to watch without running it: the replay site, the results page and the video. The `v1.0` release, on 21 December 2026, marks this version, with the full video attached. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
 
 ## All the documentation
 
@@ -149,7 +153,7 @@ Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, th
 - [Architecture](docs/architecture.md): the target design, and what is built, on AWS and on a laptop
 - [Decisions](docs/decisions.md): what was chosen, what was rejected and why
 - [Scope](docs/scope.md): what the project includes, what it leaves out, and the build phases
-- [Releasing it](docs/release.md): Phase 5's plan, from the release check to publishing, and each step's results
+- [Releasing it](docs/release.md): Phase 5's plan, from the release check to the `v1.0` release, and each step's results
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase
 
 ## Licence

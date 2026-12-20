@@ -97,6 +97,22 @@ def test_the_replay_site_has_one_address_everywhere():
     assert named <= {SITE_ADDRESS}
 
 
+# A video GitHub plays in a page: one uploaded to GitHub, its link alone on a line (docs/release.md, step 8).
+UPLOADED_VIDEO = re.compile(
+    r"^https://github\.com/user-attachments/assets/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.M
+)
+LENGTH = re.compile(r"(\d+) minutes? (\d+) seconds")
+
+
+def test_the_readme_plays_the_video_before_anything_else():
+    """The video, once, at the top of the README, said to be as long as the guide says it is."""
+    readme = (ROOT / "README.md").read_text()
+    top = readme.split("\n## ")[0]
+    assert len(UPLOADED_VIDEO.findall(readme)) == 1 and UPLOADED_VIDEO.search(top)
+    guide = (ROOT / "docs" / "guide.md").read_text().split("### The video", 1)[1]
+    assert LENGTH.search(top) and LENGTH.search(top).groups() == LENGTH.search(guide).groups()
+
+
 def test_the_licence_is_mit_and_said_so_where_it_applies():
     assert (ROOT / "LICENSE").read_text().startswith("MIT License\n\nCopyright (c) ")
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]

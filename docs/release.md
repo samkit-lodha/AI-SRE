@@ -1,6 +1,6 @@
 # Releasing it (Phase 5)
 
-> **Status:** started on 20 December 2026. Steps 1 to 7 are done: the release check, the incidents exported, the replay site, the benchmark write-up, the final docs pass, the video, and publishing. The replay site is online at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/). Step 8, the close-out with the `v1.0` release, is next.
+> **Status:** done on 21 December 2026. All eight steps are done: the release check, the incidents exported, the replay site, the benchmark write-up, the final docs pass, the video, publishing, and the close-out. The replay site is online at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/), the video plays at the top of the README, and the `v1.0` release holds the finished docs, with the full video attached.
 
 Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5 turns that work into something a stranger can understand in a few minutes, and try without an AWS account. The scope says when it is done:
 
@@ -23,6 +23,7 @@ This page is Phase 5's plan, and the record of each step as it is done, like [Ha
 11. [Step 5: the final docs pass](#11-step-5-the-final-docs-pass)
 12. [Step 6: the video](#12-step-6-the-video)
 13. [Step 7: publishing](#13-step-7-publishing)
+14. [Step 8: the close-out](#14-step-8-the-close-out)
 
 ---
 
@@ -124,13 +125,14 @@ Each decision is asked for at the step that needs it, not before.
 | A licence | Step 7 | MIT, Apache-2.0, or none | **Decided at step 7:** MIT, with the copyright line naming the GitHub account, `samkit-lodha`, already public in the repository's address |
 | Going public, and where the site lives | Step 7 | GitHub Pages, which on a free plan needs a public repository; or the files only, opened from a copy | **Done at step 7:** the repository was already public, and the site is on GitHub Pages ([section 13](#13-step-7-publishing)) |
 | Where the video lives | Step 7 | Attached to the GitHub release, or on a video site | **Decided at step 7:** attached to the `v1.0` release, to keep the repository small |
+| The video in the README | Step 8 | A picture that links to the release, or a smaller copy uploaded to GitHub, which plays in the page | **Done at step 8,** at the owner's request: an 8.9 MB copy plays at the top of the README ([section 14](#the-video-in-the-readme)) |
 | When to make the `v1.0` release | Step 7 | At step 7, as planned, or at the end of step 8 | **Decided at step 7:** at the end of step 8, so the tagged version holds the finished docs |
-| Narrowing the Bedrock key back to two models | Step 8 | Narrow it, or leave gpt-oss-20b allowed | Narrow it: the agent uses only two models. The key's account is changed only with the owner's OK |
+| Narrowing the Bedrock key back to two models | Step 8 | Narrow it, or leave gpt-oss-20b allowed | **Done at step 8,** on 21 December, with the owner's OK: the key can call only gpt-oss-120b and Titan embeddings ([section 14](#the-bedrock-key-narrowed)) |
 
 ## 5. What it costs
 
 - **AWS: about 10 US cents, once,** for the video's narration, spoken by Amazon Polly at step 6. No EKS session is needed: the replay, the write-up and the video all come from records that already exist.
-- **Model calls: nothing,** unless an incident is recorded again. A fresh full test run on the Mac costs about 3 cents.
+- **Model calls: about 0.003 cents,** for the check after the Bedrock key was narrowed at step 8: one short answer from gpt-oss-120b and one embedding. Nothing else, unless an incident is recorded again. A fresh full test run on the Mac costs about 3 cents.
 - **Hosting: nothing,** with GitHub Pages on a public repository.
 
 The Bedrock key in use expires on **16 January 2027**. Phase 5 doesn't need it, but anything after that does.
@@ -748,12 +750,12 @@ A test fails if a figure is typed into the story, or if a name has no fact behin
 
 ```sh
 aws login --profile ai-sre   # for the narration; lines already spoken are kept
-make video                   # about 4 minutes: the narration, then the story played in Chrome, then encoding
+make video                   # about 4 and a half minutes: the narration, the story played in Chrome, encoding, the README's copy
 ```
 
 It needs Chrome, and two development tools added at this step: Pillow, which draws the captions and cards, and `imageio-ffmpeg`, a copy of ffmpeg that writes MP4. Playwright's own video recording couldn't do either: its copy of ffmpeg writes only WebM, and it has no way to add captions or sound.
 
-The video is about 22 MB. It isn't kept in the repository, because `build/` is ignored by git. It goes with the `v1.0` release at the end of step 8, as the owner chose at step 7.
+The video is about 22 MB. It isn't kept in the repository, because `build/` is ignored by git. It is attached to the `v1.0` release, made at the end of step 8, as the owner chose at step 7. Since step 8, `make video` also makes a smaller copy, which plays at the top of the README ([section 14](#the-video-in-the-readme)).
 
 To change what the video says or shows, edit `video/story.py` and run `make video` again. The tests say if a caption is too long, a figure is typed, or a scene can't be played. Only the changed lines are sent to Polly.
 
@@ -777,7 +779,7 @@ The repository was already public on GitHub when step 7 began, so publishing it 
 | The replay site | [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/), published from the `replay/` folder on `main` |
 | The repository | [github.com/samkit-lodha/AI-SRE](https://github.com/samkit-lodha/AI-SRE) |
 | The licence | MIT, in `LICENSE` |
-| The video | Attached to the `v1.0` release, at step 8 |
+| The video | Attached to the `v1.0` release, at step 8, and a smaller copy at the top of the README |
 
 ### The licence
 
@@ -872,3 +874,127 @@ A new test checks that the address is the same on every page of a newcomer's way
 2. **"Beside this folder" is true only in a copy.** On GitHub Pages, the footer's directions led nowhere. It now links to the docs on GitHub, as above.
 3. **A site in a folder behaves differently from one at a domain's root.** GitHub Pages serves this one under `/AI-SRE/`, so an address starting with `/`, such as `/style.css`, would load from the domain's root and miss. The site uses only addresses relative to its page, and the new test plays it under `/AI-SRE/` to keep it that way.
 4. **GitHub Pages must be turned on by the owner,** on the website: the workflow can't turn it on with its own permissions. The list above has the setting.
+
+## 14. Step 8: the close-out
+
+Step 8 finished Phase 5. It recorded the site's first publication, put the video where a visitor sees it first, narrowed the Bedrock key back to the agent's two models, ran the final checks, and made the `v1.0` release.
+
+| What | Result |
+| --- | --- |
+| The site, published | Online since 20 December, once the owner had turned on GitHub Pages. Every incident plays there to its end |
+| The video in the README | A copy of 8.9 MB, uploaded to GitHub, plays at the top of the README, for anyone |
+| The Bedrock key | Narrowed to gpt-oss-120b and Titan embeddings, with the owner's OK. gpt-oss-20b is now refused |
+| The final checks | 897 tests pass, the linter is clean, all 119 diagrams parse, and nothing private is in the changes |
+| The release | `v1.0`, with release notes, and the full video attached |
+
+### The site, published
+
+Step 7 ended with `main` moved forward to the finished step, which ran the workflow for the first time. Section 13 said the first run would fail if GitHub Pages wasn't turned on yet, and it did:
+
+| When, on 20 December (UTC) | What happened |
+| --- | --- |
+| 12:26 | `main` reached step 7, and the workflow ran. It packed the site, then failed at its last step: "Failed to create deployment (status: 404) … Ensure GitHub Pages has been enabled" |
+| 18:40 | The owner turned on GitHub Pages (Settings, Pages, Source "GitHub Actions") and ran the workflow again. All its steps passed, in 12 seconds |
+
+Then the live site was checked as the tests check a copy: in Chrome, without a window, from the Mac.
+
+| Checked on the live site | Result |
+| --- | --- |
+| The list | 8 incidents, the same 8 that were exported |
+| Each incident played to its end | All 8: investigations 595, 598, 599, 601, 602, 603, 604 and 614 |
+| Problems in the browser's console | None |
+| What the pages asked for | 5 files, every one from the site's own address |
+| The files online, against `replay/` on `main` | 14 of 14 the same, byte for byte |
+| The footer's three links to the docs on GitHub | All three open |
+
+### The video in the README
+
+GitHub plays a video in a README only if the video was uploaded to GitHub. A link to a file in the repository, or on another site, shows only as a link. An upload has a size limit: 10 MB on GitHub's free plan. The video is 22 MB.
+
+So `make video` now also makes a smaller copy, from the finished video, for the README:
+
+```mermaid
+flowchart LR
+    full["ai-sre-replay.mp4<br/>1080p, 22 MB"] --> shrink["A smaller copy<br/>720p, encoded twice<br/>to fit the limit"]
+    shrink --> small["ai-sre-replay-small.mp4<br/>8.9 MB"]
+    small --> upload["Uploaded to GitHub<br/>by the owner"]
+    upload --> readme(["Plays at the top<br/>of the README"])
+    full --> release(["Attached to the<br/>v1.0 release"])
+```
+
+| | The full video | The README's copy |
+| --- | --- | --- |
+| Picture | 1920 × 1080 | 1280 × 720 |
+| Size | 22.4 MB | 8.9 MB |
+| Length | 3 minutes 51 seconds | The same |
+| Narration | 160 kilobits a second | 64 kilobits a second, plenty for one voice |
+| Where it is | Attached to the `v1.0` release | At the top of the README |
+
+**How it fits.** The copy aims for 90% of the limit, leaving the rest for the file's own overhead. The video lasts 231 seconds, so 90% of 10,000,000 bytes allows 311 kilobits a second in all: 64 for the narration, and 247 for the picture. It is encoded twice. The first pass finds the moments that need more detail, such as a page scrolling, and the second spends the bits there, so the file comes out at the planned size: 8,905,550 bytes, 89% of the limit. If a copy ever came out over the limit, the step would stop with an error rather than leave a file that GitHub would refuse.
+
+**How it looks.** Stills from the copy were compared with stills from the full video at the same moments and the same size. The page's text, the code and the captions read the same in both.
+
+**How it got into the README.** The owner dragged the copy into a new issue's comment box on GitHub, which uploads a file at once and shows its link. The issue itself was never posted. In the README, the link stands alone on a line, which is what GitHub turns into a player:
+
+```markdown
+**Or watch the video,** 3 minutes 51 seconds, narrated and captioned. …
+
+https://github.com/user-attachments/assets/5275723f-8bcc-4050-b9e6-548fe016cc5f
+```
+
+**How it was checked.** GitHub's own markdown renderer, given the README, made a video player from that line. The player's file address, which GitHub signs for five minutes at a time, served the video to a visitor who wasn't signed in, and it was the same 8,905,550 bytes as the copy on the Mac.
+
+### The Bedrock key, narrowed
+
+Since Phase 4's step 9, the key could call a third model, gpt-oss-20b, for a trial the agent didn't keep (decision 44). With the owner's OK, it went:
+
+| The key may call | Before | Since 21 December |
+| --- | --- | --- |
+| gpt-oss-120b, the agent's model | Yes | Yes |
+| Titan Text Embeddings V2, for memory | Yes | Yes |
+| gpt-oss-20b | Yes | **No** |
+| Any other model, or any other action | No | No |
+
+1. **The policy file** lost its gpt-oss-20b line: `deploy/aws/bedrock-key-policy.json`. IAM Access Analyzer checked the new policy and found nothing.
+2. **The policy in use was read first,** on the key's IAM user in the old account. It matched the file as it had been, and it was the user's only policy.
+3. **`aws iam put-user-policy` replaced it.** Read back, it matched the new file.
+4. **The key itself was tried,** from `.env`, never shown:
+
+```text
+gpt-oss-120b: ['Ready'] (end_turn, 74 tokens in, 28 out, 1.8 s)
+Titan Text Embeddings V2: 1024 numbers for 6 tokens
+gpt-oss-20b, no longer allowed: AccessDeniedException: User: arn:aws:iam::<account A>:user/<key user>
+is not authorized to perform: bedrock:InvokeModel on resource: ...foundation-model/openai.gpt-oss-20b-1:0
+```
+
+The change took effect at once: gpt-oss-20b was refused at the first try. The check cost about 0.003 cents. To try another model again, as step 9 of Phase 4 did, add its line back and apply the policy the same way ([Local setup](local-setup.md#trying-another-model)).
+
+### The v1.0 release
+
+The release marks the version the docs describe, so that a link to it always shows the project as it was finished. It holds:
+
+- **The tag `v1.0`,** on the commit that finished step 8, on `main`.
+- **Release notes:** what the project is, the headline results, where to start, and what is attached.
+- **The full video,** `ai-sre-replay.mp4`, 1080p, 22 MB, with its captions as `ai-sre-replay.srt`, for players that show captions of their own.
+
+The tag is made on the Mac and pushed to GitHub. The release itself is made on GitHub's website (Releases, then Draft a new release), because GitHub's command-line tool isn't installed here: the owner picks the tag, pastes the notes and attaches the two files.
+
+### How it was tested
+
+- **The tests,** 5 new:
+  - the README's copy comes out under the limit, at 720p, with its narration;
+  - a limit too small for the video is refused before anything is encoded;
+  - a copy that comes out over the limit is refused;
+  - the copy is made for the free plan's limit, 10,000,000 bytes;
+  - the README plays the video once, before its first section, and says it lasts as long as the guided tour says.
+- **The planted mistakes.** 9, one at a time: in the copy, aiming over the limit, keeping 1080p, dropping the narration, using the paid plan's limit, and no size check after encoding; in the README, the video left out, moved down the page, its length typed wrong, and its link inside a sentence, where GitHub shows only a link. All 9 were caught. The missing size check was caught only once a test made the copy come out too big on purpose: at 90% of the limit, the check never fires on its own.
+- **The whole video made again,** without narration and into a scratch folder, so the real one was left alone: it played the story in Chrome, encoded 846 pictures and made the README's copy, 8.9 MB, in 236 seconds in all.
+- **The site, the README's video and the key,** checked live, as above.
+- **Everything else:** the whole test suite, 897 tests, passes in about a minute; the linter is clean; all 119 diagrams in the docs parse; and the step 1 scan finds nothing private in the changes.
+
+### Findings
+
+1. **The order of the last two steps mattered.** `main` reached step 7 before GitHub Pages was turned on, so the first run failed and had to be run again. The workflow can't turn Pages on by itself, as section 13 said. Turning it on first would have saved a run.
+2. **GitHub plays only videos uploaded to it,** and on the free plan, only up to 10 MB. Hence the README's copy, and a test that keeps it under the limit.
+3. **An upload in an issue that was never posted is only half public.** The README's player works for anyone, but the bare link asks for a GitHub sign-in. That doesn't matter for the README. The full video is on the release either way.
+4. **A check that never fires can't be tested by waiting for it.** The size check after encoding passed every test, and passed with the check removed too, because a copy aimed at 90% never goes over. A test now aims past the limit on purpose.

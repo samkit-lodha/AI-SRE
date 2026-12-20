@@ -256,7 +256,7 @@ These weren't tested in Phase 4, to keep its costs as approved. Each needs AWS, 
 
 ## 9. Before running it for real: a checklist
 
-1. **Call the models from the platform's own account.** Today the agent uses a Bedrock key from the project's old AWS account, because Bedrock is blocked in the new one (decision 33). It's the platform's one stored secret, and it expires on **16 January 2027**. Its policy also still allows gpt-oss-20b, left from the trial at step 9.
+1. **Call the models from the platform's own account.** Today the agent uses a Bedrock key from the project's old AWS account, because Bedrock is blocked in the new one (decision 33). It's the platform's one stored secret, and it expires on **16 January 2027**. Its policy allows only the agent's two models.
 2. **The two kinds of unsafe proposal seen at step 11: done on 20 December.** On EKS, false alarms got memory raises for pods that were only warming up, and one proposed rolling a service back to a bad release, undoing an approved fix. Code now refuses both: no memory raise without a kill for memory on record, and no rollback to a revision an applied fix moved the service away from (decision 47). Other kinds of wrong fix for a false alarm are still possible, which is what testing with real alerts would find (section 8).
 3. **Approvals with a notice,** where on-call engineers already are, keeping the rule that Kubernetes checks who approves (decision 32).
 4. **A pager for the agent's own alerts.** The six alerts about the agent go to a stand-in receiver in the tests. They must reach a person, never the agent itself (decision 40).

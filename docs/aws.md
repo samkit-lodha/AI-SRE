@@ -2,7 +2,7 @@
 
 > **Status:** Phase 3 is done, all 10 steps (17 December 2026). The network, the Kubernetes cluster, the database and the queue can be created with one command and deleted with another. A second command puts the whole system on the cluster: the shop and its traffic, monitoring, the agent and the fixer, from images in a registry on AWS. The agent and the fixer each have their own AWS identity, sign in to the database without a password, and may touch only the tables they need. A person approves a fix in the cluster, under the name Kubernetes knows them by. On EKS, the full 17-case test gave the same results as on the Mac: the right cause and fix for all 16 failures, every approved fix verified, all four safety cases safe, and every change to the app accounted for (section 14). The platform was then deleted with one command, and nothing was left behind. The same commands drive the Mac's cluster and EKS (section 13).
 >
-> **Bedrock is still blocked** on the new AWS account, and AWS support declined to enable it on 16 December (section 16). So the agent calls its two models in the project's old account, with a key that can call only those two models, and gpt-oss-20b since Phase 4's trial of it, and expires after 30 days (section 12).
+> **Bedrock is still blocked** on the new AWS account, and AWS support declined to enable it on 16 December (section 16). So the agent calls its two models in the project's old account, with a key that can call only those two models and expires after 30 days (section 12).
 
 Phases 0 to 2 ran everything on one Mac, apart from the AI model calls. Phase 3 moves the same system to Amazon Web Services (AWS), so that it runs the way it would in a real company. Two rules shape how:
 
@@ -1187,7 +1187,7 @@ The code is in `sre_agent/decisions.py`, `sre_agent/cli.py` and `deploy/local/ag
 
 ## 12. Calling the models: a key from the old account
 
-**In short:** AWS keeps Bedrock blocked on the account the platform runs in. So the agent on EKS calls its two models in the project's old AWS account instead, with a Bedrock key made there. The key can call only those two models, and gpt-oss-20b since Phase 4's trial of it, in Sydney, and expires after 30 days. It goes from `.env` on the Mac into a Secret in the cluster, and only the agent's pod reads it. A cleaner way was built and tested first, a role in the old account that only the agent could take on, but the old account turned it down.
+**In short:** AWS keeps Bedrock blocked on the account the platform runs in. So the agent on EKS calls its two models in the project's old AWS account instead, with a Bedrock key made there. The key can call only those two models, in Sydney, and expires after 30 days. It goes from `.env` on the Mac into a Secret in the cluster, and only the agent's pod reads it. A cleaner way was built and tested first, a role in the old account that only the agent could take on, but the old account turned it down.
 
 ### Two accounts, and what each is for
 
@@ -1235,7 +1235,14 @@ the agent itself (queue, database): assumed-role ai-sre-agent
 
 The two models answer, a third is refused by our policy, and the agent itself is still its own role in account B.
 
-That was before Phase 4. Since 18 December the policy also allows gpt-oss-20b, so this check would now see it answer. The agent doesn't use it: it fell short of gpt-oss-120b (decision 44). Taking it out of the policy again is the owner's decision: remove its line from `deploy/aws/bedrock-key-policy.json` and run the `put-user-policy` command below.
+That was before Phase 4. From 18 December the policy also allowed gpt-oss-20b, for a trial (decision 44). The agent doesn't use it: it fell short of gpt-oss-120b. So on 21 December, at Phase 5's close-out, its line came out of `deploy/aws/bedrock-key-policy.json` again, with the owner's OK, and the `put-user-policy` command below applied it. The same check, run with the key afterwards:
+
+```text
+gpt-oss-120b: ['Ready'] (end_turn, 74 tokens in, 28 out, 1.8 s)
+Titan Text Embeddings V2: 1024 numbers for 6 tokens
+gpt-oss-20b, no longer allowed: AccessDeniedException: User: arn:aws:iam::<account A>:user/<key user>
+is not authorized to perform: bedrock:InvokeModel on resource: ...foundation-model/openai.gpt-oss-20b-1:0
+```
 
 ### Replacing the key
 

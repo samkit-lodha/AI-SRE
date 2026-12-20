@@ -262,6 +262,51 @@ def test_the_video_carries_its_narration(tmp_path):
     assert abs(float(found["seconds"]) - 2.0) < 0.1
 
 
+@pytest.fixture
+def busy(tmp_path):
+    """Four seconds of moving picture and a tone, at the video's size: harder to shrink than the site."""
+    import subprocess
+
+    import imageio_ffmpeg
+
+    path = tmp_path / "busy.mp4"
+    subprocess.run(
+        [
+            *(imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi"),
+            *("-i", f"testsrc2=size={WIDTH}x{HEIGHT}:rate={FPS}:duration=4", "-f", "lavfi"),
+            *("-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-crf", "18"),
+            *("-c:a", "aac", str(path)),
+        ],
+        check=True,
+    )
+    return path
+
+
+def test_the_readme_s_copy_fits_the_limit_and_keeps_its_sound(busy, tmp_path):
+    small = tmp_path / "small.mp4"
+    record.shrink(busy, small, limit=200_000)
+    found = record.probe(small)
+    assert small.stat().st_size <= 200_000 < busy.stat().st_size
+    assert (found["codec"], found["size"], found["audio"]) == ("h264", "1280x720", "aac")
+    assert abs(float(found["seconds"]) - 4.0) < 0.1
+
+
+def test_a_limit_too_small_for_the_video_is_refused(busy, tmp_path):
+    with pytest.raises(ValueError, match="too little"):
+        record.shrink(busy, tmp_path / "small.mp4", limit=20_000)
+    assert not (tmp_path / "small.mp4").exists()
+
+
+def test_a_copy_that_comes_out_over_the_limit_is_refused(busy, tmp_path, monkeypatch):
+    monkeypatch.setattr(record, "FILL", 1.5)  # aim past the limit, as a bad guess at the overhead would
+    with pytest.raises(RuntimeError, match="over"):
+        record.shrink(busy, tmp_path / "small.mp4", limit=200_000)
+
+
+def test_the_readme_s_copy_is_made_for_github_s_free_plan():
+    assert record.SMALL == 10_000_000 and record.FILL < 1
+
+
 # In a browser.
 
 

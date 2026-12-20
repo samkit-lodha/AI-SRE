@@ -629,6 +629,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Date:** 2026-12-17
 - **Superseded in part by decision 39:** only the workers' pods get the key's Secret, not the agent's always-on pod.
 - **Status, 2026-12-18:** for Phase 4's step 9, the key's policy (`deploy/aws/bedrock-key-policy.json`) also allows gpt-oss-20b in Sydney, applied with the owner's agreement after IAM Access Analyzer found nothing. The measurement it allowed is decision 44.
+- **Status, 2026-12-21:** narrowed back at Phase 5's close-out, with the owner's OK: the policy again allows only gpt-oss-120b and Titan Text Embeddings V2. IAM Access Analyzer found nothing. Afterwards, with the key, both models answered and gpt-oss-20b was refused ([Releasing it](release.md#the-bedrock-key-narrowed), section 14).
 - **Supersedes in part:** decision 28, which kept Bedrock keys off EKS, and decision 25, whose key in the new account can't call anything while Bedrock is blocked there.
 - **Context:** AWS keeps Bedrock blocked on the new account (B), and support declined to unblock it (decision 23). The old account (A) can call models, but its earlier key was deleted on 17 December. Step 8 needs the agent on EKS to reach a model.
 - **Chosen:**

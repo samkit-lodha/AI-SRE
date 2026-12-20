@@ -2292,7 +2292,7 @@ flowchart LR
 ```
 
 Three things had to change first:
-1. **The Bedrock key's rights.** The key, made in the old account (decision 33), could call only gpt-oss-120b and Titan. Its policy, `deploy/aws/bedrock-key-policy.json`, now lists gpt-oss-20b in Sydney too. The new policy passed IAM Access Analyzer with no findings and was applied to the key's IAM user on 18 December, with the owner's agreement. One test call afterwards answered "ok" for $0.000015.
+1. **The Bedrock key's rights.** The key, made in the old account (decision 33), could call only gpt-oss-120b and Titan. Its policy, `deploy/aws/bedrock-key-policy.json`, now lists gpt-oss-20b in Sydney too. The new policy passed IAM Access Analyzer with no findings and was applied to the key's IAM user on 18 December, with the owner's agreement. One test call afterwards answered "ok" for $0.000015. (The policy was narrowed back to the two models on 21 December, at Phase 5's close-out.)
 2. **Prices that follow the model.** Costs were worked out at the prices in the settings, which named the large model's. Run as they were, the suite's report would have priced 20b's tokens at 120b's rates, and even said the large model was used, as it read the model from the Mac's settings, not from the worker.
 
    **Now:**

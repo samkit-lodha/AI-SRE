@@ -30,7 +30,7 @@ Investigations send the sample app's logs, metrics and deployment details to Bed
 **Making the key** (about 5 minutes, signed in to the old account):
 
 1. In the AWS console, in Sydney, open **Amazon Bedrock → API keys → Long-term API keys → Generate long-term API keys**. Choose **30 days**, generate it, and copy it into `.env` after `AWS_BEARER_TOKEN_BEDROCK=`. AWS shows it only once.
-2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's models, in Sydney: gpt-oss-120b and Titan Text Embeddings V2, and gpt-oss-20b, kept since the trial at Phase 4's step 9 (decision 44). Remove that line from the policy file first if you don't want it:
+2. **Narrow what it can do.** AWS creates an IAM user for the key, named `MantleApiKey-…`, and gives it `AmazonBedrockLimitedAccess`. Despite its name, that policy also allows costly actions such as buying reserved model capacity. Swap it for a policy that allows only the agent's two models, in Sydney: gpt-oss-120b and Titan Text Embeddings V2:
 
    ```sh
    user=MantleApiKey-xxxxxxxx   # the key's IAM user: the newest in `aws iam list-users --profile ai-sre-old`
@@ -300,7 +300,7 @@ The video of the replay site is recorded from it by a script, with no cluster ru
 
 ```sh
 aws login --profile ai-sre   # for the narration
-make video                   # build/video/ai-sre-replay.mp4, its captions as .srt, and a poster; about 4 minutes
+make video                   # build/video/ai-sre-replay.mp4, its captions as .srt, a poster and the README's copy; about 4 and a half minutes
 ```
 
 Polly charges about $30 per million characters; the whole narration is about 3,000, so about 9 US cents. Each spoken line is kept in `build/video/voice/`, and only lines whose words change are sent again, so running it again usually costs nothing. Without AWS, `uv run python -m video.record --silent` makes the video without narration.
@@ -309,7 +309,7 @@ What it shows and says is in `video/story.py`. After a change there, or to the s
 
 ### Trying another model
 
-Only the worker calls the language model, so the suite measures another model by pointing the worker at it, then running as usual. Step 9 of [Handling alert storms](scale.md#23-step-9-a-second-smaller-model-measured) did this with gpt-oss-20b. The Bedrock key's policy must allow the model first (decision 33).
+Only the worker calls the language model, so the suite measures another model by pointing the worker at it, then running as usual. Step 9 of [Handling alert storms](scale.md#23-step-9-a-second-smaller-model-measured) did this with gpt-oss-20b. The Bedrock key's policy must allow the model first (decision 33): it allows only the agent's two models, so add the model's line to `deploy/aws/bedrock-key-policy.json` and apply it as in [Connect to Amazon Bedrock](#connect-to-amazon-bedrock) above.
 
 ```sh
 kubectl --context kind-ai-sre -n sre set env deployment/sre-worker SRE_MODEL_ID=openai.gpt-oss-20b-1:0

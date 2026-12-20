@@ -2,6 +2,36 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-21: Phase 5, step 8: the close-out
+
+Phase 5 is done, and with it the project's six phases. The replay site's first publication was checked online, the video now plays at the top of the README, the Bedrock key can call only the agent's two models again, and the `v1.0` release marks this version, with the full video attached ([Releasing it](release.md#14-step-8-the-close-out)).
+
+**What changed**
+
+- **The site, published:** the workflow's first run, when step 7 reached `main` on 20 December, failed at its last step, because GitHub Pages wasn't turned on yet. The owner turned it on and ran it again: it passed in 12 seconds. Online, all 8 incidents play to their end in Chrome, with no console problems, nothing asked for from anywhere else, and the 14 files the same as `replay/` on `main`, byte for byte.
+- **`video/record.py`:** `make video` also writes `ai-sre-replay-small.mp4`, a 720p copy under 10 MB, the most GitHub's free plan takes for an uploaded video. It is encoded twice, at the bitrate that fills 90% of the limit: 8.9 MB for the 3 minutes 51 seconds.
+- **`README.md`:** the owner uploaded the copy to GitHub, and its link, alone on a line, plays the video at the top of the README. The screenshot that was there moved down to "Try it".
+- **`deploy/aws/bedrock-key-policy.json`:** gpt-oss-20b is out again, with the owner's OK. IAM Access Analyzer found nothing, and the policy on the key's IAM user in the old account was replaced. With the key, gpt-oss-120b and Titan embeddings answered, and gpt-oss-20b was refused, for about 0.003 cents.
+- **The docs:** Phase 5 marked done in the scope, the README, the guided tour and the release plan; every line that said the key could call gpt-oss-20b now says it can't; section 14 of `docs/release.md` has the step.
+
+**Found along the way**
+
+- Pushing `main` before turning on GitHub Pages cost a failed run. The workflow can't turn Pages on itself.
+- GitHub plays a video in a README only if it was uploaded to GitHub, and on the free plan only up to 10 MB. The video is 22 MB.
+- An upload in an issue that was never posted plays in the README for anyone, but its bare link asks for a sign-in.
+- A planted mistake, removing the size check after encoding, passed at first: aimed at 90% of the limit, the copy never goes over. A test now aims past the limit on purpose.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 897 pass. 5 are new: the README's copy of the video under the limit, at 720p, with its narration; a limit too small refused; a copy over the limit refused; the free plan's limit; and the video at the top of the README |
+| Planted mistakes | 9, in the copy and the README, one at a time: all caught, one only after a new test |
+| The site online | All 8 incidents play to their end in Chrome; the 14 files the same as `replay/` on `main` |
+| The README's video | Plays for a visitor who isn't signed in: the same 8,905,550 bytes as the copy on the Mac |
+| The key | gpt-oss-120b and Titan embeddings answer; gpt-oss-20b is refused |
+| The video made again | Without narration, into a scratch folder: 236 s, with the README's copy |
+
 ## 2026-12-20: Phase 5, step 7: publishing
 
 The repository was already public, so publishing came to a licence, the replay site on GitHub Pages, and the docs pointing to it. The site's address is [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/). The owner chose to make the `v1.0` release at the end of step 8, so the tagged version holds the finished docs, with the video attached ([Releasing it](release.md#13-step-7-publishing)).

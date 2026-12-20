@@ -5,7 +5,8 @@ recording knows how long to wait for each. Then Chrome opens the site from its f
 video/story.py, as a visitor would, with clicks and the mouse wheel. Chrome's own screencast sends a picture
 of the page whenever it changes. The pictures are laid out at 30 frames a second, with a caption band under
 the page and cards between the scenes, and encoded as an MP4 with the narration, and a captions file beside
-it. With --silent, there is no narration, and no need for AWS.
+it. Last, a smaller copy is made for the README, under the 10 MB GitHub takes for a video uploaded on its free
+plan. With --silent, there is no narration, and no need for AWS.
 
 Nothing is added to the page: no script runs in it and no style is put in it, because the page's content
 security policy would refuse either, as it should (docs/release.md, step 3's findings). The recording is
@@ -16,6 +17,7 @@ import base64
 import bisect
 import functools
 import io
+import os
 import re
 import subprocess
 import sys
@@ -540,6 +542,40 @@ def probe(path: Path) -> dict[str, str]:
     }
 
 
+SMALL = 10_000_000  # bytes: the largest video GitHub takes as an upload on its free plan, for the README
+SMALL_WIDTH, SMALL_HEIGHT = 1280, 720
+SMALL_SOUND = 64  # kilobits a second for the narration: plenty for one voice
+FILL = 0.9  # of the limit the copy aims for, so the file's own overhead can't take it over
+
+
+def shrink(path: Path, small: Path, limit: int = SMALL) -> None:
+    """Write a smaller copy of the video, under `limit` bytes, for the README: 720p, at the one bitrate
+    that fills most of the limit. Two passes, so the size comes out as planned."""
+    import tempfile
+
+    import imageio_ffmpeg
+
+    found = probe(path)
+    sound = SMALL_SOUND if found["audio"] != "none" else 0
+    picture = int(limit * FILL * 8 / float(found["seconds"]) / 1000) - sound  # kilobits a second
+    if picture < 50:
+        raise ValueError(f"{limit} bytes is too little for {found['seconds']} s of video")
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    with tempfile.TemporaryDirectory() as work:
+        common = [
+            *("-y", "-loglevel", "error", "-i", str(path)),
+            *("-vf", f"scale={SMALL_WIDTH}:{SMALL_HEIGHT}:flags=lanczos", "-pix_fmt", "yuv420p"),
+            *("-c:v", "libx264", "-preset", "slow", "-b:v", f"{picture}k"),
+            *("-passlogfile", str(Path(work) / "pass")),
+        ]
+        sound_out = ("-c:a", "aac", "-b:a", f"{sound}k", "-ac", "1") if sound else ("-an",)
+        subprocess.run([ffmpeg, *common, "-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
+        last = [ffmpeg, *common, "-pass", "2", *sound_out, "-movflags", "+faststart", str(small)]
+        subprocess.run(last, check=True)
+    if small.stat().st_size > limit:
+        raise RuntimeError(f"{small.name} came out at {small.stat().st_size:,} bytes, over {limit:,}")
+
+
 def main(argv: list[str] | None = None) -> int:
     from botocore.exceptions import BotoCoreError, ClientError
 
@@ -579,12 +615,16 @@ def main(argv: list[str] | None = None) -> int:
         sound.unlink()
     (args.out / f"{NAME}.srt").write_text(srt(entries))
     card("title").save(args.out / f"{NAME}-poster.png")
+    print(f"Making a copy under {SMALL / 1_000_000:.0f} MB for the README...", flush=True)
+    small = args.out / f"{NAME}-small.mp4"
+    shrink(video, small)
     found = probe(video)
     minutes, seconds = divmod(round(float(found["seconds"])), 60)
     print(
         f"Wrote {video}: {minutes} min {seconds} s, {found['size']}, {found['codec']}, "
         f"{'narrated, ' + found['audio'] if spoken else 'no narration'}, {len(entries)} captions; "
-        f"the captions also in {NAME}.srt, and a poster in {NAME}-poster.png."
+        f"the captions also in {NAME}.srt, a poster in {NAME}-poster.png, and the README's copy in "
+        f"{small.name}, {small.stat().st_size / 1_000_000:.1f} MB."
     )
     return 0
 

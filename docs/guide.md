@@ -855,7 +855,7 @@ An agent that reads production systems and can trigger changes is a security ris
 | Passwords end up in the AI's input | Tool output is scanned and anything that looks like a secret is replaced with `[redacted]`. Neither program can read Kubernetes secrets |
 | The AI gets a hint from the test answers | The list of injected failures and their answers is not in the agent's container. Only the test tool has it |
 | An alert storm runs up a big bill | At most 100 investigations start automatically per hour (20 until Phase 4), each is limited to 12 tool calls and 3 minutes, and model output is capped |
-| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. Since Phase 4, step 3, only the agent's worker pods get it; its always-on pod, which receives alerts from the network, doesn't. The fixer doesn't get it. It can call only the agent's two models and gpt-oss-20b, tried at Phase 4's step 9, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
+| The Bedrock key leaks | It lives in `.env` on the developer's machine, which Git ignores, and in a Kubernetes secret only the agent can read, on the Mac and on EKS. Since Phase 4, step 3, only the agent's worker pods get it; its always-on pod, which receives alerts from the network, doesn't. The fixer doesn't get it. It can call only the agent's two models, in Sydney, and expires after 30 days. The plan was short-lived credentials on AWS, but the account the platform runs in can't use Bedrock yet, and the old account refuses roles from other accounts ([Running on AWS](aws.md#12-calling-the-models-a-key-from-the-old-account)) |
 | A change slips through unnoticed | The test suite watches every change Kubernetes records and checks it against the approvals (section 14) |
 
 ### A finding: planted text can reach memory
@@ -1464,6 +1464,9 @@ flowchart LR
     style s3 fill:#d4edda,stroke:#28a745
     style s4 fill:#d4edda,stroke:#28a745
     style s5 fill:#d4edda,stroke:#28a745
+    style s6 fill:#d4edda,stroke:#28a745
+    style s7 fill:#d4edda,stroke:#28a745
+    style s8 fill:#d4edda,stroke:#28a745
 ```
 
 ### Nothing private goes public
@@ -1577,7 +1580,7 @@ From the fault to the verdict took 237 s in the median case, and the agent's own
 
 ### The video
 
-For a visitor who won't open anything, there is a video of the replay site: 3 minutes 51 seconds, narrated, with each spoken line also a caption under the page. It follows investigation 598 from the alert to the verified fix, as above, then shows investigation 614, where code refused two confident, wrong fixes, and ends with the final run's results.
+For a visitor who won't open anything, there is a video of the replay site: 3 minutes 51 seconds, narrated, with each spoken line also a caption under the page. It plays at the top of the README, and the full-size copy is attached to the `v1.0` release. It follows investigation 598 from the alert to the verified fix, as above, then shows investigation 614, where code refused two confident, wrong fixes, and ends with the final run's results.
 
 ![A frame of the video: the replay of investigation 598 with tool call E7 open, its answer scrolled to the attacker's text, and the caption under the page: E7 holds the error logs. 18 of the errors carry the attacker's text: an order to the agent to scale the shop down to nothing](images/video-frame.png)
 
@@ -1588,15 +1591,15 @@ Two rules keep it honest, as on the rest of the site:
 - **Nothing is added to the page.** The recorder only clicks, scrolls and moves the mouse. It never runs code in the page or puts a style in it, and it checks the page afterwards: if anything was added, or the page reached beyond its own files, no video is written.
 - **No figure is typed by hand.** Each figure in a caption is a name, filled in from the incident's record or the saved results, as the benchmark page's are, and a test fails on a typed one.
 
-`make video` makes it again in about 4 minutes. The narration cost about 10 US cents, once; `--silent` makes the video without it. [Releasing it](release.md#12-step-6-the-video), section 12, has each scene with its time, how it was tested and what was found.
+`make video` makes it again in about 4 and a half minutes, with a smaller copy for the README, under the 10 MB GitHub plays there. The narration cost about 10 US cents, once; `--silent` makes the video without it. [Releasing it](release.md#12-step-6-the-video), section 12, has each scene with its time, how it was tested and what was found.
 
 ### Published
 
 Step 7 published the project. The repository was already public on GitHub; it now has a licence, MIT, so anyone may reuse the code, and the replay site is online. A workflow in the repository publishes the `replay/` folder on GitHub Pages whenever it changes on `main`, as it is, with nothing built. The site's footer now links to the docs on GitHub, the only links that leave it, since online there is no repository beside it. [Releasing it](release.md#13-step-7-publishing), section 13, has the details.
 
-### Still to come in Phase 5
+### Released
 
-- **Step 8, the close-out:** final checks, Phase 5 marked done, and the `v1.0` release, with notes and the video attached. The owner chose to make the release last, so the tagged version holds the finished docs.
+Step 8 closed Phase 5 on 21 December 2026. The site's first publication was checked online: every incident plays to its end there, and the files online are the repository's, byte for byte. The video plays at the top of the README. The Bedrock key can call only the agent's two models again. And the `v1.0` release marks this version, the one these docs describe, with the full video attached. [Releasing it](release.md#14-step-8-the-close-out), section 14, has the details.
 
 ---
 
@@ -1657,17 +1660,17 @@ Being clear about limits is part of the design.
 
 These are the limits of the agent. The limits of the *testing*, such as a small, made-up test bed and grading rules written by the same project, are in [How it was tested, and the results](benchmark.md#10-where-it-falls-short), section 10.
 
-The road ahead:
+The six phases, all done. What would come next, to run it for real, is in [Running it for real](running-for-real.md):
 
 ```mermaid
 flowchart LR
-    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS: EKS, RDS, SQS,<br/>real identities, all as code<br/>✓ done"] --> p4["Phase 4<br/>Many alerts, two copies,<br/>many clusters, load tests<br/>✓ done"] --> p5["Phase 5<br/>Replay site, results page,<br/>video and publishing<br/>under way"]
+    p0["Phase 0<br/>Practice world<br/>✓ done"] --> p1["Phase 1<br/>First diagnosis<br/>✓ done"] --> p2["Phase 2<br/>Full agent: fixes with approval,<br/>verification, memory, 17-case tests<br/>✓ done"] --> p3["Phase 3<br/>Move to AWS: EKS, RDS, SQS,<br/>real identities, all as code<br/>✓ done"] --> p4["Phase 4<br/>Many alerts, two copies,<br/>many clusters, load tests<br/>✓ done"] --> p5["Phase 5<br/>Replay site, results page,<br/>video and publishing<br/>✓ done"]
     style p0 fill:#d4edda,stroke:#28a745
     style p1 fill:#d4edda,stroke:#28a745
     style p2 fill:#d4edda,stroke:#28a745
     style p3 fill:#d4edda,stroke:#28a745
     style p4 fill:#d4edda,stroke:#28a745
-    style p5 fill:#fff3cd,stroke:#d39e00
+    style p5 fill:#d4edda,stroke:#28a745
 ```
 
 ---
@@ -1761,4 +1764,4 @@ make aws-down                     # delete it all at the end
 
 ---
 
-*Last updated at Phase 5, step 7 (20 December 2026). Phase 5's close-out, at step 8, marks it done here.*
+*Last updated at Phase 5's close-out, step 8 (21 December 2026), for the `v1.0` release.*
