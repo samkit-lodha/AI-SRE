@@ -216,9 +216,30 @@ def test_sre_export_writes_each_file_and_says_what_it_is(connection, settings, t
     investigation, _ = investigated(connection)
     cli.export_records(connection, [investigation], tmp_path, settings)
     assert (tmp_path / f"{investigation}.json").exists()
-    assert "HighErrorRate on shop, awaiting_approval" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert (
+        "HighErrorRate on shop, awaiting_approval" in out
+        and "index.js: the replay site's copy of the 1 record in" in out
+    )
+    assert [item["investigation"] for item in export.bundled(tmp_path / "index.js")] == [investigation]
     with pytest.raises(SystemExit, match="There is no investigation 999999"):
-        cli.export_records(connection, [999999], tmp_path, settings)
+        cli.export_records(connection, [investigation, 999999], tmp_path / "none", settings)
+    assert not (tmp_path / "none").exists()  # nothing is written if one of them doesn't exist
+
+
+def test_the_replay_site_s_copy_lists_every_record_in_the_folder_by_number(record, tmp_path):
+    for number in (5, 30, 12):
+        export.write(record | {"investigation": number}, tmp_path)
+    path = export.bundle(tmp_path)
+    assert path == tmp_path / "index.js"
+    assert [item["investigation"] for item in export.bundled(path)] == [5, 12, 30]
+    assert (
+        path.read_text().startswith("// Written by `sre export`")
+        and "window.REPLAY_INCIDENTS = [" in path.read_text()
+    )
+    (tmp_path / "other.js").write_text("window.X = [];\n")
+    with pytest.raises(ValueError, match="wasn't written by `sre export`"):
+        export.bundled(tmp_path / "other.js")
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,32 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 3: the replay site
+
+`replay/` plays an exported incident back in a browser, step by step: the alerts, code's first checks with every answer, the past incidents shown, the quotes code removed and the fixes it refused, the diagnosis with each quote linked to its call, the proposal as `sre pending` shows it, then a stop for the visitor to approve or reject, the real decision, the fixer, the verifier's checks, and what was remembered. It opens from its files with `make replay`: no server, no network ([Releasing it](release.md#9-step-3-the-replay-site)).
+
+**What changed**
+
+- **`replay/`:** `index.html`, `app.js`, `style.css`, and `notes.js`, the hand-written titles and notes for the eight incidents. About 200 KB with the records.
+- **`sre_agent/export.py`, `sre_agent/cli.py`:** `sre export` also writes `index.js` in its folder, every record in it as one script, because a page opened from files can't read other files. It writes nothing if one investigation doesn't exist.
+- **Safety:** every text from a record goes in as text, never HTML, and the page's content security policy allows only its own files.
+- **`pyproject.toml`:** Playwright, a development dependency, drives the installed Chrome for the tests, and will record step 6's video.
+- **Corrected:** step 2's finding 6. When code removes a quote and enough real ones are left, the model isn't asked again.
+
+**Found along the way**
+
+- Quoted JSON with no spaces made the page 640 pixels wide on a 390-pixel phone. Long text now breaks anywhere.
+- The first proposal step left out the cause that `sre pending` shows. It now has the same fields, in the same order.
+- In WebKit, Playwright's screenshots add a stylesheet, and the page's policy refuses it, as it should. Step 6's video must not add anything to the page.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 757 pass: 21 new in `tests/test_replay.py`, and 1 more in `tests/test_export.py`. In Chrome, from files: every incident plays to its end with no error and no outside request; each quote opens its call, marked; the replay waits for the visitor's answer and compares it; HTML put in 11 fields of a record is shown as text and never runs; a phone's width holds |
+| Planted mistakes | 16, in the site and the export, one at a time; each made a test fail. Two were written to get past the file checks. The first run missed three, and a test was added for each |
+| WebKit, Safari's engine | All eight played to the end, with no error and no outside request. Once, by hand |
+
 ## 2026-12-20: Phase 5, step 2: the incidents exported
 
 A new command, `sre export`, writes one investigation's whole record to a JSON file: the alerts, every tool call and its answer, the past incidents the agent was shown, the diagnosis, the proposal, the decision, the fixer's change, the verifier's checks, and what was remembered. The eight incidents the owner chose are exported to `replay/incidents/` for step 3's replay site ([Releasing it](release.md#8-step-2-the-incidents-exported)).

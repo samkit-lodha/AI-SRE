@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only this site's own files may load: no network, no inline code, nothing a record's text could add.
+     file: is for opening the site straight from a copy of the repository. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Incident replays of the AI SRE Platform: an AI agent investigating Kubernetes incidents, played back from its records.">
+<title>Incident replays: AI SRE Platform</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the content</a>
+<div id="app">
+  <main class="page" id="main">
+    <h1>Incident replays</h1>
+    <p>These replays need JavaScript, which is turned off or blocked in this browser. The records they play are in the folder <code>incidents</code> beside this page, one JSON file per incident.</p>
+  </main>
+</div>
+<script src="incidents/index.js"></script>
+<script src="notes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

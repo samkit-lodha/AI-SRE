@@ -243,7 +243,17 @@ uv run sre export 601 614 --to exported   # several, into another folder
 make replay-incidents                     # the eight incidents the replay site shows
 ```
 
-[Releasing it](release.md#8-step-2-the-incidents-exported) describes what a file holds and what is masked.
+[Releasing it](release.md#8-step-2-the-incidents-exported) describes what a file holds and what is masked. The command also writes `index.js` in the same folder, every record in it as one script, for the replay site.
+
+## Watch a replay
+
+The replay site plays an exported incident back in the browser, step by step, and stops at the proposed fix to ask what you would do. It opens from its files, with no server and no network:
+
+```sh
+make replay   # opens replay/index.html
+```
+
+[Releasing it](release.md#9-step-3-the-replay-site) describes what it shows and how it was tested.
 
 ## Run the test suite
 

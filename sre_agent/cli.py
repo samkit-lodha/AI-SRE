@@ -206,13 +206,20 @@ def show_changes(connection: psycopg.Connection) -> None:
 def export_records(
     connection: psycopg.Connection, investigations: list[int], folder: Path, settings: Settings
 ) -> None:
-    """Write each investigation's whole record to <folder>/<investigation>.json (sre_agent.export)."""
+    """Write each investigation's whole record to <folder>/<investigation>.json, then the replay site's copy
+    of every record in the folder (sre_agent.export). Nothing is written if one of them doesn't exist."""
+    records = []
     for investigation_id in investigations:
         record = export.investigation(connection, investigation_id, settings)
         if record is None:
             sys.exit(f"There is no investigation {investigation_id}")
+        records.append(record)
+    for record in records:
         path = export.write(record, folder)
         print(f"{path}: {record['incident']['alert']} on {record['service']}, {record['status']}")
+    path = export.bundle(folder)
+    count = len(export.bundled(path))
+    print(f"{path}: the replay site's copy of the {count} record{'s' * (count != 1)} in {folder}")
 
 
 def show_clusters(connection: psycopg.Connection) -> None:

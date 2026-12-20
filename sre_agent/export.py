@@ -1,6 +1,7 @@
 """One investigation's whole record, for an audit or a replay: the alerts, what the agent read, which past
 incidents it was shown, what it concluded and how code checked it, the fix it proposed, what a person decided,
-what the fixer did, every check the verifier made, and what was remembered. `sre export` writes it as JSON.
+what the fixer did, every check the verifier made, and what was remembered. `sre export` writes it as
+JSON, then bundles the folder's records for the replay site.
 
 It is read from the database only: nothing is run again and no model is called. People's names are replaced by
 "a person" and the AWS account's number by <account> (sre_agent.privacy), so the file can be shared.
@@ -245,6 +246,37 @@ def investigation(connection: Connection, investigation_id: int, settings: Setti
         "remembered": remembered,
     }
     return json.loads(privacy.without_account(json.dumps(_times(record))))
+
+
+BUNDLE = "index.js"
+# The first line of the bundle, before the records.
+_BUNDLE_START = (
+    "// Written by `sre export` from the JSON files beside it, for the replay site (docs/release.md).\n"
+    "// Don't edit it: export again instead.\n"
+    "window.REPLAY_INCIDENTS = "
+)
+
+
+def bundle(folder: Path) -> Path:
+    """Write <folder>/index.js: every record in the folder, oldest investigation first, as a script the
+    replay site loads. A page opened from files may run the scripts beside it but not read other files,
+    so the records go in a script. The JSON is valid JavaScript, and nothing in it is run as code."""
+    records = sorted(
+        (json.loads(path.read_text()) for path in folder.glob("*.json")),
+        key=lambda record: record["investigation"],
+    )
+    text = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
+    path = folder / BUNDLE
+    path.write_text(_BUNDLE_START + privacy.without_account(text) + ";\n", encoding="utf-8")
+    return path
+
+
+def bundled(path: Path) -> list[dict]:
+    """The records in a bundle that `bundle` wrote."""
+    text = path.read_text()
+    if not text.startswith(_BUNDLE_START) or not text.endswith(";\n"):
+        raise ValueError(f"{path} wasn't written by `sre export`")
+    return json.loads(text[len(_BUNDLE_START) : -2])
 
 
 def write(record: dict, folder: Path) -> Path:

@@ -49,6 +49,7 @@ uv run sre pending               # see the fix it proposes, then approve or reje
 uv run sre changes               # see what the fixer did with each approved fix
 uv run sre memory                # see the past incidents the agent remembers
 uv run sre export 1              # write one investigation's whole record to a file, names masked
+make replay                      # watch recorded incidents played back in the browser, no server needed
 uv run faults reset              # restore it
 uv run loadtest setup            # 10 copies of the app, for the load tests
 uv run loadtest burst            # 40 false alarms within a minute, each followed to its answer
