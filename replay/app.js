@@ -657,6 +657,8 @@
       "footer",
       { class: "footer" },
       h("p", null, "Recorded on a Kubernetes cluster on a Mac, with the model gpt-oss-120b on Amazon Bedrock, and exported with sre export. People are shown as \"a person\". Everything on these pages comes from the files beside them: no server, no network."),
+      // Where to go next, as text: these pages link only to themselves.
+      h("p", { class: "footer__next" }, "More in the project's repository, beside this folder: how it was tested, with every result, in ", h("code", null, "docs/benchmark.md"), "; the whole story, step by step, in ", h("code", null, "docs/guide.md"), "; and how to run it on a laptop in ", h("code", null, "docs/local-setup.md"), "."),
     );
   }
 

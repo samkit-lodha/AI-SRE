@@ -1,6 +1,6 @@
 # Releasing it (Phase 5)
 
-> **Status:** started on 20 December 2026. Steps 1 to 4 are done: the release check, the incidents exported, the replay site, and the benchmark write-up. Steps 5 to 8 are next.
+> **Status:** started on 20 December 2026. Steps 1 to 5 are done: the release check, the incidents exported, the replay site, the benchmark write-up, and the final docs pass. Steps 6 to 8 are next.
 
 Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5 turns that work into something a stranger can understand in a few minutes, and try without an AWS account. The scope says when it is done:
 
@@ -20,6 +20,7 @@ This page is Phase 5's plan, and the record of each step as it is done, like [Ha
 8. [Step 2: the incidents exported](#8-step-2-the-incidents-exported)
 9. [Step 3: the replay site](#9-step-3-the-replay-site)
 10. [Step 4: the benchmark write-up](#10-step-4-the-benchmark-write-up)
+11. [Step 5: the final docs pass](#11-step-5-the-final-docs-pass)
 
 ---
 
@@ -544,3 +545,77 @@ Where a run's change audit was checked again with fixed rules (section 3 of the 
 3. **Five results files aren't used,** each listed on the page with its reason: a first try at Phase 2's full run that was stopped and started again, one traffic surge rerun by hand, a short check of the load test's own watch, and the dashboard's first burst with its queries.
 4. **Figures written in words get past the check.** The test catches "3", not "three". The page writes numbers in words only for how the agent and the tests are built, such as "one incident per service" and "three faults at once", never for what a run measured. That part is checked by reading, not by the test.
 5. **Diagram node names count as figures.** The first version named the phases' boxes `p1` to `p4`, and the check caught them. They have names now, and the check stayed strict.
+
+---
+
+## 11. Step 5: the final docs pass
+
+Section 1 named three kinds of visitor and the way each should go through the docs. Until this step, the first page they met, the README, was written for people following the build: three long paragraphs of status, phase by phase, and the newest work last. This step rewrote it as the front door, brought the guided tour up to Phase 5, and added tests that hold both to the saved results.
+
+### The README, as the front door
+
+| Part | What it tells a newcomer |
+| --- | --- |
+| The first lines | What the agent does, in one sentence; that the replay site shows it with nothing but a browser; and a screenshot of a replay stopped at the proposed fix |
+| In two minutes | The problem, what the agent does about it, and one real incident told in a paragraph: investigation 598, the poisoned log. Then the whole flow in one diagram |
+| Does it work? | The final full run in a table, the same cases on EKS, the bursts, the time chart from the benchmark, and where to read more |
+| What keeps it safe | Five layers: tools that only read, the evidence check, the limits and the two checks on fixes, approval under a person's own identity, and the separate fixer |
+| Where it falls short | Five limits, with links to the full lists in the benchmark and the guide |
+| Find your way | Section 1's three visitors, and the way through the docs as a diagram |
+| Try it | The replay, then eight commands on a laptop, then AWS |
+| How it's built, Status, All the documentation | The stack, one paragraph of status, and every page |
+
+The old README's three paragraphs of status, with results typed in by hand, became one short paragraph with no results in it. Its results moved to "Does it work?", where a test checks them.
+
+### The guided tour, brought up to Phase 5
+
+- **A new section 17, "Watching it without running it (Phase 5)":** the release check, how an incident becomes a file, the replay site with its list as a picture, investigation 598 step by step as the site plays it, with each step's clock time and offset read from the page itself, what "Your call" does, why the site is safe to show any text, the benchmark page and how its numbers are kept honest, and where the time goes, with the chart. The old sections 17 to 19 became 18 to 20.
+- **Section 14's "Results over time"** was a table of every run, typed in by hand. It is now a paragraph on the latest full run, and a link to the benchmark's section 3, which has every run worked out from the files. The two would otherwise disagree where a run was re-graded by hand.
+- **Smaller changes:** the header says what's covered and where to see it first; section 1 gives the final run's results, not Phase 2's; section 5 points to a replay of the same kind of incident; the glossary has "replay"; the costs and limits link to the benchmark's; the road ahead shows Phase 5 under way; and "Try it yourself" starts with what needs only a browser.
+- **Two references fixed on the way.** Section 11 said a finding was "listed in section 16", which had been renumbered long ago: it is in the limits, now section 19. And four references in section 12 to sections of [Handling alert storms](scale.md) read as if they were the guide's own, which mattered more once the guide had a section 20. They now name the page.
+
+### The replay site, on the way through
+
+Two gaps showed up when following section 1's way through the docs as a newcomer would:
+
+1. **On GitHub, a link to `replay/index.html` shows the page's code, not the site.** A newcomer reading the README on GitHub would click it and see HTML. The README, the guide and the benchmark now link to the `replay/` folder instead, and a new `replay/README.md`, which GitHub shows below the folder's files, says how to open the site, lists the eight incidents and links on to the docs. At step 7, the site's own address on GitHub Pages can replace these links.
+2. **The replay site led nowhere.** It links only to itself, by design, and a test keeps addresses out of its code. Its footer now names the three docs to read next, as text: `docs/benchmark.md`, `docs/guide.md` and `docs/local-setup.md`.
+
+### How the headline numbers are checked
+
+The README and the guide are written by hand, unlike the benchmark page, so their numbers can't be marks. Instead, `tests/test_headlines.py` lists each headline as the page says it, with the name of a benchmark fact where its number goes:
+
+```python
+HEADLINES = {
+    "README.md": [
+        "The same cases on Amazon EKS got {eks.cause} causes and {eks.fix} fixes right, "
+        "with a median of {eks.median} to a proposal.",
+    ],
+}
+```
+
+The test works out the facts with the benchmark's script, fills them in, and fails unless the page holds that exact sentence. A second check covers what a list can't: in the parts that hold results, the README's "Does it work?" and two parts of the guide, it removes every listed headline and fails if any figure is left. A number typed into those parts, and not listed, fails the test; so does renaming one of the parts, which would otherwise drop it from the check. The same rules as the benchmark page's say which figures aren't results, such as dates and phase numbers, from a small shared file, `tests/figures.py`.
+
+| Page | Headlines checked | Parts where every figure must be one |
+| --- | --- | --- |
+| `README.md` | 11 | "Does it work?" |
+| `docs/guide.md` | 13 | "The latest full run, and every run before it" (section 14), and "Where the time goes" (section 17) |
+
+If a new run changes a result, the benchmark page is written again by `make benchmark`, and these tests fail until the README and the guide say the same.
+
+### How it was tested
+
+- **The tests,** 39 new:
+  - `tests/test_headlines.py`, 30: each of the 24 headlines; the 3 parts of results; and the checks themselves, with a typed number that must be caught, a part that ends at the next heading of its level, and headlines that name only facts that exist.
+  - `tests/test_docs.py`, 4 for the way through the docs: the README, `replay/README.md`, the benchmark and the guide each link to the pages that come next. Its other checks now cover `replay/README.md` too, 4 more.
+  - `tests/test_replay.py`, 1: the site names the docs to read next, and each exists.
+- **The planted mistakes.** 15 were put into the pages, the site and the links, one at a time: a median typed wrong, a count off by one, a share rounded, a stage's median rounded, a number typed into each of the three parts of results, a part's heading renamed, the guide no longer named by the site, and a link on the way through removed. **The tests caught all 15.**
+- **By eye.** Every diagram in the README and the guide parses with Mermaid's own parser, 31 in all. The replay site's new footer was checked in Chrome, in light and dark, on a wide screen and a phone's.
+- **Everything else:** the linter is clean, the whole test suite passes, and the step 1 scan finds nothing private in the changes.
+
+### Findings
+
+1. **The guide's results table disagreed with the files in one place.** It said Phase 2's sharper investigation got 5 of 5; its file says 4 of 5, graded before a rule was widened. Moving the table to the benchmark, which shows the file's grade and explains the difference, removed the disagreement.
+2. **Section 11 of the guide pointed at the wrong section** since Phase 3's close-out, when a new section on AWS moved the limits from section 16 to 17. The docs test checks links, but not "section 16" written in words. Section numbers in words are still checked only by reading.
+3. **The replay site can't be reached from GitHub as a site** until step 7. Until then, a newcomer must open it from a copy of the repository. The README says so in its second sentence.
+4. **The README names no GitHub address.** The site's address, and the repository's, will be known at step 7, with the owner's choice of where it lives.

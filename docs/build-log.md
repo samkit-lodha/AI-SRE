@@ -2,6 +2,32 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 5: the final docs pass
+
+The README is now the front door for a newcomer: what the agent does, one real incident in a paragraph, the final run's results, what keeps it safe, where it falls short, and the way through the docs. The guided tour has a new section 17 on Phase 5, following investigation 598 through the replay site. A new test checks the headline numbers in both against the saved results ([Releasing it](release.md#11-step-5-the-final-docs-pass)).
+
+**What changed**
+
+- **`README.md`:** rewritten. Its three paragraphs of status, phase by phase, became one, and its results moved to "Does it work?", where a test checks them.
+- **`docs/guide.md`:** section 17, "Watching it without running it (Phase 5)"; the old 17 to 19 are now 18 to 20. Section 14's table of every run, typed by hand, now points to the benchmark's, worked out from the files. Section 1 gives the final run's results.
+- **`tests/test_headlines.py`:** each headline in the README and the guide, with a benchmark fact where its number goes, must be on the page word for word. In the parts that hold results, any other figure fails the test.
+- **The way through the docs:** a test that each page on section 1's path links to the next; `replay/README.md`, which GitHub shows below the folder's files, says how to open the site; and the site's footer names the docs to read next.
+
+**Found along the way**
+
+- On GitHub, a link to `replay/index.html` shows the page's code. The docs now link to the `replay/` folder, whose README explains. Step 7's site address can replace these links.
+- The guide's table of runs said 5 of 5 for Phase 2's sharper investigation, where its file says 4 of 5. The benchmark shows the file's grade and explains the difference.
+- Section 11 of the guide had pointed at "section 16" for the limits since Phase 3's renumbering. Section numbers written in words aren't checked by a test.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 866 pass: 30 new in `tests/test_headlines.py`, 8 more in `tests/test_docs.py` (the way through the docs, and `replay/README.md`), and 1 more in `tests/test_replay.py` |
+| Planted mistakes | 15, in the README, the guide, the site and the links, one at a time: all caught |
+| Diagrams | All 31 in the README and the guide parse with Mermaid's own parser |
+| The replay site's footer | Checked in Chrome, light and dark, wide and on a phone's width |
+
 ## 2026-12-20: Phase 5, step 4: the benchmark write-up
 
 A new page, [How it was tested, and the results](benchmark.md), gathers the testing of every phase in one place: what was tested and how, every run of the test suite, the final run case by case, the models compared, the bursts, several faults at once, failures on purpose, costs, and ten limits of the testing. Every number on it is worked out from `evals/results/` by a script, which also draws its three charts ([Releasing it](release.md#10-step-4-the-benchmark-write-up)).

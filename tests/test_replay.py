@@ -98,6 +98,13 @@ def test_the_site_s_code_never_turns_text_into_html_or_reaches_the_network(name)
     assert [word for word in (*UNSAFE, *NETWORK) if word in text] == []
 
 
+def test_the_site_says_where_to_read_more():
+    """It links only to itself, so it names the docs to read next as text, and they must exist."""
+    named = set(re.findall(r"docs/[\w-]+\.md", (SITE / "app.js").read_text()))
+    assert {"docs/benchmark.md", "docs/guide.md", "docs/local-setup.md"} <= named
+    assert [name for name in named if not (ROOT / name).exists()] == []
+
+
 def test_the_page_loads_only_its_own_files():
     page = (SITE / "index.html").read_text()
     policy = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)

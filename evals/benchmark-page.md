@@ -4,7 +4,7 @@ This page is for anyone weighing up the approach: how the agent was tested, what
 
 > **Every number on this page comes from a results file** in [`evals/results/`](../evals/results/), worked out by a script, `evals/benchmark.py`, which also draws the charts. A test fails if a number is typed into the page by hand, or if the page falls behind the files. [Section 11](#11-how-the-numbers-on-this-page-are-checked) explains how.
 
-To watch single incidents rather than read totals, open the [replay site](../replay/index.html) (`make replay`): eight recorded incidents, step by step, where you make the approval yourself.
+To watch single incidents rather than read totals, open the [replay site](../replay/) (`make replay`): eight recorded incidents, step by step, where you make the approval yourself.
 
 ## Contents
 

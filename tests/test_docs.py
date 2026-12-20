@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = sorted([ROOT / "README.md", *(ROOT / "docs").glob("*.md")])
+DOCS = sorted([ROOT / "README.md", ROOT / "replay" / "README.md", *(ROOT / "docs").glob("*.md")])
 # The build log records what existed on each day, so files it names may have been renamed since.
 CURRENT = [d for d in DOCS if d.name != "build-log.md"]
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
@@ -60,6 +60,22 @@ def test_every_link_and_anchor_resolves(doc):
         elif anchor and file.suffix == ".md" and anchor not in anchors(file):
             broken.append(f"{target}: no such heading in {file.name}")
     assert not broken, "\n".join(broken)
+
+
+# A newcomer's way through the docs (docs/release.md, section 1): from the README to the replay site, then
+# the benchmark or the guided tour, then local setup. Each page on the way links to the next ones.
+NEWCOMER = {
+    "README.md": ["replay/", "docs/benchmark.md", "docs/guide.md", "docs/local-setup.md"],
+    "replay/README.md": ["../docs/benchmark.md", "../docs/guide.md", "../README.md"],
+    "docs/benchmark.md": ["../replay/", "guide.md", "local-setup.md"],
+    "docs/guide.md": ["../replay/", "benchmark.md", "local-setup.md"],
+}
+
+
+@pytest.mark.parametrize("page", NEWCOMER)
+def test_a_newcomer_can_follow_the_way_through_the_docs(page):
+    targets = {link.partition("#")[0] for link in links(ROOT / page)}
+    assert set(NEWCOMER[page]) - targets == set()
 
 
 @cache

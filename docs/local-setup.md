@@ -292,6 +292,8 @@ make benchmark   # docs/benchmark.md and docs/images/benchmark-*.svg, from evals
 
 The tests then fail until the new file is either used on the page or listed in `evals/benchmark.py` as left out, with the reason. The page's words are in `evals/benchmark-page.md`, and each number in them is a mark the script fills in from the results, so a number can't be typed in by hand: [Releasing it](release.md#10-step-4-the-benchmark-write-up) explains why.
 
+The headline numbers in the README and the guided tour are written by hand, and `tests/test_headlines.py` checks each against the same facts. If a new run changes one, that test fails and names the sentence to change ([Releasing it](release.md#11-step-5-the-final-docs-pass)).
+
 ### Trying another model
 
 Only the worker calls the language model, so the suite measures another model by pointing the worker at it, then running as usual. Step 9 of [Handling alert storms](scale.md#23-step-9-a-second-smaller-model-measured) did this with gpt-oss-20b. The Bedrock key's policy must allow the model first (decision 33).
