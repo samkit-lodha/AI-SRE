@@ -253,6 +253,8 @@ The replay site plays an exported incident back in the browser, step by step, an
 make replay   # opens replay/index.html
 ```
 
+The same files are published on GitHub Pages, at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/), whenever they change on `main`.
+
 [Releasing it](release.md#9-step-3-the-replay-site) describes what it shows and how it was tested.
 
 ## Run the test suite

@@ -1,16 +1,20 @@
 """The replay site, replay/ (docs/release.md, step 3): pages that play an exported incident back, step by
-step, opened from files with no server and no network.
+step, opened from files with no server and no network, or from GitHub Pages (step 7).
 
-The first tests read the site's files. The rest open the site from files in Chrome, with Playwright, and
-are skipped where Playwright or Chrome isn't available."""
+The first tests read the site's files. The rest open the site in Chrome, with Playwright, from its files or
+from a web server as GitHub Pages serves it, and are skipped where Playwright or Chrome isn't available."""
 
+import functools
+import http.server
 import json
 import re
 import shutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 from sre_agent import export
 
@@ -19,6 +23,9 @@ SITE = ROOT / "replay"
 INCIDENTS = SITE / "incidents"
 EXPORTED = sorted(INCIDENTS.glob("*.json"), key=lambda path: int(path.stem))
 NOTES_START = "\nwindow.REPLAY_NOTES = "
+# The one address outside the site that it may name: the repository, where the docs are (app.js, REPOSITORY).
+REPOSITORY = "https://github.com/samkit-lodha/AI-SRE"
+WORKFLOW = ROOT / ".github" / "workflows" / "pages.yml"
 
 
 def notes(path: Path = SITE / "notes.js") -> dict:
@@ -94,15 +101,32 @@ NETWORK = (
 
 @pytest.mark.parametrize("name", ["app.js", "notes.js"])
 def test_the_site_s_code_never_turns_text_into_html_or_reaches_the_network(name):
-    text = (SITE / name).read_text()
+    """The repository's address is allowed once, where app.js sets it, and no other."""
+    text = (SITE / name).read_text().replace(f'const REPOSITORY = "{REPOSITORY}";', "", 1)
     assert [word for word in (*UNSAFE, *NETWORK) if word in text] == []
 
 
 def test_the_site_says_where_to_read_more():
-    """It links only to itself, so it names the docs to read next as text, and they must exist."""
+    """It names the docs to read next, each a link into the repository, and they must exist."""
     named = set(re.findall(r"docs/[\w-]+\.md", (SITE / "app.js").read_text()))
     assert {"docs/benchmark.md", "docs/guide.md", "docs/local-setup.md"} <= named
     assert [name for name in named if not (ROOT / name).exists()] == []
+    assert (SITE / "app.js").read_text().count(REPOSITORY) == 1
+
+
+def test_the_site_is_published_from_main_as_it_is():
+    """GitHub Pages gets the folder replay/ unchanged, from main only, by actions that can't be swapped."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare `on` as true
+    assert triggers["push"]["branches"] == ["main"] and "replay/**" in triggers["push"]["paths"]
+    assert workflow["permissions"] == {"contents": "read"}
+    (job,) = workflow["jobs"].values()
+    assert job["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    uses = {step["uses"].partition("@")[0]: step for step in job["steps"] if "uses" in step}
+    assert all(re.fullmatch(r"[0-9a-f]{40}", step["uses"].partition("@")[2]) for step in uses.values())
+    assert uses["actions/checkout"]["with"]["persist-credentials"] is False
+    assert uses["actions/upload-pages-artifact"]["with"]["path"] == "replay"
+    assert "actions/deploy-pages" in uses and [s for s in job["steps"] if "run" in s] == []
 
 
 def test_the_page_loads_only_its_own_files():
@@ -137,7 +161,7 @@ def browser():
 class Visit:
     """A page of the site, with what went wrong on it and every address it asked for."""
 
-    def __init__(self, browser, site: Path = SITE, width: int = 1200):
+    def __init__(self, browser, site: Path = SITE, width: int = 1200, address: str | None = None):
         # Away from UTC, so a time shown in the browser's own zone would be caught.
         self.page = browser.new_page(
             viewport={"width": width, "height": 900}, reduced_motion="reduce", timezone_id="Pacific/Auckland"
@@ -149,7 +173,7 @@ class Visit:
         )
         self.page.on("pageerror", lambda error: self.problems.append(str(error)))
         self.page.on("request", lambda request: self.requests.append(request.url))
-        self.site = (site / "index.html").as_uri()
+        self.site = address or (site / "index.html").as_uri()
 
     def open(self, hash_: str = "") -> "Visit":
         self.page.goto(self.site + hash_)
@@ -174,7 +198,14 @@ class Visit:
             self.button("Next").click()
 
     def offline(self) -> bool:
-        return all(url.startswith(("file://", "data:")) for url in self.requests)
+        """Only the site's own files were asked for."""
+        own = self.site.rpartition("/")[0] + "/"
+        return all(url.startswith((own, "data:")) for url in self.requests)
+
+    def links_out(self) -> list[str]:
+        """Every link on the page that leaves it."""
+        hrefs = self.page.eval_on_selector_all("a[href]", "links => links.map(a => a.getAttribute('href'))")
+        return [href for href in hrefs if not href.startswith("#")]
 
 
 def test_the_list_shows_every_incident(browser):
@@ -327,3 +358,39 @@ def test_the_page_fits_a_phone(browser):
         visit.button("Show all").click()
         visit.page.locator("details.call").evaluate_all("all => all.forEach(d => (d.open = true))")
         assert visit.page.evaluate("document.documentElement.scrollWidth") <= 390, path.stem
+
+
+def test_the_only_links_out_are_to_the_docs_in_the_repository(browser):
+    for hash_ in ("", "#/598"):
+        visit = Visit(browser).open(hash_)
+        out = visit.links_out()
+        assert out == [
+            f"{REPOSITORY}/blob/main/docs/{name}.md" for name in ("benchmark", "guide", "local-setup")
+        ]
+        assert visit.problems == [] and visit.offline()
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args) -> None:
+        pass
+
+
+@pytest.fixture
+def pages(tmp_path):
+    """The site served from a folder of a web server, as GitHub Pages serves it: /AI-SRE/."""
+    shutil.copytree(SITE, tmp_path / "AI-SRE")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=tmp_path))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/AI-SRE/"
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_site_plays_from_a_web_server_as_on_github_pages(browser, pages):
+    visit = Visit(browser, address=pages).open()
+    assert visit.page.locator("a.card").count() == len(EXPORTED)
+    visit.open("#/598")
+    visit.step_to_the_end()
+    assert visit.status().endswith(": The end")
+    assert visit.problems == [] and visit.offline()
+    assert visit.requests and all(url.startswith(pages) for url in visit.requests)

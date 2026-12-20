@@ -1,6 +1,6 @@
 # Releasing it (Phase 5)
 
-> **Status:** started on 20 December 2026. Steps 1 to 6 are done: the release check, the incidents exported, the replay site, the benchmark write-up, the final docs pass, and the video. Steps 7 and 8 are next.
+> **Status:** started on 20 December 2026. Steps 1 to 7 are done: the release check, the incidents exported, the replay site, the benchmark write-up, the final docs pass, the video, and publishing. The replay site is online at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/). Step 8, the close-out with the `v1.0` release, is next.
 
 Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5 turns that work into something a stranger can understand in a few minutes, and try without an AWS account. The scope says when it is done:
 
@@ -22,6 +22,7 @@ This page is Phase 5's plan, and the record of each step as it is done, like [Ha
 10. [Step 4: the benchmark write-up](#10-step-4-the-benchmark-write-up)
 11. [Step 5: the final docs pass](#11-step-5-the-final-docs-pass)
 12. [Step 6: the video](#12-step-6-the-video)
+13. [Step 7: publishing](#13-step-7-publishing)
 
 ---
 
@@ -60,8 +61,8 @@ Nothing on that path needs AWS, a server or a login. The replay site is a set of
 | 4. Benchmark write-up | A new page, `benchmark.md`: the tests, the results of every phase, the models compared, the bursts, costs and limits. Charts drawn by a script from the saved results | Every number in it is checked against a results file | Nothing |
 | 5. Final docs pass | The README rewritten as the front door; the guide's end-of-Phase-5 update | A newcomer's path through the docs works, and a test checks the headline numbers | Nothing |
 | 6. The video | 2 to 4 minutes, recorded from the replay site | The owner has watched it and is happy with it | Nothing |
-| 7. Publishing | A licence, the site on GitHub Pages, a `v1.0` release with notes | Published, with the owner's approval at the step | Nothing on a public repository |
-| 8. Close-out | The build log, the scope marked done, final checks. The Bedrock key's policy narrowed back to two models | Every check passes, and the owner has approved the key change | Nothing |
+| 7. Publishing | A licence, the site on GitHub Pages, and the docs pointing to it | Published, with the owner's approval at the step | Nothing on a public repository |
+| 8. Close-out | The build log, the scope marked done, final checks. The Bedrock key's policy narrowed back to two models. The `v1.0` release, with notes and the video, moved here from step 7 at the owner's choice | Every check passes, the owner has approved the key change, and the release is out | Nothing |
 
 Each step is tested, shown to the owner, and committed only then, as in the earlier phases.
 
@@ -120,9 +121,10 @@ Each decision is asked for at the step that needs it, not before.
 | The personal email in the commit records, and an old line with the login name (section 7) | After step 1 | Leave the history as it is; use GitHub's private address from now on; or also rewrite the 46 commits | **Decided on 20 December:** GitHub's private address from now on, and the history left as it is |
 | Which incidents to replay | Step 2 | A set covering each kind of fault, the false alarm, the attacks and the refusals | **Decided on 20 December:** the 8 listed in [section 8](#the-eight-incidents) |
 | The video | Step 6 | Recorded automatically from the replay site, with captions; or recorded and narrated by the owner | **Done at step 6:** recorded automatically, with captions, and narrated by Amazon Polly, the owner's choice over their own voice or the Mac's, for about 10 US cents ([section 12](#12-step-6-the-video)) |
-| A licence | Step 7 | MIT, Apache-2.0, or none | MIT or Apache-2.0. Without one, nobody may reuse the code |
-| Going public, and where the site lives | Step 7 | GitHub Pages, which on a free plan needs a public repository; or the files only, opened from a copy | GitHub Pages |
-| Where the video lives | Step 7 | Attached to the GitHub release, or on a video site | Attached to the release, to keep the repository small |
+| A licence | Step 7 | MIT, Apache-2.0, or none | **Decided at step 7:** MIT, with the copyright line naming the GitHub account, `samkit-lodha`, already public in the repository's address |
+| Going public, and where the site lives | Step 7 | GitHub Pages, which on a free plan needs a public repository; or the files only, opened from a copy | **Done at step 7:** the repository was already public, and the site is on GitHub Pages ([section 13](#13-step-7-publishing)) |
+| Where the video lives | Step 7 | Attached to the GitHub release, or on a video site | **Decided at step 7:** attached to the `v1.0` release, to keep the repository small |
+| When to make the `v1.0` release | Step 7 | At step 7, as planned, or at the end of step 8 | **Decided at step 7:** at the end of step 8, so the tagged version holds the finished docs |
 | Narrowing the Bedrock key back to two models | Step 8 | Narrow it, or leave gpt-oss-20b allowed | Narrow it: the agent uses only two models. The key's account is changed only with the owner's OK |
 
 ## 5. What it costs
@@ -186,7 +188,7 @@ flowchart LR
    **The owner chose the private address from now on,** on 20 December, and to leave the history as it is. This repository's git settings now commit with the address GitHub gives the account, `<id>+<username>@users.noreply.github.com`, starting with step 1's commit. The name on commits is unchanged. Two settings on GitHub's website complete it, under Settings, Emails: "Keep my email addresses private", and "Block command line pushes that expose my email".
 2. **The login name in the old versions of the build log.** It is masked in the current file. With the history left as it is, the old versions keep it.
 3. **The folder `site/` is ignored by git** (`.gitignore`, under "Docs site"). The replay site at step 3 must go somewhere else, or that line must change.
-4. **There is no licence.** Without one, the code is visible but nobody may reuse it. This is for step 7.
+4. **There is no licence.** Without one, the code is visible but nobody may reuse it. This is for step 7. **Done at step 7:** MIT ([section 13](#the-licence)).
 5. **The README speaks to people following the build,** phase by phase, rather than to a newcomer. This is for step 5.
 6. **Left as they are:** the private addresses of the deleted AWS network in the docs and results, which can't be reached from outside and no longer exist; and the made-up people, secrets and account numbers in the tests.
 
@@ -450,7 +452,7 @@ make replay                     # from a copy of the repository
 uv run sre export 601 614       # export more, then reload the page
 ```
 
-Or open `replay/index.html` from a file manager. A link to one incident is the page's address with `#/601` at the end. At step 7 the same files go on GitHub Pages, with the owner's approval.
+Or open `replay/index.html` from a file manager. A link to one incident is the page's address with `#/601` at the end. Since step 7 the same files are also on GitHub Pages, at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/) ([section 13](#13-step-7-publishing)).
 
 ### Findings
 
@@ -751,7 +753,7 @@ make video                   # about 4 minutes: the narration, then the story pl
 
 It needs Chrome, and two development tools added at this step: Pillow, which draws the captions and cards, and `imageio-ffmpeg`, a copy of ffmpeg that writes MP4. Playwright's own video recording couldn't do either: its copy of ffmpeg writes only WebM, and it has no way to add captions or sound.
 
-The video is about 22 MB. It isn't kept in the repository, because `build/` is ignored by git. At step 7 it goes with the release, as section 4 recommended, with the owner's approval.
+The video is about 22 MB. It isn't kept in the repository, because `build/` is ignored by git. It goes with the `v1.0` release at the end of step 8, as the owner chose at step 7.
 
 To change what the video says or shows, edit `video/story.py` and run `make video` again. The tests say if a caption is too long, a figure is typed, or a scene can't be played. Only the changed lines are sent to Polly.
 
@@ -763,3 +765,110 @@ To change what the video says or shows, edit `video/story.py` and run `make vide
 4. **"9.1 s" was first read as "9.1 second".** The rule for "1 s" matched the last digit of 9.1. A test of the spoken units caught it, and the rule now starts only at the start of a number.
 5. **The narration made the video 4 minutes 4 seconds,** over the plan's 4. Two card lines and the pause after each line were shortened, as above.
 6. **Four of the first planted mistakes were too weak to fail anything:** a long caption that still fit in two lines; a change to code that cards never reached; and leaving out ffmpeg's choice of streams, which it then made the same way by itself. Stronger ones were caught.
+
+---
+
+## 13. Step 7: publishing
+
+The repository was already public on GitHub when step 7 began, so publishing it came to three things: a licence, so others may reuse the code; the replay site on GitHub Pages, so a visitor needs no copy of the repository to watch an incident; and the docs pointing to the site. The owner chose to make the `v1.0` release at the end of step 8, not here, so the tagged version holds the finished docs. The video goes with it.
+
+| What | Where |
+| --- | --- |
+| The replay site | [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/), published from the `replay/` folder on `main` |
+| The repository | [github.com/samkit-lodha/AI-SRE](https://github.com/samkit-lodha/AI-SRE) |
+| The licence | MIT, in `LICENSE` |
+| The video | Attached to the `v1.0` release, at step 8 |
+
+### The licence
+
+**MIT:** anyone may use, change and share the code, as long as they keep the copyright notice, and it comes with no warranty. It is the shortest of the common licences. Apache-2.0 would have added an explicit grant of patent rights, which a project like this doesn't need.
+
+The copyright line names the GitHub account, `samkit-lodha`. That name is already public in the repository's address, so the licence adds no name that wasn't. `pyproject.toml` says the same, `license = "MIT"`, so tools that package Python code can read it.
+
+### How the site is published
+
+```mermaid
+flowchart LR
+    push["A change to replay/<br/>reaches main"] --> wf["GitHub Actions runs<br/>.github/workflows/pages.yml"]
+    wf --> pack["The replay/ folder,<br/>as it is, packed<br/>for GitHub Pages"]
+    pack --> deploy["Deployed to the<br/>github-pages environment"]
+    deploy --> site(["samkit-lodha.github.io/AI-SRE/"])
+```
+
+Nothing is built. The site online is the same files a copy of the repository opens, so what is reviewed in the repository is exactly what a visitor gets. The workflow runs when a change to the site, or to the workflow itself, reaches `main`. It can also be run by hand from the repository's Actions tab. Here is its job:
+
+```yaml
+publish:
+  runs-on: ubuntu-latest
+  permissions:
+    contents: read
+    pages: write
+    id-token: write
+  environment:
+    name: github-pages
+    url: ${{ steps.deployment.outputs.page_url }}
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+      with:
+        path: replay
+    - id: deployment
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+```
+
+It follows five rules, and a test checks each:
+
+| Rule | Why |
+| --- | --- |
+| Only `main` publishes | A branch still being worked on can't change the public site |
+| Each action is pinned to a commit, not to a version's tag | A tag can be moved to other code later; a commit can't change. The comment beside each says which release it is, the latest of each on 20 December |
+| The fewest permissions that work | Reading the repository, writing to Pages, and an identity token, which GitHub Pages checks to know the request came from this workflow. Nothing in it can change the repository |
+| No credentials left behind | The checkout doesn't keep its access token in the copy it makes |
+| No commands | Every step is one of GitHub's own actions: it packs the folder and deploys it, and runs nothing else |
+
+### One link out
+
+The site was built to link only to its own pages. Its footer named the docs to read next as text, "in the project's repository, beside this folder". That is true in a copy of the repository, but online nothing is beside the site. The footer now links to the three docs on GitHub, so a visitor who arrives at the site can find the rest:
+
+| | Before step 7 | Since step 7 |
+| --- | --- | --- |
+| The footer's docs | Named as text: `docs/benchmark.md`, `docs/guide.md`, `docs/local-setup.md` | The same names, each a link to the doc on GitHub |
+| Links that leave the site | None | Those three, and no other |
+| What the page may load | Only its own files | Unchanged: only its own files |
+
+The address is set once in `app.js`, as `REPOSITORY`, and only those three fixed names are added to it. Nothing from a record can become a link out, and nothing is loaded from the address: a visitor reaches it only by following a link. The page's security policy is unchanged.
+
+### What the owner does on GitHub, once
+
+Some settings can be changed only on GitHub's website, by the repository's owner:
+
+1. **Turn on GitHub Pages from the workflow.** In the repository's Settings, Pages, under "Build and deployment", set Source to "GitHub Actions". Until then, the workflow has nowhere to deploy, and its first run fails at the last step.
+2. **Optionally, fill in the About box** on the repository's front page, with the gear beside "About": a one-line description, the site's address as the website, and a few topics, such as `kubernetes`, `sre`, `ai-agents`, `langgraph` and `aws`. The About box is what people see in search results and link previews.
+
+### The docs, pointing to the site
+
+Before step 7, the docs told a newcomer to open the site from a copy of the repository. Now the README, the guided tour, the benchmark page, the replay folder's README and local setup link to the site's address, and still to the `replay/` folder, for anyone with a copy. The README also has a Licence section.
+
+A new test checks that the address is the same on every page of a newcomer's way through, and that no other site on `github.io` is named. It also works out the address GitHub Pages gives this repository, `<owner>.github.io/<name>/`, from the repository's address in `app.js`, and checks the two agree. If the repository is ever renamed, the test names everything to change.
+
+### How it was tested
+
+- **The tests,** 5 new and 2 changed, none needing GitHub:
+  - the workflow publishes `replay/` from `main` only, with the fewest permissions, actions pinned to commits, no credentials kept and no commands;
+  - the site's code may name the repository's address once, and no other;
+  - in Chrome, the only links that leave the site, on its list and on a replay, are the three docs;
+  - **the site plays from a web server, in a folder, as GitHub Pages serves it:** the test copies `replay/` into a folder named `AI-SRE`, serves it, opens the list and plays investigation 598 to its end, and checks that nothing went wrong and nothing was asked for from outside that folder;
+  - the site's address is the same everywhere, and agrees with the repository's;
+  - the licence is MIT, and `pyproject.toml` and the README say so.
+- **The planted mistakes.** 16 were put into the site, the workflow, the docs and the licence, one at a time: the site linking to another repository, a second link out, the site loading something from the repository, a footer link to a doc that doesn't exist, a script and a stylesheet loaded from the domain's root, publishing from any branch, the workflow allowed to change the repository, an action named by its tag, the whole repository published, the checkout keeping its token, a build step, the README naming the site wrongly, a page on the way through without the site's address, the licence left out of `pyproject.toml`, and the README not linking the licence. **The tests caught all 16.** The stylesheet from the domain's root passes every check of the page's own text; only playing the site from a folder of a web server catches it.
+- **What couldn't be checked here:** the workflow itself runs only on GitHub. Its first run, after step 7 reaches `main`, is its real test, and step 8 records the result.
+- **Everything else:** the whole test suite passes, the linter is clean, every diagram parses, and the step 1 scan finds nothing private in the changes.
+
+### Findings
+
+1. **The repository was already public** when step 7 began. Step 1 had checked every version of every file before anything was published, so nothing new was exposed; section 4's decision about going public had been made already.
+2. **"Beside this folder" is true only in a copy.** On GitHub Pages, the footer's directions led nowhere. It now links to the docs on GitHub, as above.
+3. **A site in a folder behaves differently from one at a domain's root.** GitHub Pages serves this one under `/AI-SRE/`, so an address starting with `/`, such as `/style.css`, would load from the domain's root and miss. The site uses only addresses relative to its page, and the new test plays it under `/AI-SRE/` to keep it that way.
+4. **GitHub Pages must be turned on by the owner,** on the website: the workflow can't turn it on with its own permissions. The list above has the setting.

@@ -2,6 +2,32 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-20: Phase 5, step 7: publishing
+
+The repository was already public, so publishing came to a licence, the replay site on GitHub Pages, and the docs pointing to it. The site's address is [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/). The owner chose to make the `v1.0` release at the end of step 8, so the tagged version holds the finished docs, with the video attached ([Releasing it](release.md#13-step-7-publishing)).
+
+**What changed**
+
+- **`LICENSE`:** MIT, with the copyright line naming the GitHub account, `samkit-lodha`, already public in the repository's address. `pyproject.toml` says `license = "MIT"`.
+- **`.github/workflows/pages.yml`:** publishes the `replay/` folder on GitHub Pages, as it is, when it changes on `main`. Only `main` publishes; each action is pinned to a commit; it may read the repository and write to Pages, nothing more; the checkout keeps no token; no step runs a command.
+- **`replay/app.js`:** the footer links to the three docs on GitHub, the only links that leave the site. Online, there is no repository beside the site to find them in. The address is set once, and the page still loads only its own files.
+- **The docs:** the README, the guided tour, the benchmark page, the replay folder's README and local setup link to the site's address, and still to `replay/` for a copy. The README has a Licence section.
+
+**Found along the way**
+
+- The repository was already public when the step began. Step 1 had checked the whole history first, so nothing new was exposed.
+- The footer's "beside this folder" is true only in a copy of the repository.
+- A stylesheet loaded from the domain's root passes every check of the page's text, but fails under GitHub Pages' `/AI-SRE/`. A new test plays the site from a folder of a web server, which catches it.
+- GitHub Pages must be turned on by the owner, on the website: Settings, Pages, Source "GitHub Actions".
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 5 new and 2 changed: the workflow's rules, the only links out, the site played from a web server under `/AI-SRE/`, the address the same everywhere, and the licence |
+| Planted mistakes | 16, in the site, the workflow, the docs and the licence, one at a time: all caught |
+| The workflow on GitHub | Runs first when step 7 reaches `main`; step 8 records the result |
+
 ## 2026-12-20: Phase 5, step 6: the video
 
 A narrated video of the replay site, 3 min 51 s long, with 28 spoken lines, each also a caption: investigation 598, the poisoned log, from the alert to the verified fix, then the two fixes code refused in 614, then the final run's results. Amazon Polly speaks the lines, at the owner's choice, for about 10 US cents. A script records the video from the site in Chrome and lays it out with captions, cards and the narration, so `make video` makes it again whenever the site or the records change ([Releasing it](release.md#12-step-6-the-video)).

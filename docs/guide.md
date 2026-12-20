@@ -4,7 +4,7 @@
 > **Written for:** anyone curious about the project. You don't need to know Kubernetes or AI. Terms are explained as they come up, and there's a glossary in section 2.
 > **Every example is real.** The main walkthrough follows investigation 113, run by hand on 16 December. The other examples come from the Phase 2 test run (`evals/results/2026-12-15-1949.json`), section 15's from the run on AWS (`evals/results/2026-12-17-0922.json`), section 16's from Phase 4's load tests, such as the burst on EKS (`evals/results/loadtest-2026-12-19-1543.json`), and section 17's from the final test run of 19 December (`evals/results/2026-12-19-1858.json`), as the replay site plays it. Long outputs are shortened, and every cut is marked. Times are UTC. The command line prints local time, so those times have been converted, and the approver's login name is shown as `[login name]`.
 >
-> **Want to see it before reading about it?** The [replay site](../replay/) plays back eight recorded incidents in your browser, step by step, and asks you to approve or reject each fix. Open `replay/index.html` from a copy of the repository, or run `make replay`. Section 17 explains it.
+> **Want to see it before reading about it?** The [replay site](https://samkit-lodha.github.io/AI-SRE/) plays back eight recorded incidents in your browser, step by step, and asks you to approve or reject each fix. It also opens from a copy of the repository: run `make replay`, or open `index.html` in the [`replay/`](../replay/) folder. Section 17 explains it.
 
 ## Contents
 
@@ -1499,7 +1499,7 @@ Eight incidents were chosen. Seven come from the final test run of 19 December: 
 
 ![The replay site's list of eight incidents, each a card with its kind, a title, what happened, the alert, how it ended and how long it took](images/replay-list.png)
 
-The replay site plays those records back, step by step. The site is four files in the `replay/` folder, a page, its code, its styles and a set of notes, with the records beside them. It opens straight from a copy of the repository (`make replay`, or open `replay/index.html`), with no server and no network.
+The replay site plays those records back, step by step. The site is four files in the `replay/` folder, a page, its code, its styles and a set of notes, with the records beside them. It opens straight from a copy of the repository (`make replay`, or open `replay/index.html`), with no server and no network. Since step 7, GitHub Pages also publishes the same files, at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/): nothing is built for it, so the site online is exactly the folder in the repository.
 
 Pick an incident, then press Play, or Next to go one step at a time. Each step appears with its clock time and how long after the alert's condition began, such as `+25 s`. Every tool call shows its answer word for word, and each quote in the diagnosis links to the call it came from, with the quoted words marked. A few steps carry a short note, written by hand, on what to watch for.
 
@@ -1590,10 +1590,13 @@ Two rules keep it honest, as on the rest of the site:
 
 `make video` makes it again in about 4 minutes. The narration cost about 10 US cents, once; `--silent` makes the video without it. [Releasing it](release.md#12-step-6-the-video), section 12, has each scene with its time, how it was tested and what was found.
 
+### Published
+
+Step 7 published the project. The repository was already public on GitHub; it now has a licence, MIT, so anyone may reuse the code, and the replay site is online. A workflow in the repository publishes the `replay/` folder on GitHub Pages whenever it changes on `main`, as it is, with nothing built. The site's footer now links to the docs on GitHub, the only links that leave it, since online there is no repository beside it. [Releasing it](release.md#13-step-7-publishing), section 13, has the details.
+
 ### Still to come in Phase 5
 
-- **Step 7, publishing:** a licence, the replay site on GitHub Pages, and a `v1.0` release, each with the owner's approval.
-- **Step 8, the close-out:** final checks, and Phase 5 marked done.
+- **Step 8, the close-out:** final checks, Phase 5 marked done, and the `v1.0` release, with notes and the video attached. The owner chose to make the release last, so the tagged version holds the finished docs.
 
 ---
 
@@ -1671,7 +1674,7 @@ flowchart LR
 
 ## 20. Try it yourself
 
-**With only a browser,** open `replay/index.html` from a copy of the repository: eight recorded incidents, step by step (section 17). With the tools in [local setup](local-setup.md) but no cluster, three commands work from the saved records alone:
+**With only a browser,** open the [replay site](https://samkit-lodha.github.io/AI-SRE/): eight recorded incidents, step by step (section 17). It also opens from a copy of the repository, as `replay/index.html`. With the tools in [local setup](local-setup.md) but no cluster, three commands work from the saved records alone:
 
 ```sh
 make replay                       # open the replay site in the browser
@@ -1758,4 +1761,4 @@ make aws-down                     # delete it all at the end
 
 ---
 
-*Last updated at Phase 5, step 6 (20 December 2026). Phase 5's close-out, at step 8, marks it done here.*
+*Last updated at Phase 5, step 7 (20 December 2026). Phase 5's close-out, at step 8, marks it done here.*

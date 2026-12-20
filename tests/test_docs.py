@@ -3,6 +3,7 @@ name exists, every file of the repository they name is there, and every results 
 Phase 4, step 12 of docs/scale.md."""
 
 import re
+import tomllib
 from functools import cache
 from pathlib import Path
 
@@ -16,6 +17,8 @@ LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 CODE = re.compile(r"`([^`\n]+)`")
 TOP = ("deploy/", "sre_agent/", "evals/", "loadtest/", "tests/", "docs/", "faults/", "replay/")
+# Where GitHub Pages publishes the replay site (docs/release.md, step 7).
+SITE_ADDRESS = "https://samkit-lodha.github.io/AI-SRE/"
 RESULTS = re.compile(r"\b((?:loadtest|faults|approvals|drill-[a-z-]+)-20\d\d-\d\d-\d\d-\d{4})\b")
 
 
@@ -76,6 +79,29 @@ NEWCOMER = {
 def test_a_newcomer_can_follow_the_way_through_the_docs(page):
     targets = {link.partition("#")[0] for link in links(ROOT / page)}
     assert set(NEWCOMER[page]) - targets == set()
+
+
+def test_the_replay_site_has_one_address_everywhere():
+    """The address GitHub Pages gives the repository the site links to (app.js, REPOSITORY), on each page
+    of the way through, and no other site on github.io."""
+    owner, repository = re.search(
+        r'const REPOSITORY = "https://github\.com/([\w-]+)/([\w.-]+)";',
+        (ROOT / "replay" / "app.js").read_text(),
+    ).groups()
+    assert f"https://{owner.lower()}.github.io/{repository}/" == SITE_ADDRESS
+    for page in NEWCOMER:
+        assert SITE_ADDRESS in LINK.findall((ROOT / page).read_text()), page
+    named = {
+        a for doc in DOCS for a in re.findall(r"https?://[\w.-]+\.github\.io/[^\s)>`\]]*", doc.read_text())
+    }
+    assert named <= {SITE_ADDRESS}
+
+
+def test_the_licence_is_mit_and_said_so_where_it_applies():
+    assert (ROOT / "LICENSE").read_text().startswith("MIT License\n\nCopyright (c) ")
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert project["license"] == "MIT" and project["license-files"] == ["LICENSE"]
+    assert "LICENSE" in links(ROOT / "README.md")
 
 
 @cache

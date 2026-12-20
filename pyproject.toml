@@ -3,6 +3,8 @@ name = "ai-sre"
 version = "0.1.0"
 description = "An AI agent that investigates Kubernetes alerts and proposes fixes"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "boto3>=1.45.0",
     "fastapi>=0.168.1",

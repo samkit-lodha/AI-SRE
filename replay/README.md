@@ -2,7 +2,7 @@
 
 This folder is a small website that plays back eight real incidents handled by the AI SRE agent, step by step: the alert, every check the agent made with its exact answer, the diagnosis and how code checked it, the proposed fix, the decision, what the fixer changed, and the checks until the symptom had gone. It stops at each proposed fix and asks you to approve or reject it, then shows what really happened.
 
-**On GitHub, these files show as code.** To watch the replays, open `index.html` in a browser from a copy of the repository, or run `make replay` from the repository's folder. The site needs no server, no network and no AWS: everything it shows is in the files here.
+**On GitHub, these files show as code.** To watch the replays, open the site at [samkit-lodha.github.io/AI-SRE/](https://samkit-lodha.github.io/AI-SRE/), which GitHub Pages publishes from this folder. Or open `index.html` in a browser from a copy of the repository, or run `make replay` from the repository's folder. The site needs no server, no network and no AWS: everything it shows is in the files here.
 
 ## The eight incidents
 
@@ -29,9 +29,11 @@ Seven come from the final full test run, on 19 December 2026, and the eighth fro
 | `notes.js` | The incidents' titles, and short notes on what to watch for, written by hand |
 | `incidents/` | One record per incident, written by `uv run sre export`, with people's names and account numbers masked. `incidents/index.js` holds them all, so the page can read them when opened from files |
 
+The workflow `.github/workflows/pages.yml` publishes this folder on GitHub Pages, as it is, whenever it changes on `main`.
+
 ## More
 
-- [How the site is built and tested](../docs/release.md#9-step-3-the-replay-site), and [how the records were exported](../docs/release.md#8-step-2-the-incidents-exported)
+- [How the site is built and tested](../docs/release.md#9-step-3-the-replay-site), [how the records were exported](../docs/release.md#8-step-2-the-incidents-exported), and [how it is published](../docs/release.md#13-step-7-publishing)
 - [The video](../docs/release.md#12-step-6-the-video): two of these replays with captions, recorded from this folder by `make video`
 - [A guided tour](../docs/guide.md), whose section 17 follows investigation 598 through the site
 - [How it was tested, and the results](../docs/benchmark.md): every test run, not single incidents

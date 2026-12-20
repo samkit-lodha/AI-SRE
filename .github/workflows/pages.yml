@@ -1,0 +1,39 @@
+# Publishes the replay site, the folder replay/, on GitHub Pages (docs/release.md, section 13).
+# It runs when main changes the site or this file, or by hand from the Actions tab. The site is published
+# exactly as it is in the repository: nothing is built.
+name: Replay site
+
+on:
+  push:
+    branches: [main]
+    paths: ["replay/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, and a newer one never cancels one already going.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Each action is pinned to the commit of its release, so a changed tag can't change what runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: replay
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

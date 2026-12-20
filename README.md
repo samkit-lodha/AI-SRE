@@ -2,7 +2,7 @@
 
 An AI agent that answers Kubernetes alerts the way an on-call engineer would: it finds the cause, proposes one fix, waits for a person to approve it, has a separate program apply it, and checks that the problem has gone.
 
-You can watch it work with nothing but a browser: the [replay site](replay/) plays back eight real incidents, step by step, and stops at each proposed fix to ask what you would do. Open `replay/index.html` from a copy of this repository, or run `make replay`.
+You can watch it work with nothing but a browser: the [replay site](https://samkit-lodha.github.io/AI-SRE/) plays back eight real incidents, step by step, and stops at each proposed fix to ask what you would do. It also opens from a copy of this repository, with no network: run `make replay`, or open `replay/index.html`.
 
 ![A recorded incident in the replay site, stopped at the proposed fix: the fix as a person saw it, with buttons to approve or reject it](docs/images/replay-incident.png)
 
@@ -73,7 +73,7 @@ The [benchmark](docs/benchmark.md#10-where-it-falls-short) lists the limits of t
 
 | You are | You want to know | Start with |
 | --- | --- | --- |
-| Curious, with 5 minutes | What it does, and whether it works | This page, then one incident in the [replay site](replay/) |
+| Curious, with 5 minutes | What it does, and whether it works | This page, then one incident in the [replay site](https://samkit-lodha.github.io/AI-SRE/) |
 | An SRE weighing up the approach | How it was tested, the numbers, and where it falls short | [How it was tested, and the results](docs/benchmark.md) |
 | Someone who wants to run it | How to start it on a laptop and break things on purpose | [Local setup](docs/local-setup.md), then the [guided tour](docs/guide.md) |
 
@@ -88,7 +88,7 @@ flowchart LR
 
 ## Try it
 
-**With nothing but a browser:** open `replay/index.html` from a copy of this repository, or run `make replay`. It needs no server, no network and no AWS.
+**With nothing but a browser:** open the [replay site](https://samkit-lodha.github.io/AI-SRE/). From a copy of this repository, open `replay/index.html` or run `make replay`: it needs no server, no network and no AWS.
 
 **On a laptop:** a Mac with 16 GB of memory, the tools in [local setup](docs/local-setup.md), and an Amazon Bedrock API key in `.env` (never commit that file). Then:
 
@@ -135,13 +135,13 @@ The [architecture](docs/architecture.md) shows how the parts fit, and the [decis
 
 ## Status
 
-Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, is under way: steps 1 to 6 of 8 are done. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
+Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, the release, is under way: steps 1 to 7 of 8 are done. [Releasing it](docs/release.md) has the plan and each step's results, and the [build log](docs/build-log.md) has the story of each phase, with its numbers and surprises.
 
 ## All the documentation
 
 - [A guided tour](docs/guide.md): the whole project in plain language, following real incidents from the moment something breaks to the verified fix, with diagrams. No Kubernetes or AI knowledge needed
 - [How it was tested, and the results](docs/benchmark.md): the test suite and every run of it, the models compared, bursts of alerts, failures on purpose, costs and the limits of the testing, with every number taken from the saved results
-- [The replay site](replay/): eight recorded incidents, played back step by step in the browser
+- [The replay site](https://samkit-lodha.github.io/AI-SRE/): eight recorded incidents, played back step by step in the browser. Its files are in [`replay/`](replay/), and GitHub Pages publishes them from there
 - [Local setup](docs/local-setup.md): how to run everything on one machine
 - [Running on AWS](docs/aws.md): the AWS account, the network, the cluster, the database, the identities, the queue, the image registry, deploying the programs, approving with a real identity, calling the models, testing on EKS from the Mac, what it costs, and what went wrong
 - [Handling alert storms](docs/scale.md): Phase 4's plan, every step's tests and results, and Phase 4 in numbers
@@ -151,3 +151,7 @@ Phases 0 to 4 built the agent and tested it, on a laptop and on AWS. Phase 5, th
 - [Scope](docs/scope.md): what the project includes, what it leaves out, and the build phases
 - [Releasing it](docs/release.md): Phase 5's plan, from the release check to publishing, and each step's results
 - [Build log](docs/build-log.md): results, numbers and surprises from each phase
+
+## Licence
+
+MIT: anyone may use, change and share the code, keeping its copyright notice. It comes with no warranty. The full text is in [LICENSE](LICENSE).

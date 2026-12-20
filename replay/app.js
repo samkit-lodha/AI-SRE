@@ -14,6 +14,10 @@
   const SPEEDS = [0.5, 1, 2, 4];
   const STEP_MS = 2800;
   const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The one address outside these pages: the project's repository on GitHub, where the docs are. A visitor
+  // reaches it only by following a link, and nothing is loaded from it. tests/test_replay.py allows this
+  // address and no other.
+  const REPOSITORY = "https://github.com/samkit-lodha/AI-SRE";
 
   // The kinds of step, in the order they can happen, with the label each is shown under. Notes in
   // notes.js are keyed by these names.
@@ -656,10 +660,15 @@
     return h(
       "footer",
       { class: "footer" },
-      h("p", null, "Recorded on a Kubernetes cluster on a Mac, with the model gpt-oss-120b on Amazon Bedrock, and exported with sre export. People are shown as \"a person\". Everything on these pages comes from the files beside them: no server, no network."),
-      // Where to go next, as text: these pages link only to themselves.
-      h("p", { class: "footer__next" }, "More in the project's repository, beside this folder: how it was tested, with every result, in ", h("code", null, "docs/benchmark.md"), "; the whole story, step by step, in ", h("code", null, "docs/guide.md"), "; and how to run it on a laptop in ", h("code", null, "docs/local-setup.md"), "."),
+      h("p", null, "Recorded on a Kubernetes cluster on a Mac, with the model gpt-oss-120b on Amazon Bedrock, and exported with sre export. People are shown as \"a person\". Everything on these pages comes from the site's own files: nothing runs on a server, and nothing else is loaded."),
+      // Where to go next: the docs, in the repository. The only links that leave these pages.
+      h("p", { class: "footer__next" }, "More in the project's repository on GitHub: how it was tested, with every result, in ", doc("docs/benchmark.md"), "; the whole story, step by step, in ", doc("docs/guide.md"), "; and how to run it on a laptop in ", doc("docs/local-setup.md"), "."),
     );
+  }
+
+  // A link to one of the docs in the repository. Only the fixed names above go into it.
+  function doc(path) {
+    return h("a", { href: `${REPOSITORY}/blob/main/${path}` }, h("code", null, path));
   }
 
   // ---- The player ----
