@@ -283,6 +283,8 @@ flowchart LR
 - **The cluster's tests are skipped:** GitHub gives no Kubernetes cluster. They run here, with `make test` and the cluster up.
 - **A test that can't reach the database or Chrome fails there, instead of being skipped,** so a broken database on GitHub can't pass as hundreds of skipped tests. Here they still skip (`tests/needs.py`).
 - **It may only read the repository,** uses no secrets, keeps no token, and pins each action to a commit, as the site's workflow does ([decision 48](decisions.md)).
+- **It runs on Linux, not macOS,** so it can catch what the Mac can't. Its first run did: repeated in Linux, it showed that the Linux build of the video encoder overshoots a short video's planned size, which failed a test of the README's copy ([build log](build-log.md#2026-12-21-after-v10-the-tests-on-github)).
+- **Each run's result** is the tick or cross beside the commit, and the badge at the top of the README shows `main`'s. The log of a run, on the repository's Actions tab, opens only for someone signed in to GitHub.
 
 ## Run the test suite
 

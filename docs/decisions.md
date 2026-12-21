@@ -1024,6 +1024,7 @@ Each entry records what was chosen, what was rejected and why. When a decision c
 - **Measured** (`docs/build-log.md`, 21 December):
   - **The same run on the Mac first,** in a fresh copy of the repository with no `.env`, no cluster and no AWS sign-in, against the same database image: 813 tests passed and the 90 cluster tests skipped. With `CI=true` and no database, the database tests failed, saying why.
   - **Planted mistakes:** 16, in the workflow and the rule, one at a time: all caught.
+  - **The first run on GitHub failed,** which the Mac couldn't have shown: the video encoder's Linux build overshoots a short video's planned size, so the README copy of a 4-second test clip went over its limit. A copy over the limit is now made once more at a lower rate.
 - **Cost:**
   - Nothing, on a public repository.
   - The 90 cluster tests still need the Mac.

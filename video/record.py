@@ -550,30 +550,45 @@ FILL = 0.9  # of the limit the copy aims for, so the file's own overhead can't t
 
 def shrink(path: Path, small: Path, limit: int = SMALL) -> None:
     """Write a smaller copy of the video, under `limit` bytes, for the README: 720p, at the one bitrate
-    that fills most of the limit. Two passes, so the size comes out as planned."""
+    that fills most of the limit. Two passes, so the size comes out near the plan. Builds of the
+    encoder differ: Linux's overshoots short videos, by 11% at 4 seconds. So a copy over the limit is
+    made once more, both passes, with the picture's rate lowered by as much as the picture overshot
+    (the narration's share stays the same), before giving up."""
     import tempfile
 
     import imageio_ffmpeg
 
     found = probe(path)
+    seconds = float(found["seconds"])
+    aim = limit * FILL
     sound = SMALL_SOUND if found["audio"] != "none" else 0
-    picture = int(limit * FILL * 8 / float(found["seconds"]) / 1000) - sound  # kilobits a second
+    heard = sound * 1000 / 8 * seconds  # bytes the narration takes, near enough
+    picture = int((aim - heard) * 8 / seconds / 1000)  # kilobits a second
     if picture < 50:
         raise ValueError(f"{limit} bytes is too little for {found['seconds']} s of video")
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    sound_out = ("-c:a", "aac", "-b:a", f"{sound}k", "-ac", "1") if sound else ("-an",)
     with tempfile.TemporaryDirectory() as work:
-        common = [
-            *("-y", "-loglevel", "error", "-i", str(path)),
-            *("-vf", f"scale={SMALL_WIDTH}:{SMALL_HEIGHT}:flags=lanczos", "-pix_fmt", "yuv420p"),
-            *("-c:v", "libx264", "-preset", "slow", "-b:v", f"{picture}k"),
-            *("-passlogfile", str(Path(work) / "pass")),
-        ]
-        sound_out = ("-c:a", "aac", "-b:a", f"{sound}k", "-ac", "1") if sound else ("-an",)
-        subprocess.run([ffmpeg, *common, "-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
-        last = [ffmpeg, *common, "-pass", "2", *sound_out, "-movflags", "+faststart", str(small)]
-        subprocess.run(last, check=True)
-    if small.stat().st_size > limit:
-        raise RuntimeError(f"{small.name} came out at {small.stat().st_size:,} bytes, over {limit:,}")
+
+        def encode(kilobits: int, *rest: str) -> None:
+            subprocess.run(
+                [
+                    *(ffmpeg, "-y", "-loglevel", "error", "-i", str(path)),
+                    *("-vf", f"scale={SMALL_WIDTH}:{SMALL_HEIGHT}:flags=lanczos"),
+                    *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "slow"),
+                    *("-b:v", f"{kilobits}k", "-passlogfile", str(Path(work) / "pass"), *rest),
+                ],
+                check=True,
+            )
+
+        for _ in range(2):  # and once more if it overshot; reusing the old first pass adds up to 9%
+            encode(picture, "-pass", "1", "-an", "-f", "mp4", os.devnull)
+            encode(picture, "-pass", "2", *sound_out, "-movflags", "+faststart", str(small))
+            size = small.stat().st_size
+            if size <= limit:
+                return
+            picture = int(picture * (aim - heard) / (size - heard))
+    raise RuntimeError(f"{small.name} came out at {size:,} bytes, over {limit:,}")
 
 
 def main(argv: list[str] | None = None) -> int:

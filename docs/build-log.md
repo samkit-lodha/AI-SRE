@@ -11,7 +11,8 @@ The linter and the tests now run on GitHub on every push and pull request, with 
 - **`.github/workflows/tests.yml`:** on every push to any branch and every pull request, the same three commands as `make test`. PostgreSQL with pgvector, the agent's own image pinned to its digest, runs beside the job for the tests that need a database. Read-only, no secrets, no token kept, every action pinned to a commit, the whole history checked out for the private-data test.
 - **`tests/needs.py`:** a test that can't reach the database or Chrome is skipped on the Mac, as before, but fails on GitHub, where the workflow provides both. The database fixture and the two Chrome fixtures use it. The cluster's tests still skip everywhere without a cluster.
 - **`tests/test_ci.py`:** 6 tests of the workflow and of that rule.
-- **The docs:** a README badge and a row in its table, a section on the automated tests in local setup, and decision 48.
+- **`video/record.py`:** a README copy of the video that comes out over the limit is made once more, both passes, with the picture's rate lowered by as much as the picture overshot. Only if that copy is over too does it stop with an error. A new test has an encoder spend every rate 1.3 times over, and checks the rates asked for and the second copy's size.
+- **The docs:** a README badge and a row in its table, a section on the automated tests in local setup, decision 48, and the README copy's second try in `docs/release.md`.
 
 **Found along the way**
 
@@ -19,15 +20,28 @@ The linter and the tests now run on GitHub on every push and pull request, with 
 - The video's fonts are the Mac's own, but the video maker already falls back to Pillow's font, and its tests pass with either.
 - A planted mistake passed at first: with the rule switched off, the test of it was skipped, not failed, because a skip raised inside a test skips that test. It now catches the outcome and checks its kind.
 - An empty `AWS_PROFILE`, set by mistake in the first try, failed two SQS tests with "The config profile () could not be found". GitHub sets no such variable.
+- **The first run on GitHub failed,** on 22 December, at the tests: the linter, the formatting check and the database were fine. A run's log opens only for someone signed in, so the run was repeated on the Mac, in Ubuntu 24.04 containers like GitHub's machine, with the same database. One test failed there that passes on the Mac: the README's copy of a 4-second test clip came out at 200,377 bytes, over its 200,000 limit.
+- **The cause is the encoder's Linux build.** `imageio-ffmpeg` brings its own ffmpeg, a different build on each system. Aimed at 90% of the limit, the same clips came out like this:
+
+  | Clip | Aimed at | Mac | Linux |
+  | --- | --- | --- | --- |
+  | 4 seconds | 180,000 bytes | 182,861: 2% over the aim | 200,377: 11% over, and over the limit |
+  | 8 seconds | 360,000 bytes | 341,228: 5% under | 385,084: 7% over |
+  | 16 seconds | 720,000 bytes | 688,196: 4% under | 748,945: 4% over |
+
+  The shorter the video, the more Linux overshoots. The real video, 231 seconds, isn't at risk, but nothing made sure of it.
+- **Making the copy again at a lower rate didn't fit at first,** at 202,349 bytes, for two reasons, both measured. The narration's share doesn't shrink with the picture's rate, so lowering the rate by the whole file's overshoot isn't enough. And reusing the first pass made the copy up to 9% bigger than a fresh one. The second try now does both passes again and lowers only the picture's rate: on Linux, the 4-second copy fits at 171,755 bytes. On the Mac, the first try still fits, so nothing changes there.
+- In the containers, Chrome and the browser driver crashed, and `kubectl` crashed at random: the Mac runs x86 programs through an emulator, QEMU. Run six times, the same `kubectl kustomize` passed some times and crashed others. GitHub's machines are x86 themselves, so those tests were left to GitHub.
 
 **Checks**
 
 | Check | Result |
 | --- | --- |
-| Tests | 903 pass on the Mac, 6 of them new |
+| Tests | 904 pass on the Mac, 7 of them new |
 | On a fresh copy, as on GitHub | 813 pass and 90 skip: the cluster's |
-| Planted mistakes | 16, in the workflow and the rule, one at a time: all caught, one only after its test was fixed |
-| On GitHub | The first run comes with the first push of this change |
+| In Linux, as on GitHub (x86 Ubuntu 24.04, through the emulator) | 792 pass and 90 skip; the 22 others are the emulator's crashes, in Chrome and `kubectl` |
+| Planted mistakes | 21, one at a time: 16 in the workflow and the rule, 5 in the second try. All caught; one only after its test was fixed, and two only after the new test also checked the rates asked for |
+| On GitHub | The first run failed, as above. The run with the fix is the one beside this commit |
 
 ## 2026-12-21: Phase 5, step 8: the close-out
 

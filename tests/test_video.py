@@ -304,6 +304,40 @@ def test_a_copy_that_comes_out_over_the_limit_is_refused(busy, tmp_path, monkeyp
         record.shrink(busy, tmp_path / "small.mp4", limit=200_000)
 
 
+def test_an_encoder_that_overshoots_gets_one_more_try_at_a_lower_rate(busy, tmp_path, monkeypatch):
+    """As Linux's ffmpeg does with short videos, here every picture rate asked for is spent 1.3 times
+    over: the first copy comes out over the limit, and the second fits. The rates asked for are the
+    plan's, then that lowered by the picture's overshoot alone: the narration's 32,000 bytes stay."""
+    import subprocess
+
+    run, small, tries = subprocess.run, tmp_path / "small.mp4", []
+
+    def generous(args, **kwargs):
+        args = list(args)
+        if "-pass" in args:
+            rate = args.index("-b:v") + 1
+            asked = int(args[rate].removesuffix("k"))
+            args[rate] = f"{int(asked * 1.3)}k"
+        done = run(args, **kwargs)
+        if "-pass" in args:
+            second = args[args.index("-pass") + 1] == "2"
+            tries.append((args[args.index("-pass") + 1], asked, small.stat().st_size if second else None))
+        return done
+
+    monkeypatch.setattr(record.subprocess, "run", generous)
+    record.shrink(busy, small, limit=200_000)
+    planned = (180_000 - 32_000) * 8 // 4 // 1000  # 90% of the limit, less the narration, over 4 s
+    over = tries[1][2]
+    lowered = int(planned * (180_000 - 32_000) / (over - 32_000))
+    assert tries == [
+        ("1", planned, None),
+        ("2", planned, over),
+        ("1", lowered, None),
+        ("2", lowered, tries[3][2]),
+    ]
+    assert over > 200_000 >= small.stat().st_size
+
+
 def test_the_readme_s_copy_is_made_for_github_s_free_plan():
     assert record.SMALL == 10_000_000 and record.FILL < 1
 
