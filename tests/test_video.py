@@ -13,6 +13,7 @@ import wave
 import pytest
 from PIL import Image, ImageChops
 
+from tests.needs import missing
 from video import record, story, voice
 from video.record import FPS, HEIGHT, WIDTH, Part, Shot, Take
 
@@ -316,8 +317,8 @@ def chrome():
     with playwright.sync_playwright() as driver:
         try:
             launched = driver.chromium.launch(channel="chrome", headless=True)
-        except Exception as error:  # noqa: BLE001 - any reason Chrome can't start means skip
-            pytest.skip(f"Chrome can't be started here: {type(error).__name__}")
+        except Exception as error:  # noqa: BLE001 - any reason Chrome can't start means skip, or fail on CI
+            missing(f"Chrome can't be started here: {type(error).__name__}")
         launched.close()
     return True
 

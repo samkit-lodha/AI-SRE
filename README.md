@@ -1,5 +1,7 @@
 # AI SRE Platform
 
+[![Tests](https://github.com/samkit-lodha/AI-SRE/actions/workflows/tests.yml/badge.svg)](https://github.com/samkit-lodha/AI-SRE/actions/workflows/tests.yml)
+
 An AI agent that answers Kubernetes alerts the way an on-call engineer would: it finds the cause, proposes one fix, waits for a person to approve it, has a separate program apply it, and checks that the problem has gone.
 
 You can watch it work with nothing but a browser: the [replay site](https://samkit-lodha.github.io/AI-SRE/) plays back eight real incidents, step by step, and stops at each proposed fix to ask what you would do. It also opens from a copy of this repository, with no network: run `make replay`, or open `replay/index.html`.
@@ -134,6 +136,7 @@ make aws-down       # delete it all again; the bucket and the registry stay
 | Queue and worker scaling | SQS on AWS, and KEDA, which reads the work waiting from Prometheus |
 | Replay site | Plain HTML, CSS and JavaScript, with no libraries and nothing from the network |
 | Video | Recorded from the replay site by a script: Playwright drives Chrome, Amazon Polly speaks the narration, Pillow draws the captions, ffmpeg encodes it |
+| Automated tests | pytest and the Ruff linter, run on every push and pull request by GitHub Actions, with a PostgreSQL database of their own ([local setup](docs/local-setup.md#run-the-automated-tests)) |
 
 The [architecture](docs/architecture.md) shows how the parts fit, and the [decisions](docs/decisions.md) say what was chosen, what was rejected and why.
 

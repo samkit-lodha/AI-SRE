@@ -2,6 +2,33 @@
 
 Rough notes on failures, surprises and numbers, newest first.
 
+## 2026-12-21: after v1.0: the tests on GitHub
+
+The linter and the tests now run on GitHub on every push and pull request, with a database of their own ([decision 48](decisions.md); [Local setup](local-setup.md#run-the-automated-tests)). Until now they ran only on the Mac, before each commit. Deploying to AWS stays by hand: the platform exists only for a working session.
+
+**What changed**
+
+- **`.github/workflows/tests.yml`:** on every push to any branch and every pull request, the same three commands as `make test`. PostgreSQL with pgvector, the agent's own image pinned to its digest, runs beside the job for the tests that need a database. Read-only, no secrets, no token kept, every action pinned to a commit, the whole history checked out for the private-data test.
+- **`tests/needs.py`:** a test that can't reach the database or Chrome is skipped on the Mac, as before, but fails on GitHub, where the workflow provides both. The database fixture and the two Chrome fixtures use it. The cluster's tests still skip everywhere without a cluster.
+- **`tests/test_ci.py`:** 6 tests of the workflow and of that rule.
+- **The docs:** a README badge and a row in its table, a section on the automated tests in local setup, and decision 48.
+
+**Found along the way**
+
+- Before anything reached GitHub, the run was tried on the Mac in a fresh copy of the repository, with no `.env`, no cluster and no AWS sign-in. Without a database, 624 tests ran and 273 skipped; with the pinned database image, 813 passed and only the 90 cluster tests skipped.
+- The video's fonts are the Mac's own, but the video maker already falls back to Pillow's font, and its tests pass with either.
+- A planted mistake passed at first: with the rule switched off, the test of it was skipped, not failed, because a skip raised inside a test skips that test. It now catches the outcome and checks its kind.
+- An empty `AWS_PROFILE`, set by mistake in the first try, failed two SQS tests with "The config profile () could not be found". GitHub sets no such variable.
+
+**Checks**
+
+| Check | Result |
+| --- | --- |
+| Tests | 903 pass on the Mac, 6 of them new |
+| On a fresh copy, as on GitHub | 813 pass and 90 skip: the cluster's |
+| Planted mistakes | 16, in the workflow and the rule, one at a time: all caught, one only after its test was fixed |
+| On GitHub | The first run comes with the first push of this change |
+
 ## 2026-12-21: Phase 5, step 8: the close-out
 
 Phase 5 is done, and with it the project's six phases. The replay site's first publication was checked online, the video now plays at the top of the README, the Bedrock key can call only the agent's two models again, and the `v1.0` release marks this version, with the full video attached ([Releasing it](release.md#14-step-8-the-close-out)).

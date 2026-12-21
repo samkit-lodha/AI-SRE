@@ -1004,3 +1004,26 @@ Each entry records what was chosen, what was rejected and why. When a decision c
   - Exit code 137 means any forced stop, not only a kill for memory. A container stopped by force for another reason also counts, such as one that ignored the signal to stop after failing its health checks.
   - The fixer sees only its last day of fixes. The agent sees all of them, so an older fix is still caught before anyone sees the proposal.
   - One query and one read of the pods more per proposal.
+
+
+## 48. The tests run on GitHub on every push and pull request; deploying stays by hand
+
+- **Date:** 2026-12-21, after the `v1.0` release.
+- **Context:** the linter and the tests ran only on the Mac, before each commit, by the rule of committing only what was tested. Nothing on GitHub checked a push or a pull request. GitHub runs workflows free for a public repository. About a third of the tests need the database or the cluster, and skip without them.
+- **Chosen** (`.github/workflows/tests.yml`; [Local setup](local-setup.md#run-the-automated-tests)):
+  - **Every push to any branch, and every pull request,** runs what `make test` runs: the linter, the formatting check, and the tests. A pull request from a branch of this repository isn't run twice: its branch was run when pushed.
+  - **A database for the run:** PostgreSQL with pgvector, the image the agent's database uses on the Mac (`deploy/local/agent/postgres.yaml`), pinned to its digest, as a service beside the job. 183 tests that would skip without it run.
+  - **On GitHub, a test that can't reach the database or Chrome fails instead of skipping** (`tests/needs.py`). GitHub sets `CI=true` on every run. On the Mac, they still skip.
+  - **The cluster's tests skip there,** 90 of them: the permissions each program has in Kubernetes. They run on the Mac against kind.
+  - **As little power as the site's workflow** ([Releasing it](release.md#13-step-7-publishing), section 13): read-only access to the repository, no secrets, no token kept by the checkout, every action pinned to a commit. The whole history is checked out, because the private-data test reads the email of every commit.
+- **Rejected:**
+  - **Deploying to AWS from GitHub.** The platform exists only for a working session and is deleted after it, so there is nothing standing to deploy to. GitHub would also need a role in the AWS account it could take on, one more door to guard. A team running it for real would add this: Terraform run from a pipeline (decision 22), with a role narrower than an administrator's (decision 23).
+  - **A kind cluster on GitHub for the 90 cluster tests.** Starting it with everything the permission tests check, the namespaces, the service accounts and their roles, would take minutes on every push, for tests that change rarely.
+  - **Skipping everything the database needs,** as on a machine without `make connect`. Over a fifth of the tests would never run on GitHub.
+- **Why:** a push or a pull request should say at once whether it broke anything, with no one having to run the tests by hand.
+- **Measured** (`docs/build-log.md`, 21 December):
+  - **The same run on the Mac first,** in a fresh copy of the repository with no `.env`, no cluster and no AWS sign-in, against the same database image: 813 tests passed and the 90 cluster tests skipped. With `CI=true` and no database, the database tests failed, saying why.
+  - **Planted mistakes:** 16, in the workflow and the rule, one at a time: all caught.
+- **Cost:**
+  - Nothing, on a public repository.
+  - The 90 cluster tests still need the Mac.

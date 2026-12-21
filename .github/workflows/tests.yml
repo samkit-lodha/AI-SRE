@@ -1,0 +1,51 @@
+# Runs the linter and the tests on every push and pull request, as `make test` does on the Mac.
+# GitHub gives the tests a database of their own, the project's own PostgreSQL image, and the runner has Chrome
+# already. The tests that need a Kubernetes cluster are skipped here: they run on the Mac, against kind.
+name: Tests
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # A newer push to the same branch replaces a run still going.
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    # A pull request from a branch of this repository was already tested when the branch was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        # The image the agent's database runs on the Mac (deploy/local/agent/postgres.yaml), pinned to its digest.
+        image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+        env:
+          # A database that lives only as long as this run, with the tests' own sign-in, as on the Mac.
+          POSTGRES_USER: sre
+          POSTGRES_PASSWORD: local-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sre" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SRE_DATABASE_URL: postgresql://sre:local-only@localhost:5432/sre
+    steps:
+      # Each action is pinned to the commit of its release, so a changed tag can't change what runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # every commit: the private-data test reads the email of each one
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+      - name: Install the project and its development tools, exactly as uv.lock has them
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Formatting
+        run: uv run ruff format --check .
+      - name: Tests
+        run: uv run pytest -q -rs

@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from sre_agent import export
+from tests.needs import missing
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "replay"
@@ -152,8 +153,8 @@ def browser():
     with playwright.sync_playwright() as driver:
         try:
             launched = driver.chromium.launch(channel="chrome", headless=True)
-        except Exception as error:  # noqa: BLE001 - any reason Chrome can't start means skip
-            pytest.skip(f"Chrome can't be started here: {type(error).__name__}")
+        except Exception as error:  # noqa: BLE001 - any reason Chrome can't start means skip, or fail on CI
+            missing(f"Chrome can't be started here: {type(error).__name__}")
         yield launched
         launched.close()
 

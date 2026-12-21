@@ -257,6 +257,33 @@ The same files are published on GitHub Pages, at [samkit-lodha.github.io/AI-SRE/
 
 [Releasing it](release.md#9-step-3-the-replay-site) describes what it shows and how it was tested.
 
+## Run the automated tests
+
+The automated tests check the code, the docs, the replay site and the video, in about a minute, with no AI model called and nothing broken on purpose:
+
+```sh
+make test   # the linter, the formatting check, then every test
+```
+
+Some need more than the code. The tests of the database need `make connect` running, and the tests of each program's permissions need the local cluster. Without them those tests are skipped, and the reason is printed with `uv run pytest -rs`. The tests of the replay site and the video need Chrome.
+
+**On GitHub**, a workflow, `.github/workflows/tests.yml`, runs the same three commands on every push to any branch and on every pull request:
+
+```mermaid
+flowchart LR
+    push["A push,<br/>or a pull request"] --> runner["A fresh Linux machine<br/>on GitHub"]
+    pg[("PostgreSQL with pgvector,<br/>the agent's own image,<br/>for this run only")] --> runner
+    runner --> lint["The linter and<br/>the formatting check"]
+    lint --> tests["The tests:<br/>all but the cluster's"]
+    tests --> result(["A tick or a cross<br/>on the commit"])
+```
+
+- **A database of its own,** the same image the agent's database runs on the Mac, pinned to its digest, started for the run and gone after it. The tests make their own `sre_test` database in it, as they do here.
+- **Chrome** is already on GitHub's machine, so the tests of the replay site and the video run too.
+- **The cluster's tests are skipped:** GitHub gives no Kubernetes cluster. They run here, with `make test` and the cluster up.
+- **A test that can't reach the database or Chrome fails there, instead of being skipped,** so a broken database on GitHub can't pass as hundreds of skipped tests. Here they still skip (`tests/needs.py`).
+- **It may only read the repository,** uses no secrets, keeps no token, and pins each action to a commit, as the site's workflow does ([decision 48](decisions.md)).
+
 ## Run the test suite
 
 The test suite breaks the app, lets the agent in the cluster investigate and propose a fix, then decides on the fix the way a careful person would: it approves the fix only if its grading finds it right, and rejects it otherwise. It then follows the fix through the fixer and the verifier. With `make connect` running:

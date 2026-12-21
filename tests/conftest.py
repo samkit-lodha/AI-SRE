@@ -1,4 +1,5 @@
-"""A real database for the tests that need one. They are skipped if it isn't reachable."""
+"""A real database for the tests that need one. They are skipped if it isn't reachable, except on GitHub,
+where the workflow provides one (tests/needs.py)."""
 
 import psycopg
 import pytest
@@ -6,6 +7,7 @@ from pydantic import SecretStr
 
 from sre_agent import db
 from sre_agent.settings import Settings
+from tests.needs import missing
 
 TOKEN = "test-token"
 
@@ -17,7 +19,7 @@ def settings():
     try:
         admin = psycopg.connect(real.database_url, autocommit=True, connect_timeout=2)
     except psycopg.OperationalError:
-        pytest.skip("the database isn't reachable; run `make connect`")
+        missing("the database isn't reachable; run `make connect`")
     with admin:
         admin.execute("DROP DATABASE IF EXISTS sre_test")
         admin.execute("CREATE DATABASE sre_test")
